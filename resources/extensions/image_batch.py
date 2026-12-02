@@ -10,7 +10,7 @@ EXTENSION = {
     "name": "Image Batch",
     "version": "1.0",
     "description": "Right-click selected images: scale them down to a maximum edge and/or "
-    "convert them to PNG, JPEG or WebP, into a 'resized' subfolder - originals untouched.",
+    "convert them to PNG, JPEG or WebP, into a 'resized' subfolder – originals untouched.",
     "author": "axross",
 }
 

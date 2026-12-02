@@ -39,16 +39,13 @@ def pristine():
     (repo_dir / "sub" / "b.bin").write_bytes(bytes(range(256)))
     porcelain.add(str(repo_dir), paths=[str(repo_dir / "a.txt"), str(repo_dir / "sub" / "b.bin")])
     # Fixed times: the same objects (and so the same mutants) every run.
-    porcelain.commit(
-        str(repo_dir),
-        message=b"init",
-        author=b"t <t@t>",
-        committer=b"t <t@t>",
-        author_timestamp=1_700_000_000,
-        author_timezone=0,
-        commit_timestamp=1_700_000_000,
-        commit_timezone=0,
-    )
+    stamps = dict(message=b"init", author=b"t <t@t>", committer=b"t <t@t>",
+                  author_timestamp=1_700_000_000, author_timezone=0,
+                  commit_timestamp=1_700_000_000, commit_timezone=0)
+    try:
+        porcelain.commit(str(repo_dir), **stamps)
+    except TypeError:       # dulwich before 1.0 (Debian 13 has 0.22): the timestamps go to the repository
+        repo.do_commit(**stamps)
     repo.close()
     try:
         yield repo_dir

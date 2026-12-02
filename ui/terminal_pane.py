@@ -4,19 +4,22 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from typing import TYPE_CHECKING
 
 from PyQt6 import sip
-from PyQt6.QtCore import QCoreApplication, QEvent, QObject, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
+from core import shell_history as SH
 from core.i18n import tr
 from ui.pane_drag import DraggableHeader, PaneDropZones
 from ui.terminal_widget import (
@@ -35,6 +38,88 @@ if TYPE_CHECKING:
     from core.profiles import ConnectionProfile
 
 log = logging.getLogger(__name__)
+
+
+#: _get_transport's answer while the pane connects in the background.
+CONNECTING = object()
+
+#: How often (at most) the title asks a local shell which folder it is in:
+#: on output only, so an idle shell costs nothing.
+CWD_REFRESH_S = 1.0
+
+
+class _TerminalTitle(DraggableHeader):
+    """The pane's title - shell, folder, history mode - fitted to the room
+    it has: the folder gives way first (cut at its start, so the last
+    folders stay readable), then the rest is cut at its end. A long path
+    never widens the pane: the label asks for no width of its own, and the
+    whole title is its tooltip's first line."""
+
+    SEP = "  ·  "
+
+    def __init__(self, pane: QWidget) -> None:
+        super().__init__(pane)
+        self._parts: tuple[str, str, str] = ("", "", "")
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        # A folder is the server's: shown as written, never as markup.
+        self.setTextFormat(Qt.TextFormat.PlainText)
+
+    def set_parts(self, shell: str, folder: str, mode: str) -> None:
+        """Shell, folder and mode; a control or bidi character in a name
+        is shown as the file pane shows it, a line break as a space."""
+        from ui.plain_text import one_line
+
+        self._parts = (one_line(shell), one_line(folder), mode)
+        self._fit()
+
+    def full_text(self) -> str:
+        return self.SEP.join(p for p in self._parts if p)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        return QSize(0, super().minimumSizeHint().height())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self) -> None:
+        full = self.full_text()
+        width = self.width()
+        text = full
+        metrics = self.fontMetrics()
+        if width > 0 and metrics.horizontalAdvance(full) > width:
+            # Narrow: the history mode goes first (the tooltip keeps it),
+            # then the folder is cut at its start, then the shell's name
+            # at its end.
+            shell, folder, _mode = self._parts
+            text = self.SEP.join(p for p in (shell, folder) if p)
+            if metrics.horizontalAdvance(text) > width and folder:
+                # The folder keeps at least half the room (its last
+                # folders), the shell's name what is left.
+                sep = metrics.horizontalAdvance(self.SEP)
+                room = max(width - metrics.horizontalAdvance(shell) - sep, (width - sep) // 2)
+                short = metrics.elidedText(folder, Qt.TextElideMode.ElideLeft, room)
+                name_room = width - sep - metrics.horizontalAdvance(short)
+                name = metrics.elidedText(shell, Qt.TextElideMode.ElideRight, name_room)
+                text = name + self.SEP + short
+            if metrics.horizontalAdvance(text) > width:
+                text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, width)
+        if text != self.text():
+            self.setText(text)
+
+
+def _release_later(manager, profile) -> None:
+    """Give a connection back that came after its pane went (on a thread:
+    a close may wait for the server)."""
+    import threading
+
+    def release() -> None:
+        try:
+            manager.release(profile)
+        except Exception:  # noqa: BLE001 - only a clean-up
+            log.debug("releasing a late connection failed", exc_info=True)
+
+    threading.Thread(target=release, name="release-late", daemon=True).start()
 
 
 def _send_to_workspace_hook(pane: QWidget):
@@ -85,6 +170,10 @@ class TerminalPaneWidget(QWidget):
 
     close_requested = pyqtSignal()
     pane_focused = pyqtSignal()
+    #: Whether the shell came up (once per start: an SSH shell opens in the
+    #: background - N4-H2 - so is_running right after the start says only
+    #: that it is starting).
+    shell_started = pyqtSignal(bool)
     #: "Bookmark this Terminal": the main window makes a terminal bookmark.
     bookmark_requested = pyqtSignal()
     #: A pane was dropped here: dragged pane id, this pane, zone
@@ -109,10 +198,23 @@ class TerminalPaneWidget(QWidget):
         # (local) or the login folder (remote).
         self._cwd = cwd
         self._connection_manager = connection_manager
+        #: A connect in the background (_connect_async), and whether the pane
+        #: closed meanwhile.
+        self._connecting = False
+        self._connect_task = None
+        self._closed = False
+        self._start_told = False
         self._session: LocalTerminalSession | SSHTerminalSession | None = None
         # ConnectionManager references this pane holds; shutdown gives
         # back exactly these, never one it did not take.
         self._refs = 0
+        #: The history mode and its label as shown in the title ("" before a start).
+        self._mode = ""
+        self._mode_label = ""
+        #: The folder the title shows, and when a local shell was last asked.
+        self._shown_folder = cwd or ""
+        self._cwd_checked = 0.0
+        self._cwd_dirty = False
         #: The window the pin's key filter is installed on (see _pin_to).
         self._pin_window = None
         #: The application filter that brings the keys of the window's
@@ -145,6 +247,26 @@ class TerminalPaneWidget(QWidget):
     def is_local(self) -> bool:
         """A local shell: neither a profile nor a transport behind it."""
         return self._profile is None and self._transport is None
+
+    @property
+    def transport(self):
+        """The SSH transport the shell runs on (None for a local shell, or
+        a profile terminal that has not connected yet)."""
+        return self._transport
+
+    @property
+    def shown_folder(self) -> str:
+        """The folder the title shows: where a local shell is now (as of
+        its last output), where a remote one was sent; "" when unknown."""
+        return self._shown_folder
+
+    def title_text(self) -> str:
+        """The whole title - shell, folder, history mode - before cutting."""
+        return self._title.full_text()
+
+    def focus_terminal(self) -> None:
+        """Give the keyboard to the shell (a pane just opened)."""
+        self._terminal.setFocus(Qt.FocusReason.OtherFocusReason)
 
     @property
     def start_directory(self) -> str | None:
@@ -198,14 +320,15 @@ class TerminalPaneWidget(QWidget):
 
         # The drag handle, as a file pane's header: drag it onto another
         # pane (or a workspace tab) to move this pane there.
-        self._title = DraggableHeader(self)
-        self._title.setText(f"\u2588 {self._label_text}")  # █ block char
+        # Shell, folder and history mode (a remote shell's host is in its
+        # label), fitted to a narrow pane by _TerminalTitle.
+        self._title = _TerminalTitle(self)
         self._title.setCursor(Qt.CursorShape.OpenHandCursor)
-        self._title.setToolTip(tr("Drag to move the pane"))
         font = QFont()
         font.setBold(True)
         self._title.setFont(font)
-        header.addWidget(self._title)
+        self._refresh_title()
+        header.addWidget(self._title, 1)
 
         header.addStretch()
 
@@ -232,8 +355,13 @@ class TerminalPaneWidget(QWidget):
         self._btn_pin.toggled.connect(self._toggle_pin)
         header.addWidget(self._btn_pin)
 
-        btn_restart = QPushButton(tr("Restart"))
-        btn_restart.setFixedHeight(22)
+        # An icon, as the other header buttons: the word took the room the
+        # title needs for its folder in a narrow pane.
+        btn_restart = QPushButton()
+        btn_restart.setIcon(icon("refresh"))
+        btn_restart.setFixedSize(22, 22)
+        btn_restart.setToolTip(tr("Restart the shell: a fresh one, in the folder it started in"))
+        btn_restart.setAccessibleName(tr("Restart"))
         btn_restart.clicked.connect(self._restart_session)
         header.addWidget(btn_restart)
 
@@ -294,25 +422,82 @@ class TerminalPaneWidget(QWidget):
             # The session this pane held is gone; give its reference
             # back before connect() takes a new one.
             self._release_refs()
-            try:
-                log.info("Terminal pane reconnecting to %s", self._label_text)
-                from ui.off_gui import connect_off_gui
-
-                # Off the GUI thread - the keyring read too: a reconnect or
-                # a restored terminal froze the window for the handshake.
-                session = connect_off_gui(
-                    self._connection_manager, self._profile, password_from_keyring=True)
-            except Exception as e:
-                log.error("Terminal pane reconnect failed: %s", e)
-                return None
-            self._refs += 1
-            transport = getattr(session, "transport", None)
-            if transport:
-                self._transport = transport
-                return self._transport
-            self._release_refs()
+            self._connect_async()
+            return CONNECTING
 
         return None
+
+    def _connect_async(self) -> None:
+        """Connect the profile in the background - its stored password read
+        on the keyring worker (a busy note with Cancel), the handshake on a
+        connect worker - and start the shell when it is there. The window
+        takes input all the while: connect_off_gui held every key, click
+        and Quit for the whole connect, 10 s and more against a dead host
+        (release review 0.15.186, N4-H2). A pane closed meanwhile gives a
+        late connection back."""
+        if self._connecting:
+            return
+        from PyQt6 import sip
+
+        from core.connect_worker import run_connect
+        from ui import background_task
+
+        self._connecting = True
+        profile, manager = self._profile, self._connection_manager
+        log.info("Terminal pane reconnecting to %s", self._label_text)
+        self._terminal.message("\n--- " + tr("Connecting to {name}…").format(
+            name=self._label_text) + " ---\n")
+
+        def gone() -> bool:
+            return sip.isdeleted(self) or self._closed
+
+        def ok(session) -> None:
+            self._connecting = False
+            if gone():
+                _release_later(manager, profile)  # (not wanted any more)
+                return
+            self._refs += 1
+            transport = getattr(session, "transport", None)
+            if not transport:
+                self._release_refs()
+                self._terminal.message("\n--- " + tr("No active connection. Connect to the "
+                                                      "host first.") + " ---\n")
+                return
+            self._transport = transport
+            self._start_session()
+
+        def bad(exc) -> None:
+            self._connecting = False
+            log.error("Terminal pane reconnect failed: %s", exc)
+            if not gone():
+                self._tell_started(False)
+                from core.user_errors import describe
+
+                self._terminal.message("\n--- " + tr("Could not connect: {error}").format(
+                    error=describe(exc)) + " ---\n")
+
+        def connect_with(password) -> None:
+            if gone():
+                self._connecting = False
+                return
+            self._connect_task = run_connect(
+                manager, profile, password=password or "", on_success=ok, on_failure=bad)
+
+        def cancelled() -> None:
+            self._connecting = False
+            if not gone():
+                self._terminal.message("\n--- " + tr("Not connected: cancelled.") + " ---\n")
+
+        def read_password() -> str:
+            return (profile.get_password() or "") if getattr(profile, "store_password", False) \
+                else ""
+
+        background_task.keyring_task(
+            self, read_password, connect_with, failed=lambda exc: connect_with(""),
+            on_cancel=cancelled,
+            text=tr("Reading the saved connection {name} (the keyring may ask to be "
+                    "unlocked)…").format(name=self._label_text),
+            title=tr("Saved Connection"))
 
     def _hold_live_session(self) -> None:
         """Take one reference on the live session the profile holds, so
@@ -337,33 +522,33 @@ class TerminalPaneWidget(QWidget):
         try:
             if self._profile is not None or self._transport is not None:
                 transport = self._get_transport()
+                if transport is CONNECTING:
+                    return  # (the shell starts once the connection is there)
                 if transport is None:
                     self._terminal.message(
                         "\n--- " + tr("No active connection. Connect to the host first.") + " ---\n"
                     )
+                    self._tell_started(False)
                     return
-                # Honour per-profile history-suppression toggle so
-                # users who want their own bash_history kept can opt
-                # out. Default is the safe ``True``.
-                suppress = True
-                if self._profile is not None:
-                    suppress = bool(
-                        getattr(
-                            self._profile,
-                            "suppress_shell_history",
-                            True,
-                        )
-                    )
+                # The shell history mode: the profile's, else the Shell History
+                # choice of the start menu, else Settings > Terminal's
+                # remote default (core.shell_history).
                 rows, cols = self._terminal.grid_size()
+                mode = SH.mode_for(self._profile, remote=True)
                 self._session = SSHTerminalSession(
                     transport,
-                    suppress_history=suppress,
+                    suppress_history=mode != SH.FULL,
                     initial_dir=self._cwd,
                     rows=rows,
                     cols=cols,
                 )
             else:
+                mode = SH.mode_for(None, remote=False)
                 self._session = LocalTerminalSession(cwd=self._cwd)
+            # (an attribute, read as the shell starts: tests stand in their own sessions)
+            self._session.history_mode = mode
+            self._show_history_mode(mode)
+            self._start_told = False
             self._session.start()
             # The shell's idea of the screen is the widget's.
             self._session.resize(*self._terminal.grid_size())
@@ -372,6 +557,58 @@ class TerminalPaneWidget(QWidget):
         except Exception as e:
             log.error("Failed to start terminal pane: %s", e)
             self._terminal.message("\n--- " + tr("Error: {error}").format(error=e) + " ---\n")
+            self._tell_started(False)
+
+    def _show_history_mode(self, mode: str) -> None:
+        """The title row says the shell's history mode (its tooltip, too)."""
+        self._mode = mode
+        self._mode_label = tr(SH.LABELS.get(mode, mode))
+        self._refresh_title()
+
+    def _refresh_title(self) -> None:
+        """█ shell  ·  folder  ·  History: mode - the folder and the mode
+        once known; the tooltip carries the whole of it and what the mode
+        means."""
+        mode = tr("History: {mode}").format(mode=self._mode_label) if self._mode_label else ""
+        folder = self._shown_folder
+        if folder and self.is_local:
+            home = os.path.expanduser("~")
+            if home not in ("", "/") and (folder == home or folder.startswith(home + os.sep)):
+                folder = "~" + folder[len(home):]
+        self._title.set_parts(f"\u2588 {self._label_text}",  # █ block char
+                              folder, mode)
+        tip = [self._title.full_text()]
+        if self._mode_label:
+            tip.append(tr("Shell history: {mode} – {meaning}").format(
+                mode=self._mode_label,
+                meaning=tr(SH.TIPS.get(self._mode, ""))))
+        tip.append(tr("Drag to move the pane"))
+        from ui.plain_text import plain_tooltip
+
+        self._title.setToolTip(plain_tooltip("\n".join(tip)))
+
+    def _follow_local_folder(self, printed: bool) -> None:
+        """A local shell that printed something may have changed folder:
+        the title follows (/proc, at most once a second - a check put off
+        by that limit runs on a later poll, so the prompt after a ``cd``
+        is never missed)."""
+        if not self.is_local:
+            return
+        self._cwd_dirty = self._cwd_dirty or printed
+        now = time.monotonic()
+        if not self._cwd_dirty or now - self._cwd_checked < CWD_REFRESH_S:
+            return
+        self._cwd_dirty = False
+        self._cwd_checked = now
+        folder = self.working_directory() or ""
+        if folder and folder != self._shown_folder:
+            self._shown_folder = folder
+            self._refresh_title()
+
+    def _tell_started(self, ok: bool) -> None:
+        if not self._start_told:
+            self._start_told = True
+            self.shell_started.emit(ok)
 
     def _restart_session(self) -> None:
         if self._session:
@@ -552,6 +789,7 @@ class TerminalPaneWidget(QWidget):
             self._session = None
             self._read_timer.stop()
             self._terminal.message("\n--- " + tr("Session ended") + " ---\n")
+            self._tell_started(False)
             return
 
         # Everything the shell wrote, drawn once; a flood: again at once.
@@ -559,9 +797,22 @@ class TerminalPaneWidget(QWidget):
             self._session, lambda data: self._terminal.feed_bytes(data, render=False))
         if taken:
             self._terminal.render()
+        self._follow_local_folder(bool(taken))
+        session = self._session
+        if session is not None and session.is_active and not getattr(session, "_starting", False) \
+                and getattr(session, "_start_error", None) is None:
+            self._tell_started(True)
         self._read_timer.setInterval(POLL_BUSY_INTERVAL_MS if more else POLL_INTERVAL_MS)
 
+    def deleteLater(self) -> None:  # noqa: N802 - Qt override
+        """Its Python side kept until Qt has deleted it (ui.qt_lifetime)."""
+        from ui.qt_lifetime import keep_until_destroyed
+
+        keep_until_destroyed(self)
+        super().deleteLater()
+
     def shutdown(self) -> None:
+        self._closed = True  # (a connect still running gives its connection back)
         if self._btn_pin.isChecked():
             self._btn_pin.setChecked(False)
         self._read_timer.stop()

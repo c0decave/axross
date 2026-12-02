@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import QApplication, QInputDialog, QMessageBox  # noqa: E40
 
 from core.local_fs import LocalFS  # noqa: E402
 from models.file_item import FileItem  # noqa: E402
+from tests.bg_wait import wait_background  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 
@@ -89,10 +90,13 @@ def _answers(*values):
 
 
 def test_happy_new_symlink_and_hardlink(pane, tmp_path):
+    # (each returns at once: the link is made in the background, waited for)
     with _answers(str(tmp_path / "target.txt"), "soft"):
         pane._create_symlink()
+        assert wait_background()
     with _answers(str(tmp_path / "target.txt"), "hard"):
         pane._create_hardlink()
+        assert wait_background()
     assert (tmp_path / "soft").is_symlink() and (tmp_path / "hard").read_text() == "t"
     assert _off_gui(pane._backend, "symlink") and _off_gui(pane._backend, "hardlink")
 
@@ -101,6 +105,7 @@ def test_sad_a_failing_link_is_still_reported(pane, tmp_path):
     with _answers(str(tmp_path / "target.txt"), "target.txt"), \
             mock.patch.object(QMessageBox, "warning") as warning:
         pane._create_symlink()
+        assert wait_background()
     warning.assert_called_once()
 
 
@@ -114,7 +119,10 @@ def test_happy_chmod_runs_off_the_gui_thread(tmp_path):
     item = FileItem(name="target.txt", size=1, modified=datetime(2026, 1, 1), permissions=0o644)
     widget = PermissionsWidget(fs, str(path), item)
     widget._octal_edit.setText("600")
-    assert widget.apply() is None
+    # As its dialogs call it: in the background, the answer told afterwards.
+    errors: list = []
+    assert widget.apply(errors.append) is None
+    assert wait_background() and errors == [None]
     assert oct(path.stat().st_mode & 0o777) == "0o600"
     assert _off_gui(fs, "chmod")
     widget.deleteLater()
@@ -126,15 +134,20 @@ def test_happy_delete_in_the_viewer_runs_off_the_gui_thread(tmp_path):
     path = tmp_path / "gone.jpg"
     path.write_bytes(b"x")
     fs = Recording()
+    gone: list = []
     with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
-        assert VFA.delete_file(None, fs, str(path), None, permanent=True) is True
+        # (it returns at once: the delete runs in the background, then(gone) after)
+        assert VFA.delete_file(None, fs, str(path), None, permanent=True,
+                               then=gone.append) is None
+        assert wait_background() and gone == [True]
     assert not path.exists() and _off_gui(fs, "remove")
     # Del moves to the trash (a rename into it), off the GUI thread too
     path.write_bytes(b"x")
     with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
             mock.patch.object(Recording, "home", lambda self: str(tmp_path / "home")):
         (tmp_path / "home").mkdir()
-        assert VFA.delete_file(None, fs, str(path), None) is True
+        assert VFA.delete_file(None, fs, str(path), None, then=gone.append) is None
+        assert wait_background() and gone == [True, True]
     assert not path.exists() and _off_gui(fs, "rename")
 
 
@@ -157,6 +170,7 @@ def test_happy_recovery_scan_runs_off_the_gui_thread(tmp_path):
     fs = Recording()
     window = Window(mock.MagicMock(backend=fs, current_path=str(tmp_path)))
     window._run_recovery_scan()
+    assert wait_background()  # (the scan runs in the background, its report after)
     assert window.shown == ["Recovery Scan"] and _off_gui(fs, "list_dir")
 
 

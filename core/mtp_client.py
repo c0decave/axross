@@ -42,6 +42,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import weakref
 from dataclasses import dataclass
 
 from core.local_fs import LocalFS
@@ -235,6 +236,16 @@ def _parse_device_listing(mounter: str, raw: str) -> list[MtpDevice]:
 # --------------------------------------------------------------------------
 
 
+#: The MTP sessions alive in this process: their mount folders are a phone's
+#: storage, whatever the folder is called (core.sqlite_remote.mount_reason).
+LIVE_SESSIONS: "weakref.WeakSet[MtpSession]" = weakref.WeakSet()
+
+
+def live_mount_dirs() -> list[str]:
+    """The mount folders of the MTP sessions alive now."""
+    return [d for d in (getattr(s, "_mount_dir", "") for s in list(LIVE_SESSIONS)) if d]
+
+
 class MtpSession(LocalFS):
     """MTP device exposed as a FileBackend via a FUSE mount.
 
@@ -315,6 +326,7 @@ class MtpSession(LocalFS):
                 f"no MTP FUSE mounter on PATH (tried {', '.join(_KNOWN_MOUNTERS)})",
             )
         self._mount_dir = tempfile.mkdtemp(prefix="axross-mtp-")
+        LIVE_SESSIONS.add(self)
         self._mounted = False
         self._close_lock = threading.Lock()
         try:

@@ -12,7 +12,7 @@
   level meter for a few seconds through QAudioSource) and *Record 3 s and
   Play Back* (on the chosen output).
 * **Status** - the probe's answer and *Check Audio Again*.
-* A pointer to the Audio Mixer (Tools > Audio Mixer): per-source volume,
+* A pointer to the Audio Mixer (Tools > Audio > Audio Mixer): per-source volume,
   mute and output, the equalizer and the system's sound server.
 
 The rule of core.multimedia_probe holds: before the probe answered ok the
@@ -223,7 +223,7 @@ class AudioPage(QWidget):
         #: The rest of the sound settings live in the Audio Mixer panel.
         self.mixer_hint = QLabel(tr(
             "A volume, mute and output per source (Media Player, Agent voice, media "
-            "preview), the equalizer and the system's sound server: Tools → Audio Mixer."))
+            "preview), the equalizer and the system's sound server: Tools → Audio → Audio Mixer."))
         self.mixer_hint.setWordWrap(True)
         layout.addWidget(self.mixer_hint)
 

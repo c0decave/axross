@@ -4,6 +4,1053 @@ What changed in each axross release, for the people who use it. The full
 notes of a release, with every fix, are on its
 [GitHub release page](https://github.com/c0decave/axross/releases).
 
+## 0.15.186 - 2026-12-02
+
+Terminals as panes among the files, a SQLite browser, a phone's SMS, MMS
+and contacts in a Messages window, Android phones in fastboot with flashing
+and unlocking, ADB over USB several times faster, every file opening the
+same on every connection, a command palette and paths from the command
+line; and ten rounds of release review, after which nothing waits on the
+window's thread any more. The full notes are
+[RELEASE-NOTES-0.15.186.md](docs/releases/RELEASE-NOTES-0.15.186.md);
+installed binaries update to it.
+
+- **Terminals open as panes among the files - as many as you like.**
+  - *Open Terminal Here* (right-click in a file pane) opens a new
+    terminal pane beside that pane, in its folder: a local shell, or on
+    an SFTP / SCP pane a shell on the same SSH connection. It no longer
+    goes to the Terminal Panel at the bottom only;
+    *Edit → Settings… → Terminal → Open Terminal Here opens* brings that
+    back for whoever prefers it.
+  - **Open Terminal** (the `>_` toolbar button, Pane and View menus,
+    Ctrl+Shift+T) opens a terminal pane for the focused pane: its
+    folder, on its SSH connection; a focused terminal is opened once
+    more; a local shell at home when nothing fits. It was "New Terminal
+    Pane", which always started a local shell in axross' own folder; that
+    list of hosts is now *Terminal Pane on Host…* in the button's arrow.
+  - Several terminals sit side by side; the workspace shares its room
+    evenly when one opens and when one closes.
+  - A terminal pane's title says the shell, its folder (a local shell's
+    follows its `cd`) and the shell history mode, shortened in a narrow
+    pane; Restart is a small icon now.
+  - The layout keeps a remote terminal pane's folder: Reconnect opens a
+    fresh shell there. Nothing typed, no screen content and no history is
+    stored.
+  - Review: Open Terminal on an SFTP / SCP pane whose connection is down
+    opens nothing and asks to reconnect - it opened a local shell in its
+    place, where commands meant for the server ran on this computer. Ten
+    terminals no longer push the window past the screen: a full row gets
+    the next one below the last. A Windows server's folder with a
+    cmd.exe operator in its name (`&`) is not sent to its shell, and a
+    folder that is not sent is said in the terminal.
+  - A window, pane or terminal closed with Qt's deleteLater keeps its
+    Python side until Qt has deleted it: a garbage collection in between
+    emptied the lambdas still connected to it, and the next signal (a
+    window's 1.5 s timer) crashed the process (SIGSEGV).
+  - Final release review: a Windows server whose SSH logs in to
+    PowerShell gets no folder name with a quote either (PowerShell ends
+    `'...'` at `‘ ’` too, and what followed ran), and a Windows server is
+    also told by its SSH banner (Bitvise and the like show folders without
+    a drive letter and log in to cmd.exe); *Add Terminal Pane* on
+    a workspace tab stacks its shells as Open Terminal does (ten made the
+    window 2,666 px wide); when no row and no column has room left (a
+    900 x 600 window grew from the fifth shell on), a terminal opens in a
+    workspace of its own and the status bar says so; the Terminal Panel
+    never starts a local shell for an SSH pane whose link just dropped;
+    closing the focused terminal of a detached workspace window leaves
+    the keyboard in a pane there. Local shells no longer inherit each
+    other's terminals: closing one hangs it up at once, its history
+    (Full) is saved, and closing or quitting never waits on the window
+    (ten shells held Quit 4.6 s). Open Terminal Here, a terminal
+    bookmark and Open External Terminal Here no longer look at the
+    folder on the window's thread (a hung network folder held it). The
+    Terminal Panel's SSH shells take their saved connection's shell
+    history choice, as terminal panes do, and saving only "Local shells"
+    in Settings > Terminal no longer stores the start menu's choice as
+    the remote default.
+- **Every key reaches the text, and Close Anyway asks about the rest
+  (tenth round of the release review).**
+  - Final release review: Esc, the busy note's Cancel and a tab switch
+    drop the Find / Replace presses still waiting behind a search (they
+    went on moving the selection, and a second Replace All still
+    replaced); an input method's or dead key's character typed while the
+    text is read goes in its place among the held keys.
+  - "Close Anyway" on a save that hangs gives up that tab only: every
+    other tab with changes is asked about, as a close always asks.
+  - A tab whose save took the text while you typed on stays marked
+    modified until it is saved again, even after an undo back past the
+    save, so closing it asks.
+  - Find Next, Find Previous and Replace All on a big text search in
+    the background: every F3 pressed meanwhile follows the search
+    instead of being lost. The keys typed right after Ctrl+S on a big
+    text, or while a big paste or undo goes in, are typed once it is
+    in.
+  - Smaller fixes:
+    - a save given up by Close Anyway never replaces a newer save of the
+      file: the newer one waits for it and asks;
+    - after a clicked Save in the text and hex editor dialogs the keys
+      stay in the text, and the status says while it saves that edits
+      wait;
+    - a busy note waits while a question is open;
+    - Quit right after closing a pane waits for its FUSE unmount;
+    - a note that took long no longer shows markup, and one hidden with
+      Cancel stays hidden;
+    - an encoding or line ending chosen during a save is kept;
+    - a second Ctrl+S during a save saves again once it has ended, and
+      a second Encrypt of the same file waits for the first;
+    - long pages fetch only as many tiles ahead as they keep.
+- **Keys go where you type (ninth round of the release review).**
+  - After Ctrl+S in the editor every key typed reaches the text again;
+    the save no longer takes the keyboard focus away. After New Symlink
+    and the pane's other background actions, the arrows and Delete act on
+    that pane, never on the other one. The hex editor, the permissions
+    page, Batch Rename and Deploy Key keep the focus too.
+  - A short wait shows its note at once, so a key typed during it is
+    visibly refused instead of being lost. The image viewer decodes in
+    the background: three quick Next presses show the third picture.
+  - Smaller fixes:
+    - a wait ends at its time limit even when axross quits during it;
+    - a pane's FUSE mount is unmounted before its connection goes, and
+      Quit asks when a mount cannot be unmounted;
+    - Quit while a save hangs offers "Close Anyway";
+    - a write that runs past its time limit says how it ended, and nothing
+      starts it twice meanwhile;
+    - the editor asks before saving a file whose change check failed;
+    - the font preview child gets no secret of the environment;
+    - long pages keep fewer tiles in memory and fetch ahead in the
+      direction they are scrolled.
+- **Shell history in terminals: Off, Session only or Full.** You choose what
+  a terminal's shell keeps of its commands: in Settings ▸ Terminal, in the
+  Shell History menu of the Open Terminal button's arrow, of Open
+  Terminal Here and of a terminal's right-click, or in the Terminal
+  Panel's History list. **The default depends on the kind of shell:**
+  *Remote shells* (SSH) get *Session only*: Up, Down and Ctrl+R work in the
+  shell again, and still nothing is written to disk (no history file, no
+  `less` history). *Local shells* get *Full* - nothing is sent and the
+  shell keeps its own history, as before. Settings ▸ Terminal has one
+  choice for each ("Local shells", "Remote shells"). *Off* is what axross
+  sent to every remote shell before (nothing kept, the arrow keys recall
+  nothing). A local shell gets the right commands for bash, zsh, fish or
+  PowerShell; a remote one gets the POSIX form. A choice in the Shell
+  History menus or the panel's list wins over both defaults for the shells
+  started from then on (its *Default* entry gives the choice back to
+  Settings), and a saved connection's `shell_history` wins for its
+  terminals; the older `suppress_shell_history` still counts (`false` is
+  Full). A single default stored by an earlier 0.15.186 build counts as the
+  menu's choice, for both kinds, until Settings ▸ Terminal is saved. The
+  terminal's title says which mode a shell has (docs/OPSEC.md).
+- **No wait eats a key or a click (eighth round of the release review).**
+  - The way axross waited for a short call held every key and click,
+    the note's own Cancel among them, and dialogs that opened meanwhile
+    (Deploy Key's "Trust Host Key?") took no input either. It is gone. A
+    short local wait now shows a note that is modal to its window after
+    a moment: Cancel works there, dialogs work, other windows stay usable,
+    and every wait has a time limit.
+  - Everything that can take long runs in the background with a busy note
+    and Cancel, and only its own window is off meanwhile:
+    - the editors' save, Save As, reload and conflict check (text, code
+      and hex);
+    - Deploy Key;
+    - batch rename;
+    - removing MCP server images;
+    - symlinks, hardlinks and XLinks;
+    - encrypt and decrypt;
+    - Open as root;
+    - FUSE mount and unmount;
+    - the viewers' delete;
+    - changing permissions;
+    - diagnostics and the recovery scan;
+    - the search for Android phones;
+    - an undo's checks.
+  - Cancel never skips a safety check. A cancelled conflict check saves
+    nothing. A write that cannot be taken back says so ("it cannot be
+    cancelled now", or "it goes on in the background"), and how it ended
+    is said either way.
+  - Smaller fixes:
+    - page tiles are smaller and decoded without holding the window;
+    - long pages on wide HiDPI screens are drawn as far as on narrow
+      ones;
+    - long Markdown links stay links;
+    - an SSH shell closed while it starts is closed on the server too;
+    - a connection save that the keyring refuses partway is rolled back
+      correctly, or says what is left;
+    - a second Quit while axross waits for the keyring can quit;
+    - the drawing children can no longer read axross's tokens or proxy
+      password, and get no display or session bus.
+- **Long pages draw without holding the window; no connect holds input
+  (seventh round of the release review).**
+  - Open Rendered (Safe) and the Markdown Preview get the page in tiles,
+    decoded on a worker as they scroll into view. The whole picture was
+    decoded on the window's thread, 0.5-2.3 s on every open and resize. A
+    long page on a HiDPI screen or in a wide window was blank, because it
+    went past Qt's image limit: it is drawn now, cut where it would be too
+    large, and the cut is said below it (in the Markdown Preview too).
+  - A restored remote pane, a profile terminal and an SSH shell connect in
+    the background. They held every key, click and Quit for the whole
+    connect: 10 s and more against a dead server. The pane says
+    "Connecting…" and has Cancel; a late connection is given back. Any
+    other wait for a server shows a note with Cancel after 1.5 s.
+  - File ▸ View All Profiles and Export Profiles read no secret, and no
+    menu entry reads the keyring on the window's thread.
+  - A failed API-key read is no longer kept as "no key": the next request
+    asks the keyring again, and Re-detect System Keyring forgets the
+    kept keys.
+  - Saving a connection is all or nothing. A password the keyring refuses
+    is said, nothing is saved, and new secrets written before a refusal
+    are put back.
+  - Smaller fixes:
+    - links that wrap or run right to left are clickable over their whole
+      text;
+    - Copy Text copies long hashes, keys and URLs as the page has them,
+      and is off until the page is drawn;
+    - why a page could not be drawn is said in German too;
+    - at most two drawing children run at once;
+    - the drawing child gets no proxy, no token and, where Linux allows
+      it, no network;
+    - a second Send while the key is read keeps its text;
+    - Quit with a keyring write still waiting asks first: wait for it, or
+      quit anyway.
+- **Sending a task to the Agent or Analysis dock no longer waits for the
+  keyring on the window's thread (sixth round of the release review).**
+  The profile's API key is read on the keyring worker - a locked keyring
+  shows the note with Cancel, and the task starts once the key is there -
+  and kept for the next tasks until the LLM profiles are saved again. The
+  voice input reads it on its recognition thread.
+- **The keyring is never written or read on the window's thread (fifth
+  round of the release review).** Saving or deleting a connection,
+  importing connections, the "save the password?" answer, the proxy
+  password, the SMTP password of a mail dock, LLM API keys and MCP
+  servers' tokens and secrets (Agent Settings, a detected or catalogued
+  server) and Re-detect System Keyring use the keyring on one worker, in
+  order - a connect right after a save reads the new password. An
+  unlocked keyring answers at once; a locked one shows a note while it
+  waits. Cancelling a save only hides the note: whether it was stored is
+  said either way, also once its window has closed. The German handbook
+  names the voice mode "Gespräch", as the window does.
+- **No click reads the keyring on the window's thread, and the Handbook
+  opens faster (fourth round of the release review).**
+  - Opening a bookmark or dropping onto one, Reconnect on a placeholder,
+    a restored session's remote panes, Quick Connect's stored password,
+    choosing or renaming a profile in the Connection Manager and the
+    mailbox import read a profile's secrets on a worker - at once when the
+    keyring answers quickly, else with a busy note and Cancel. A locked
+    keyring held the window until it was unlocked, or for ever.
+  - A restored session's remote pane shows "Connecting…" in its place and
+    connects in the background.
+  - The Handbook and the scripting API reference are parsed in the
+    background after the start: opening the Handbook held the window
+    0.3-0.8 s, now about a quarter of a second.
+- **Quick Connect reads no secret to show its list, and the busy note and
+  font preview: the third release review's lows (N3-M1, N3-L1 to N3-L9).**
+  - Quick Connect, the terminal and mailbox lists and the existence checks
+    read profiles without their secrets; a profile chosen to connect or
+    edit has them read on a worker with Cancel (23 s behind a slow
+    keyring, for ever behind a locked one).
+  - Cancel ends the font preview's drawing process; at most two draw at
+    once. A refused font says why in the user's language.
+  - A busy note whose window went away is cancelled and its data dropped;
+    a cancel from code cancels; the note does not take the focus.
+  - The switch that stops Qt's `@2x` lookups no longer reaches programs
+    started for the user.
+  - Hung paths each in a folder of their own no longer keep a missing path
+    on the command line from being said.
+- **Open Rendered (Safe) and the Markdown Preview never lay a page out in
+  axross itself (third release review N3-C1, N3-C2).** A page is prepared
+  in one linear pass (tables nested deeper than 6 taken apart, lines
+  longer than 400 characters folded), laid out at the window's width and
+  painted by a child process with CPU-time, memory and time limits; the
+  window shows the picture, draws it anew in a child when its width
+  changes, and copies the page's text with *Copy Text*. A link says where
+  it would lead. One 100 KB `<pre>` line held the window 10 s and 470 KB
+  more than 90 s; a 60 KB one-line `.md` held the Markdown Preview 1.4 to
+  5.2 s; a page of 240 KB `<td ` held all of axross 19 s in a quadratic
+  pattern match.
+- **A closed rich-text view can no longer crash axross later.** The
+  documents that load nothing (Open Rendered (Safe), the guides, the
+  release notes, the mail project) also set a resource provider that Qt
+  kept past the view's end: a later window called a freed object and
+  axross crashed while building the main window's style. The documents
+  answer through their own loader only.
+- **The system application gets no launcher, script, program or installer
+  (second release review N-L2, N-L5), and German fixes (N-L1, N-L8).**
+  - The block list follows the shared MIME database (`.kdelnk`, `.jnlp`,
+    `.flatpak`, `.xpi`, `.apk`, `.url`, `.iso`, `.shar`, `.so` and the
+    rest), looks at names without invisible and control characters, and a
+    desktop entry, `#!` script, ELF, PE or Mach-O program is refused by
+    its content, even after a Yes.
+  - The palette's "on", the File Type window's columns and the editor's
+    line endings and encodings are in German.
+- **The command line: the keyring never holds input, panes fit the screen
+  (second release review N-H3, H2, N-L4, N-L6).**
+  - `--profile NAME` and `--connection-manager NAME` read the keyring on a
+    worker with a busy note and Cancel; the window takes input meanwhile
+    (a locked keyring held it for as long as its unlock prompt waited).
+  - The command line adds no more panes than fit the screen beside the
+    ones there (8 paths gave 9 panes and a 2218 px window on an 800 px
+    screen); the rest are said in the status line.
+  - Hidden names among many paths of one folder are selected too, and the
+    paths are looked at folder by folder in turn, so 16 paths on a hung
+    mount no longer keep a missing path from being said.
+- **Rich text looks for no file at all (second release review N-H1, N-M1,
+  N-L7).**
+  - On a screen scaled above 100 %, Qt looked for `name@2x.png` of every
+    picture a text names, on the GUI thread, before axross's own "load
+    nothing" answer: five pictures on a stale mount held the window 5.1 s,
+    and `file://host/share/x.png` asked the share (on Windows an SMB
+    connection). Every window of axross now starts with that lookup off.
+  - Text views without a loader of their own (the agent transcript, the
+    analysis dock, chat, the REPL's reference tabs) load no local file any
+    more, without a stat (`/proc/self/pagemap` ended axross); the
+    reference tabs follow no link.
+  - A form's row labels and a wizard page's titles given as text pass the
+    markup guard too.
+- **Open Rendered (Safe) and the font preview never hold the window, nor
+  Python (second release review N-C1, N-C2, N-H2).**
+  - Tables nested deeper than 6 are taken apart before the page is
+    parsed, and the page is laid out and painted in a child process with
+    time and memory limits (a 529-byte page of nested tables held the
+    window 7.4 s, 0.7 KB more than 25 s); a page that runs out of them is
+    offered as text.
+  - A font's preview is drawn in a child process with time and memory
+    limits and shown as pictures; a font out of all proportion (glyphs far
+    larger than its size, thousands of contours a glyph, a line taller
+    than three times its size) is refused, a single oversized glyph left
+    out. A 3.8 KB font froze all of axross for minutes and took gigabytes.
+  - Both read their file on a worker with a busy note and Cancel, and the
+    window takes input meanwhile (a read on a stale mount held every key
+    and click for 15 s).
+- **MCP remote profiles: a cancel that comes after the connect registered
+  its connection no longer says "was given up" (release review N-L3).**
+  `open_remote_profile` returns the open connection instead; a cancel
+  before the connect decided still gives it up and releases what it opens.
+
+- **Opening with the system application and fetching a copy: the release
+  review's fixes (H5, M7, M8, L17, L18, L20).**
+  - A local document for the system application is looked at on a worker,
+    no longer on the GUI thread: a FIFO named `report.docx` is refused (it
+    held the window until killed), and a file on a mount that does not
+    answer is given up after 10 s with a note.
+  - The launcher and script block list is checked against the name as the
+    desktop resolves it and as the copy is named - `evil.desktop.` and
+    `run.sh ` reached xdg-open as `evil.desktop` and `run.sh` - and before
+    anything is fetched.
+  - A remote file whose size the listing did not give (Find Files on a
+    remote archive) gets the 64 MB question too: its size is asked of the
+    server first, and a copy never passes 64 MB without the yes.
+  - A copy's name keeps its extension (a long name lost it, `..png` became
+    `png`); a second double-click joins the copy already on its way; a copy
+    that cannot start a thread says so instead of an error inside Qt.
+- **A previewed font never changes the interface's own (release review
+  H4).** The font preview added the font to the application's font list,
+  and a font named like the interface's font replaced it in every window
+  while the preview was open - a hostile one drew every "Yes" as "No!".
+  The preview now draws its sample lines and its glyph grid itself, from
+  the font's own glyphs, and registers the font nowhere (a family name of
+  its own would not have been enough: Qt draws what the interface's font
+  lacks with any registered font). A FIFO or device named like a font is
+  refused unread, a read that does not come back within 15 s is given up,
+  and the font's name, family and version no longer show as
+  `<qt style=...>` markup.
+- **The first right-click after the start no longer holds the window, and
+  `--profile` / `--connection-manager` read the keyring off it (release
+  review L15 and a freeze the findability review saw).**
+  - Building the first menu imported py7zr (to see whether Pack offers 7z:
+    Cryptodome, cffi, brotli, multiprocessing), rarfile and cryptography,
+    the image decoder and sqlite3 on the GUI thread - 0.5 to 1 s. 7z, zstd
+    and RAR are now looked up, not imported, until a pack or an extract
+    runs; the media viewer and the image decoder are imported for a PDF, a
+    video or an archive only; the rest is imported on a worker half a
+    second after the window is up.
+  - A saved connection named on the command line has its secrets read
+    from the keyring off the GUI thread (a locked keyring waits for its
+    unlock); a name that is no saved connection reads none.
+- **The command line: Qt's options are paths, many paths never hold the
+  start (release review H1, H2, L13, L16).**
+  - Qt was given the whole command line and acted on its own options in
+    it, after `--` too: `axross -- -reverse -stylesheet=x.qss` turned the
+    window right to left with x.qss as its style sheet, and `-platform`
+    switched the platform plugin. Qt now gets the program's name only - in
+    axross and in the tools' own windows (Markdown, Media Player).
+  - The paths are looked at by at most 16 threads, all within one second
+    from the start of the look (a thread per path could not be started for
+    thousands: a traceback instead of the window); more than 1,000 paths
+    end with exit code 2 and a message.
+  - Up to 8 paths get a pane each; more are shown by folder - `axross -- *`
+    is one pane with all of them selected - in at most 8 panes, the rest
+    said in the status line. The panes come one per event-loop pass (50 at
+    once held the window 10.8 s), each a pane of its own: the first path
+    no longer takes the restored active pane to another folder.
+  - The help no longer says a key passphrase can be stored in the
+    Connection Manager (none is), and `list_remote_profiles` says
+    `needs_secret: null` for an SSH key profile: whether the key wants a
+    passphrase is not known without reading it.
+- **Open Rendered (Safe) and the other rich-text views load nothing, and
+  never hold the window (release review C1, H6).**
+  - Open Rendered (Safe), the Handbook and Scripting Guide, the release
+    notes and the mail project's message view answered a picture or style
+    sheet the text names with nothing - and Qt then read the file itself: a
+    hostile page showed local pictures (`<img src="/path">`, `file://`,
+    `data:`, CSS `url()`), froze the window on a FIFO and ended axross on
+    `/dev/zero`. Every request now gets an empty picture or a blank, from
+    the document itself, whatever asks for it.
+  - The page is parsed, laid out and painted in a child process with time
+    and memory limits, never on the GUI thread: a page that runs out of
+    them is offered as text (*Show as Text*); a file over 1 MB is offered
+    as text at once (a 2 MB table held the window 10 s).
+  - A FIFO or device named like a page is refused unread, and a read that
+    does not come back within 15 s (a stale mount) is given up.
+- **Remote profiles over MCP: what the release review found.**
+  - Connects given up because their HTTP session was dropped count until
+    their thread really ends: at most 32 connects run in the server at
+    once, whatever their session (six times "8 slow opens, then drop the
+    session" ran 48 connect threads).
+  - An open that nobody cancelled is no longer told "was given up": it
+    waits for a given-up connect that is already closing its connection,
+    then connects on its own. A close right after a connect registered its
+    connection closes that connection.
+  - A profile whose name holds a bidi override, an isolate, a zero-width
+    or another invisible format character, or a line separator, is neither
+    listed nor opened (`prod\u200b` read as `prod`).
+  - In an agent sandbox, profiles of hosts that are not allowed are not
+    counted either: `total`, `left_out` and the pages no longer tell that
+    some are hidden.
+- **Android phones: the release review's fixes.**
+  - Final release review: the Android Devices window opens at once also
+    when a folder on the PATH hangs (fastboot and adb are looked up by its
+    first scan, 6 s on the window's thread before), and a double-click on a
+    file without a viewer looks for xdg-open in the background; "1 phone",
+    "1 line" and grouped numbers; the last German gaps (A/B updates, the
+    preview cut, a drive not mounted).
+  - Two phones in fastboot with one serial (cheap MediaTek and Unisoc
+    phones share one) are listed but neither is offered, and a change is
+    refused while two answer: `-s` would reach whichever fastboot finds first.
+  - The fastboot panel reads the phone again after a replug, a move to
+    another USB port, a change of mode and its own restarts, with every
+    change off until then; a change also checks right before it runs that
+    the phone is still what its question named (product, serial, mode,
+    lock), and the phones attached are taken before every question.
+  - Stopping a flash, an erase, a format, a lock change, a slot change or a
+    sideload - its Stop or closing the window - asks first, *Keep Waiting*
+    the default.
+  - Every partition but the boot images and the system ones (boot,
+    init_boot, vendor_boot, recovery, dtbo, system, vendor, product, odm,
+    the _dlkm ones) wants the serial typed before it is flashed - the
+    Pixel's bl1, bl2, bl31, tzsw and gsa among them.
+  - Reboot and Sideload through the platform tools' adb ask before they
+    start an adb server, which would take the phones axross reaches
+    directly over USB.
+  - The Logcat search no longer freezes the window: a regular expression
+    runs in a separate process with a time limit and is reported as too
+    complex past it; plain text is found without one; typing waits for a
+    pause; a Follow tick keeps the cursor on its hit; "1 matching line".
+  - Quitting axross while a change is written to a phone asks first, *Keep
+    Waiting* the default; quit anyway and the change finishes on its own -
+    the flashing program is never ended in the middle of a write.
+  - A phone swapped for an identical one on another USB port while a
+    question is open is refused; so is a question whose phone was read
+    again meanwhile (it says so instead of doing nothing silently).
+  - The Logcat search with a regular expression answers every time (every
+    second search failed), keeps its lines while it runs, is not run again
+    on lines it has seen or with a pattern that was too slow, keeps a
+    pattern's meaning with Match case off, and a full log of long lines no
+    longer stalls the window.
+  - *Quit, Let It Finish* keeps the change's result: the next start says
+    whether it finished or failed (and why). The change has its own hard
+    time limit after axross is gone, and a change still checking the phone
+    when you quit does not start - the question says so.
+  - The Logcat view never loses lines when a read comes while it still takes
+    in a long log; F3, the marks and Save go by every line shown, and Next /
+    Previous work while a Follow re-search runs.
+  - Follow on a log of long Chinese, Japanese, Korean, emoji or mixed-script
+    lines no longer holds the window every two seconds, and F3 during a long
+    load goes on in steps. F3 after a mode switch during a search no longer
+    shows an error, and F3 during a reload is no longer undone.
+  - Stop ends a change's program for sure (KILL when it ignores the polite
+    signal) and says "stopped" only then. The change journal stays small on
+    disk; a state folder that cannot be written refuses no change; a journal
+    a full disk broke is mentioned once; a second axross does not report the
+    first one's running change; a sideload left to finish is reported too.
+  - The Logcat view is painted while it takes a long log in (it stayed
+    blank or stale for seconds); a log line crafted to switch writing
+    direction all the time is shown cut (Save writes it whole); an F3
+    waiting for its line survives a Follow tick and is dropped by a switch
+    to Hide. Stop no longer waits on finished processes nobody reaped, nor
+    spins while it waits; a change printing more than 1 MiB keeps its last
+    line in the live log.
+  - Two phones of one model from one batch are told apart: a long serial
+    shows its head and tail (3516…00AB), the full one where they still
+    read the same, and every entry's tooltip has the full serial (the pane
+    header, its device menu, Install on).
+- **Messages: the companion app is pinned.** axross installs exactly the companion
+  release it was built for (0.1.3; 0.1.1 and 0.1.2 are still spoken to), asked by its tag - GitHub's "latest" never
+  answers a pre-release - and the APK must match the SHA-256 built into axross,
+  SHA256SUMS and GitHub's digest.
+- **Every feature easy to find.** A look at how each feature is reached
+  found some that could only be found by knowing where they were. Now:
+  - **A command palette: Ctrl+K** (Help ▸ Command Palette…, and on the
+    toolbar). Type a few letters of any command - "dupfi" finds the
+    Duplicate Finder - and Enter runs it. It lists every menu entry with
+    its menu path and shortcut, the toolbar, the right-click commands for
+    the selection, the pages of Settings and the extensions that are
+    switched off ("IRC (off – switch on)"); an entry that cannot run now is
+    greyed out with the reason - also one that went stale while the
+    palette was open, and the entries of a greyed-out submenu. The keyboard
+    does it all, one click runs a command once (also on a desktop that
+    opens on one click), and a screen reader is told the current entry. The
+    English name of a command finds it in German too.
+  - **Extensions are found while they are off.** The Extensions menu lists
+    every extension: the ones that are off under *Switch On ▸*, switched on
+    with a click (after a question - for an extension of your own, the
+    warning of Settings ▸ Extensions with the file named and No as the
+    default), then it opens its panel or window or says where its
+    right-click entries are. The menu never waits for the extensions to be
+    read at the start; it fills in. Settings ▸ Extensions gives the
+    description room (in a narrow table Version and Source make way), shows
+    the chosen extension in full below, with what it adds, keeps it chosen
+    after a tick, and shows the bundled extensions' names and descriptions
+    in German too.
+  - **Menu tooltips are shown**, in every menu; a greyed-out entry says why
+    ("Select one file in the active pane first").
+  - **Open Terminal Here is on the first level of the right-click menu** -
+    on a file (its folder), a folder (that folder), several entries and
+    empty space; greyed out with the reason on a connection without a
+    shell. *New ▸* holds New Folder (F7) and New File…, and *Pack ▸* moved
+    under *More ▸* (the toolbar's Pack and the Actions menu keep it at
+    hand), so the first level still fits one column on a 1024x600 screen.
+  - **Menus sorted for finding.** A **Search** menu holds Find Files, Find
+    in Index, Index Active Folder, Find on Network Hosts and Tagged Files
+    (they were in Edit, View and Tools). Duplicate Finder, Compare Panes,
+    Disk Usage and Scheduled Jobs moved from View to **Tools**, which has
+    sections and the submenus Agent ▸, Mail ▸, Audio ▸ and Devices ▸. Tags
+    ▸ is at the top level of the right-click menu.
+  - **The right-click menu's Open says what opens the file** - "Open in
+    SQLite Browser", "Open in Image Viewer" - and *Open as SQLite Database*
+    is offered only for a file that may be one (its name, or the SQLite
+    header; the header is read only on this computer's own disk - not on a
+    phone, a FUSE or network mount or a remote connection, where the name
+    decides until the file was opened once - and the menu waits for it 50 ms
+    at most, once per file).
+  - **Terminals by one name**: Open Terminal (Ctrl+Shift+T, its own
+    icon now), Terminal Panel, External Terminal.
+  - **What's New**: after an update a small window lists what is new, each
+    with *Show Me*, which opens the menu at the entry (or points at the
+    button) or opens the feature; Enter closes it; Help ▸ What's New…
+    shows it again.
+  - The Connection Manager's buttons are no longer cut off; an empty folder
+    says so and offers *Connect to a server…*; new shortcuts: Compare Panes
+    Ctrl+Alt+C, Disk Usage Ctrl+Alt+U, Scheduled Jobs Ctrl+Alt+J, Text
+    Editor Ctrl+Alt+W; Help ▸ Keyboard Shortcuts says what F3 opens; more
+    menu entries have icons; the last untranslated German texts are
+    translated.
+- **ADB over a USB cable is fast.** Opening folders, copying, thumbnails,
+  connecting, every click, the SMS list and app details were slow on a phone
+  on a cable. A model of such a phone (1 ms a round trip, 40 MB/s, a shell
+  forked for every command, a Java VM for every `content` query) showed
+  where the time went; the same actions, before → after:
+  - a folder of 500 small files: 16 s → 3.3 s to the computer, 30 s → 7 s
+    to the phone (1 003 and 2 002 shell commands → 11 and 18): they go in
+    pipelined batches of one sync stream each, with one `sha256sum` for a
+    batch;
+  - a thumbnail grid of 200 phone pictures: 33 s and 729 MB → 6 s and
+    52 MB: a thumbnail is the one the camera put in the picture's EXIF
+    block, from its first 68 KiB (the whole picture where there is none);
+  - the SMS list (the newest 50): 24 s → 1.2 s, one `content query` for the
+    page instead of one per message (a message whose text imitates a row
+    is still asked on its own);
+  - app list and app details: `pm` and `dumpsys` run side by side;
+  - every listing and click: no new shell on the phone - axross's commands
+    run on a kept shell (`AXROSS_ADB_KEPT_SHELL=0` starts one per command,
+    as before); a download asks its size in its own stream, an upload sets
+    its time and checks it in one command;
+  - a download or a thumbnail no longer holds the one USB connection: a
+    listing in another pane runs beside it, and Cancel ends that transfer
+    alone;
+  - big files: the host no longer sums every packet (protocol 0x01000001,
+    as the adb tool; older phones still get their sums) - a third of the
+    computer's work for a 200 MB copy; connecting signs with OpenSSL.
+  - the one shared connection holds up: a command that times out in one
+    pane ends its own stream only (a download in another pane goes on); a
+    packet cut in the middle, or one that does not add up, closes the link
+    instead of reading file content as the next packet; packets for
+    streams nobody opened are dropped and the phone told; close() and
+    Cancel no longer wait up to 30 s for a write the phone does not take.
+  - and after the second review: a USB write the phone is slow to take
+    resumes where it stopped (it closed every pane's link); a stream that
+    closes beside a big packet on a slow link no longer cuts that packet;
+    Cancel of a push ends that push only, unless the phone takes nothing
+    within its time-out; a phone that refuses or never runs `shell:sh`
+    gets a shell per command; "any phone" at the adb server asks also when
+    the other phone still waits for "Allow USB debugging?"; the pane
+    header's tooltip names the whole serial.
+  - and after the third: a connection through the adb server's own port
+    stays with the phone it found (a reconnect after a replug fails rather
+    than go on with another phone); the phone chooser says why a phone
+    cannot be picked; one slow start of a kept shell no longer turns kept
+    shells off for the whole connection; a phone that trickles a kept
+    shell's answer a byte at a time - or its first, empty probe command's -
+    no longer holds the command past its deadline.
+  With the platform tools' adb server running, USB still goes through it.
+- **Several Android phones at once.** Each ADB connection is bound to one
+  phone by its serial. A connection to "any phone" with several plugged in
+  asks which one (model, serial, Android version, USB port) instead of
+  taking the first one found, then stays with that phone (a replugged cable
+  comes back to it); two phones with one serial (cheap phones, emulators)
+  are refused with the reason. The pane and the Android Device window name
+  the serial, so two phones of one model are told apart.
+  The header of a phone's pane names it ("ADB: Pixel 7 (1A2B3C…) · USB"); a
+  right click on it lists every connected phone - its own checked, one not
+  allowed yet or in fastboot greyed out with the reason - and switches the
+  pane to the one chosen, in the same folder where that phone has it (the
+  old connection is given back), or opens it in a new pane.
+- **Android phones in fastboot, flashing and unlocking.** *Tools ▸ Android
+  Device…* (Ctrl+Alt+A) and the new Android button in the toolbar open the
+  active pane's phone, or - when the pane is no phone - the new *Android
+  Devices* window: every phone this computer sees, over ADB, in the
+  bootloader or fastbootd (each by its serial, several at once) and in
+  recovery's sideload mode, with how to connect one when there is none. For
+  a phone in fastboot it shows the variables (`getvar all`), the lock and
+  secure-boot state, the A/B slots, the battery and the versions, and it
+  reboots (Android, bootloader, fastbootd, recovery, EDL), sets the active
+  slot, flashes an image into a partition (one slot or both), boots an image
+  once, erases and formats, and runs `flashing unlock / lock /
+  unlock_critical / lock_critical` and `oem unlock / lock`. In sideload mode
+  it sends an OTA package (`adb sideload`) with its progress. The platform
+  tools' `fastboot` and `adb` are found on the PATH, in the Android SDK
+  (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, Android Studio's folder) or through
+  `AXROSS_FASTBOOT` / `AXROSS_ADB`.
+  - **Nothing changes a phone without asking.** Each change names the phone
+    (product and serial), the partition, the file and what follows; unlock
+    and lock (they wipe the phone), erase, format and flashing a firmware or
+    boot-chain partition want the serial typed. An image that cannot be
+    meant for the partition - missing, empty, a zip, larger than the
+    partition (a sparse image: what it writes) - is refused, and a change is
+    refused when the phones attached changed since the choice. Every command
+    runs in the background with Stop; closing the window ends it.
+  - **The Android Device window has a Boot & Unlock tab:** verified boot
+    (green, yellow, orange, red), the bootloader lock, OEM unlocking,
+    dm-verity, slot, bootloader and baseband versions, and restarts into the
+    bootloader, fastbootd, recovery or sideload (then the Android Devices
+    window shows the phone in fastboot).
+  - **A phone's pane has an Android submenu** at the top of its right-click
+    menu: Info, Apps, SMS, Logcat, Screenshot, Reboot to… and Fastboot…,
+    each opening its tab. A phone connected for file transfer (MTP) gets one
+    that explains how USB debugging gives it the device tools. *Pane ▸
+    Android Device…* says why it is off when the pane is no phone.
+- **Install on ▸ a phone, from the right-click menu of an APK.** One or more
+  `.apk` files selected - on this computer or any connection (SFTP, SMB, a
+  phone…) - offer *Install on ▸* with every phone attached, by model and
+  serial ("Pixel 8 (35…)"), and *All connected devices* when there are two
+  or more; a phone in the bootloader is shown greyed out (no app install),
+  and with none a greyed entry says how to connect one. The list is read in
+  the background when the submenu opens. The question offers *replace
+  existing (-r)* and *allow downgrade (-d)*; the install runs in a window of
+  its own with progress and Stop (an APK on another connection is fetched
+  into a private file first and removed afterwards) and shows each phone's
+  result - Android's reason in words where it refuses.
+- **Closing a pane shares the room evenly again.** When one of several panes,
+  terminals or disconnected placeholders is closed, the ones left in its
+  workspace even out, as when a pane is added (a pane taking an unused one's
+  place and a restored layout keep their sizes).
+- **The Android Device window's Logcat has a search.** Ctrl+F; text or a
+  regular expression, with or without case; it marks the hits, shows only
+  the matching lines or hides them (the many lines of a busy system
+  service, say); F3 / Shift+F3 or Enter go from hit to hit and wrap round.
+  It holds for lines read later too, while Follow reads; Save… saves what
+  is shown.
+- **The extension table sorts.** A click on a column's header (On, Name,
+  Version, Source, Description, Status) sorts by it, a second click the
+  other way round; versions sort as numbers (1.9 before 1.10), names
+  without regard to case, On puts the switched-on first. A tick switches
+  the extension its row shows, however the table is sorted.
+- **A new pane shares the room evenly.** Adding a pane, a connection in a
+  new pane or a split now gives every pane of the workspace the same room;
+  a new pane used to take what was left and the others kept their sizes.
+  A restored session keeps its saved sizes, and a connection that takes an
+  unused pane's place keeps that pane's size.
+- **A SQLite browser: local databases read and written, remote ones read.**
+  A double-click or Enter on a SQLite database - told by its first 16
+  bytes, not its name - opens it in a window of its own; *Open With ▸ Open
+  as SQLite Database* opens any file, F3 opens it read-only (in a window of
+  its own when it is already open for writing). Tables, views, indexes and
+  triggers on the left; the rows a page at a time, sorted and filtered by
+  SQLite itself, with the storage class of every value said; the schema; a
+  SQL editor with history, parameters and Explain Query Plan (a script too
+  long to show - over 2 MB or 10,000 lines, a line of more than 100,000
+  characters, or long lines of more than 300,000 in all, judged by what the
+  editor would hold after a paste - is loaded aside and run from there,
+  and *Discard Loaded Script* gives back what was typed); integrity and
+  foreign-key checks; CSV import, and export as CSV, JSON or an SQL dump
+  (never onto the open database itself).
+  - **Local databases** are edited in place: cells, rows and the structure
+    (tables, columns, indexes), and what the SQL editor does - every change
+    waits in one pending transaction until *Commit*, *Revert* drops it all,
+    and other programs cannot write meanwhile (SQLite's own locking); up
+    to 256 MB they are kept in memory, not in the file, until then (a
+    larger change spills into the file, as SQLite does, and the window says
+    so). A backup copy is
+    written beside the file before its first change
+    (`name.axross-date.bak`); the newest three of those are kept (a
+    setting), a `.bak` of your own is never touched. A row is changed only while it still
+    holds what was read. *Database ▸ Save a Copy…* writes the database as
+    the window shows it, pending changes included - built beside the
+    target and renamed into place, never over a database another axross
+    window has open nor over a file with a journal or log beside it. Changes SQLite rolls
+    back by itself (a full disk at Commit, a statement that runs out of memory, a
+    stopped write) are said at once and come back as a script in the SQL editor;
+    Commit never reports changes it did not write.
+    `journal_mode` `OFF`/`MEMORY` and `synchronous=OFF` are refused.
+  - **A limit, as SQLite's:** do not let another program copy or move a
+    file over a database while it is open here (sqlite.org, *How To
+    Corrupt An SQLite Database File*). Commit refuses a file that was
+    renamed over, moved or deleted (by its identity, looked at once, at
+    Commit) and offers *Save a Copy…* and *Revert*; no overwrite in place
+    (`cp other.db app.db`) is detected - a commit after one can damage
+    the file.
+  - **Remote databases** (SFTP, S3, WebDAV, ADB, an MTP phone, …) are
+    downloaded into a private copy and only read in this version - to
+    change one, copy it to a local folder, edit it there and copy it back.
+    Writing a remote database back is planned for a later release. A local
+    path on a remote file system's mount - an MTP phone's folder, a GVFS,
+    FUSE, network (NFS, SMB, 9p, …) or host-shared (vboxsf, virtiofs, …)
+    mount - is handled the same way, as a private copy, and the window says
+    which: nothing is written there.
+  - **Read-only** also: a file that cannot be written (the window says
+    why), a profile flagged production (with no switch at all), a database
+    from an archive, and the setting. One window writes a file at a time.
+  - **A database from somewhere else is treated as hostile:** its views
+    and triggers may not call unsafe functions or load extensions, nothing
+    else can be attached, every statement can be stopped, any read that needs
+    more than 3 GB of SQLite's memory is stopped (the pending changes stay
+    pending; a statement that writes is never stopped by it), a value a view
+    or a statement computes is at most 256 MB, a TEMP table may not take
+    the name of a table of the file, and a file whose
+    views, triggers or foreign keys are chained deep enough to crash SQLite
+    (30,000 nested views do) is refused. All of it runs on a worker thread
+    - opening too: no file system call on the window's thread, so a hanging
+    mount never holds it; the window never waits for the database. It
+    closes from its [x] or the window manager whatever has the focus, and
+    scrolls a tab rather than draw parts over each other when it is low.
+  - Settings: *Files & Panes → SQLite browser*.
+- **Every file opens the same on a server, a phone or the RAM workspace as
+  on the local disk.** What a double-click, Enter or F3 opens is decided
+  from the file alone (its name, else its first bytes), never from where it
+  lies. Before, a picture on a phone or a server went to the media viewer
+  (a .pgm to the editor), and a ZIP, a .tar.gz or a .docx there opened in
+  the hex editor; now they open in the image viewer and the archive view
+  as local ones do, Prev / Next included. Those viewers get a private copy
+  (readable by you only, a safe name, in axross's spool folder), fetched
+  in the background with a progress window and Cancel, after a question
+  past 64 MB, removed when it is no longer needed. Videos open in the media
+  viewer on a double-click - a remote one fetched that way, not refused
+  past the open size limit -, a picture without an extension opens as a
+  picture, sound files (MP3, FLAC, Ogg, WAV, Opus, M4A, AAC, ...) play in
+  the media player instead of the hex editor, fonts open in a new font
+  preview (name, style, version, samples, the glyphs), and office
+  documents and HEIC pictures go to the desktop's application with a note
+  that axross has no viewer of its own. *Open With ▸ Open with the System
+  Application…* hands any file to the desktop's program, and *Open With ▸
+  Open Rendered (Safe)* draws an HTML file without loading anything it
+  names (a double-click still opens it as text). A remote file dragged
+  into another program arrives as its local copy, fetched in the
+  background (drag it again once it is there) - no more broken `sftp:`
+  link. Closing the archive panel removes a remote archive's copy. Find
+  Files opens a remote archive too.
+- **Open a path from the command line.** `axross PATH ...` shows each file
+  or folder in a pane of its own, selected in the folder that holds it;
+  `axross --profile=NAME -- /remote/path` opens the path on a saved
+  connection (with the usual password prompt). Paths are taken literally:
+  `--` ends the options, so a name starting with `-` is a path, and nothing
+  is expanded. Before the window comes, each path is only looked at to see
+  that it exists - all of them together, for a second at most - so a hung
+  mount cannot stop it from coming. Together with `--script` or an MCP
+  mode the paths are refused. axross-files-matrix uses this for "Open in
+  axross".
+- **The Connection Manager from the command line.** `axross
+  --connection-manager [NAME]` opens it at the start, with the saved
+  connection NAME loaded - where a password can be stored for it (a key's
+  passphrase never is). axross-files-matrix offers it for a system that
+  needs unlocking.
+- **MCP `list_remote_profiles` says more, still without a secret.** Per
+  profile `needs_secret` (only a password to store in the GUI is missing;
+  `null` for an SSH key, which may want a passphrase that is never stored)
+  and `protocol_name`; beside the profiles, `protocols`: every
+  protocol axross has a backend for, from the registry at run time (id,
+  name, how it signs in, default port) - no SDK imported, no network.
+- **`list_remote_profiles` reads no secret, not even to see whether one is
+  there.** Profiles are listed without their keyring fields; where the
+  answer depends on a keyring entry (a password kept there, an Azure key),
+  `needs_secret` is `null` - unknown - never a guess. `docs/mcp-tools.json`
+  is regenerated.
+- **Remote profiles: a connect that is given up frees its slot.**
+  `close_remote_profile` on a profile still connecting, a cancel or the
+  call's timeout abandons it and frees its slot at once (the call returns
+  then; the connect goes on alone and its connection is released the
+  moment it is made, never registered) - so timed-out connects never count
+  as calls that "did not stop" and never lock the other tools. A dropped
+  HTTP session gives up its connects too. The limit of 8 open profiles
+  counts the ones being connected, under the lock: ten opens at once give
+  exactly eight. In an agent sandbox the list names only profiles of
+  allowed hosts.
+- **Remote profiles: given-up connects still count, and a profile is named
+  by its key.** A connect given up (a cancel, a timeout, a close) counts
+  toward the limit of 8 until its thread ends - a client that keeps giving
+  up and trying again never piles up connects - and an open of the same
+  profile meanwhile takes that connect up instead of starting another. A
+  close that answers `closed: true` while a connect ends never leaves it
+  open. A profile whose stored name differs from its `name` field, or whose
+  name holds control characters, is neither listed nor opened over MCP (a
+  hand-edited file could make one row open another profile's host);
+  `left_out` counts them. `list_remote_profiles` comes in pages of at most
+  1000 (`offset`, `limit`, `next_offset`, `total`), and says `incomplete`
+  when the profile file could not be read whole. The connect runs in the
+  call's context (its session).
+- **The command line says what it cannot open.** `axross --profile=NAME`
+  or `--connection-manager=NAME` with no such saved connection, and a local
+  PATH that does not exist, end with exit code 2 and a message (the paths
+  are looked at together, for a second at most - ones on a mount that does
+  not answer never hold the start - and control characters are escaped);
+  `AXROSS_MCP=1 axross PATH` is refused (the MCP server opens no window).
+- **Messages: a phone's SMS, MMS and contacts - read, written and sent -
+  over USB or Bluetooth.** *Tools ▸ Messages…* (Ctrl+Alt+M), the Android
+  Device window's SMS tab (*Open Messages…*) and the Bluetooth panel
+  (*Messages…* on a paired phone) open a window of the phone's
+  conversations: names and photos from its contacts, the last message and
+  the unread count, a search; a chat of bubbles with the day, the time and
+  the delivery state (sending, sent, delivered, failed - *Send Again*),
+  an MMS's pictures inline and its parts saved; older messages read as you
+  scroll up (a conversation of 100,000 is read a page at a time). *New
+  Message* takes names (completed from the contacts) or numbers, several
+  at once after a question naming them; a counter says GSM-7 or UCS-2 and
+  the parts; a phone with two SIMs offers both. A new message appears at
+  once, with a desktop notification (a setting; the text only when you
+  say so). Export a conversation or all as text, HTML or CSV; back up
+  every message to one JSON Lines file (the companion protocol's format,
+  docs/USAGE.md) and restore one to the phone; every file readable by you
+  only (0600). **One window per phone**, by its ADB serial or Bluetooth
+  address: two phones - also two of the same model - at once, nothing
+  shared; a phone picker names them all.
+  - **Over USB** with *axross-android-companion*, a small open-source app
+    axross installs (*Install Companion…*: the release this axross is
+    pinned to, its SHA-256 checked against the one built in, the release's
+    sums and GitHub's digest, or a local APK for development), grants its permissions (`pm grant`) and starts; the
+    window says what it needs - not installed, permissions to grant on the
+    phone, connected. The app answers only through ADB (the shell user or
+    root), on an abstract socket - no TCP port. Without it the messages
+    are read through the shell where Android lets it, and Send opens the
+    phone's SMS app with the text.
+  - **Over Bluetooth** through BlueZ's obexd: Message Access (MAP) lists,
+    reads, sends, marks and deletes, event reports tell new messages (a
+    look every minute where none come); Phone Book Access (PBAP) reads the
+    contacts. The window says when obexd, the pairing or the phone's
+    message access is missing.
+  - Sending is always yours (Send or Ctrl+Enter, nothing else); a profile
+    marked production and the paranoid security mode only read. Nothing of
+    a message or a number is logged (log area *Messages*), nothing leaves
+    the computer but the companion download you ask for.
+- **Messages: what its third release review found, fixed.**
+  - **"Not sent" only on proof.** Any failure once a send was handed on -
+    a stream whose framing broke, an error of any other kind - is "may
+    have been sent", never "not sent"; only a refusal the phone answered,
+    or a send that provably never left, is. A Bluetooth push that ends in
+    an error after it began is "?" too, and Send Again asks first.
+- **Messages: what its fifth release review found, fixed.**
+  - Hundreds of long messages that were not sent no longer hold the window
+    when a conversation is opened: their bubbles come in small batches, and
+    a burst of the phone's answers is handled a slice at a time.
+  - A message whose note failed (another axross held the outbox), or that
+    was stopped while it was noted, leaves nothing behind that a later
+    window could offer to send again.
+  - A window opened from an ADB pane knows the phone's device id, so its
+    sends are found again after the companion's data was cleared.
+  - Another axross holding the outbox costs one wait, not one a message,
+    also when axross quits; a second axross never calls a message "not
+    sent" that the first one is about to send; Show also finds a
+    conversation the list's search hides.
+- **Messages: what its fourth release review found, fixed.**
+  - **A close marks only its own queued sends "not sent".** A send an
+    earlier window, run or axross process left on its way keeps its state
+    and is asked about; over Bluetooth it is "?" and sent again only after
+    a question. What changed in the last moments is written before axross
+    ends.
+  - **Send never waits for the disk.** The outbox is written on a thread
+    of its own; a send goes only once its file stands, and the text box
+    keeps the text (and takes no second Send) until then. Another axross
+    holding the outbox for more than five seconds is said, and nothing is
+    sent. Reading the outbox takes no lock.
+  - **A message that was not sent is never lost.** It stays, also off
+    screen and beyond the 50 bubbles a conversation shows, until it is
+    sent again or forgotten; the conversation list marks its conversation
+    *Not sent*, and the note counts it, with *Show*.
+  - Unreadable saved sends are said until *Dismiss*; another phone's
+    folder is never tidied; two phones of one model and serial keep their
+    own sends (by the phone's own device id); presentation mode hides the
+    draft under axross's themes too; a D-Bus link dropped during a
+    Bluetooth push is "?".
+  - **A queued send is never lost.** It is written to the outbox when Send
+    is pressed, before it waits behind another; closing the window keeps
+    it as "not sent", and the next window offers Send Again.
+  - **No clock decides.** "The phone never got it" is believed only on
+    companion 0.1.3's own proof that no send of that connection was ever
+    dropped - a phone clock that jumps forward can no longer fake it;
+    older companions never say "not sent" this way.
+  - **Companion 0.1.3** (protocol 2, revision 2) is the one axross now
+    installs; 0.1.2 and 0.1.1 are still spoken to, with the offer to
+    update them.
+  - **The outbox** keeps one file per send: two axross processes never
+    overwrite each other's, a newer state wins, a file that cannot be read
+    is kept aside as `.corrupt` and said, an open send is never dropped by
+    the computer's clock, crash leftovers are removed and the sends of the
+    same phone under an older key are taken over.
+  - One question per send at a time; two "not found" answers at least 3 s
+    apart; a send the phone still checks is asked on, more and more slowly,
+    never given up. Thousands of open sends no longer freeze the window.
+  - The presentation mode also hides the draft, turns Copy Text off and
+    re-words an open export dialog. An older companion is offered an
+    update also when connecting to it fails, and companion 0.1.1 is started
+    its own way; the APK is checked again whenever it moved.
+- **Messages: what its second release review found, fixed.**
+  - **One send, one identity.** A send gets its id when you press *Send*;
+    its bubble appears at once - also for a *New Message* - and it is
+    noted in the phone's outbox on this computer (0600, until its end is
+    known, seven days at most) before anything goes; only then is the text
+    box cleared. Every retry goes under that id, across Connect Again and
+    a restart of axross, so the companion never sends it twice; statuses
+    are matched by the id, never by a send number that a restarted
+    companion counts anew. A write that failed after its bytes went is
+    "may have been sent", never "not sent". "The phone never got it" is
+    believed only from the companion's store of sends it went to, said
+    twice; a send still being checked on the phone is "pending". A stopped
+    send on its way is asked about without a click, and a note above the
+    text box stays while a message may have been sent. *Forget This
+    Message*, and *Send as a New Message…* (after a question) where the
+    phone cannot tell.
+  - **Companion 0.1.2** (protocol 2, revision 1): it keeps its sends for
+    24 hours across its restarts and names its store of sends in its
+    hello; events carry the send's id; send ids never start at 1 again;
+    a backup is acknowledged as it is written, so a slow disk never
+    stalls other requests; tokens are taken from the shell only.
+  - **Only the pinned companion APK counts.** The check of the signer
+    certificate is gone (a certificate in a signing block Android never
+    verified proved nothing): the installed APK must be, byte for byte,
+    a pinned one. It is checked again before each new token; one that was
+    replaced meanwhile, or a socket that refuses every token, ends the
+    reconnecting with a warning.
+  - **Pictures.** Only JPEG, PNG, GIF, WebP and BMP are decoded, told by
+    their first bytes - an SVG, svgz or PDF "picture" no longer renders
+    for minutes into gigabytes - one at a time, and other formats than
+    JPEG at most 12 megapixels. An MMS never shows another conversation's
+    picture.
+  - **No freeze.** A burst of 20,000 messages from new numbers, and an
+    address book of 100,000 contacts, no longer hold the window; a new
+    message no longer resets the conversation list or its selection.
+  - **Right-click** on a message works again (it raised an error).
+  - **Bluetooth.** A Stop half-way through a send shows each recipient
+    as it is (sent, ?, not sent) and never puts the text back for a
+    duplicate; a message reported during a listing is no longer lost;
+    MIME headers and vCards are bounded; transfers time out when idle, not
+    after a total.
+  - **The presentation mode** hides names, numbers and texts also in
+    notifications, questions, search results, attachments and the
+    recipients field, in every window, and is kept until switched off.
+  - Two phones whose builds tell a placeholder serial number get two
+    windows; the window says while the companion is the default SMS app.
+- **Messages: what its release review found, fixed.**
+  - **A send goes out only when it should.** Stop and closing the window
+    stop a send that has not gone yet - it never reaches the phone, and its
+    text comes back; sends have a lane of their own, so photos and
+    thumbnails never hold one back. A send whose answer was lost (the link
+    broke, no answer, stopped on its way) shows **?** "may have been sent"
+    instead of "not sent": axross asks the phone (each send carries an id
+    the companion remembers - for 24 hours since companion 0.1.2) and a second send of it is
+    refused by the phone; when the companion restarted meanwhile and
+    forgot, the message stays "?" and *Send Again* asks first. *Send
+    Again* passes every check a send passes,
+    the several-recipients question too, and is not offered for an MMS. A
+    status that comes right behind a send's answer is no longer lost.
+  - **Read-only is read at every change:** the paranoid mode switched on
+    with the window open counts at once.
+  - **The companion proves itself, and only the companion is trusted.**
+    Companion protocol 2 (axross-android-companion 0.1.1): axross starts
+    the service with a fresh secret token that only the shell can pass,
+    and the companion must prove it knows the token before it is sent
+    anything - an app that squats on the socket's name is refused. Before
+    permissions are granted, the service started or a connection made, the
+    app installed under the companion's name must be, byte for byte, a
+    pinned APK (the certificate check is gone, see below); the debug build
+    only with the setting `messages_companion_debug`. The cached APK is checked against
+    the pin again before each install.
+  - **The connection never wedges:** one reconnect loop at a time,
+    "connected" only after a whole handshake; a stopped backup leaves a
+    working connection.
+  - **No freeze:** contact photos and MMS pictures are decoded in the
+    background, at most 40 megapixels or 32 MB; a burst of new messages is
+    one update of the list and one notification ("12 new messages"), at
+    most one every five seconds.
+  - **Bluetooth:** sends hold the companion's limits (10 recipients, 5000
+    characters, 30 parts, no service codes); a listing past 65,535
+    messages goes on without timestamps and says when it is cut, as for
+    contacts; vCard photos and MMS parts are read in bounded time and
+    memory; a push without a final status is "may have been sent".
+  - **More:** a restore is streamed, never held in memory, in chunks
+    bounded by size, and ended on the phone also when stopped; the
+    default-SMS-app question comes when you ask for mark read or delete and
+    says that incoming MMS are lost meanwhile; the part counter cuts as
+    Android does (flags, emoji sequences, accented letters); notifications
+    carry no markup; ADB's debug log never holds message text; one phone
+    over USB and over the network is one window; *Hide Names, Numbers and
+    Texts* (Ctrl+Shift+P) for screenshots; untranslated errors translated.
+- **With the Python libraries of Debian 13 and Fedora 44/45.**
+  - axross installs and runs with the libraries Debian 13 and Fedora
+    44/45 ship (paramiko 3.5, Pillow 11.1, cryptography 43, Pygments 2.18,
+    pypdf 5.0, urllib3 2.3, requests 2.32.3, dulwich 0.22.7, pymongo 4.10,
+    dnspython 2.7), so the distributions can package it. **What pip
+    installs keeps the security floors**: the version floors of the PyPI
+    package stay the first releases free of the known advisories (Pillow
+    13.0.0, pypdf 6.21.4, urllib3 2.8.0, cryptography 50.0.0, paramiko 5.0,
+    Pygments 2.20.0, requests 2.33.0, dulwich 1.2.9, pymongo 4.18.3,
+    setuptools 84.1.0 and wheel 0.46.2 to build), and dnspython's rises to
+    2.9.2 (GHSA-vvf4-9x63-8xvv). Only the distributions' packages lower
+    them, in their own build: they backport security fixes into the
+    versions they ship (Debian's Pillow 11.1.0-5+deb13u3 is not Pillow
+    11.1.0). PyQt6 has no upper bound any more (6.12 has no QtPdf: PDFs
+    then get the generic viewer unless PyQt6-Pdf is installed).
+  - A library older than its security floor that pip did not install for
+    axross (installed with `--no-deps`, or brought along by something
+    else) is said at the start in the status bar and in the log, with the
+    `pip install -U` to run (`python -m core.dep_floors` lists them); a
+    distribution's own libraries never are.
+  - A distribution package installs `/etc/axross/no-update-check`: no
+    update check at the start, and the update window says that the
+    package manager updates axross (not on Windows, where `C:\etc` is
+    anybody's). A missing optional library is named by the
+    distribution's package (`sudo apt install python3-boto3`), not by pip.
+  - A desktop entry, AppStream metadata and the icon for the packages
+    (`packaging/linux/`); the Arcade games are in the wheel again (they
+    raised ModuleNotFoundError on a pip install).
+  - Older libraries say what they cannot do: py7zr before 1.0 is treated
+    as not installed (its listing has no symlink flag), pypdf before 5.0
+    reads but does not clean.
+  - ZIP files whose names were written in a DOS code page (Russian cp866
+    and the like) show and extract their names right also with chardet
+    6.0 (Fedora 44 and 45), which looked only at the web's encodings and
+    left such names as cp437 garble. The encoding a text file's
+    properties name is guessed from every code page too.
+  - Remove Metadata cleans PDFs again with pypdf 5.0 to 6.6 (Debian 13
+    has 5.4): every PDF ended in "the PDF could not be rewritten".
+  - A PDF saved under a picture's name (x.png) shows its first page also
+    on Debian, whose Qt has no PDF image plugin unless
+    qt6-image-formats-plugin-pdf is installed: it said "cannot decode".
+  - SCP to a host whose RSA key is in known_hosts verifies it with a
+    SHA-2 signature, as SFTP does, also with paramiko 3.5 (Debian 13,
+    Fedora 44). It asked for SHA-1 first: weaker, and on Fedora, whose
+    crypto policy refuses SHA-1 signatures, the connection broke off.
+- **Markdown reader** (axross-markdown 0.17.5): a zoom out keeps the place
+  read; no long turn of the window on raw HTML tables, pages of images,
+  long emphasis runs, flattened lists or many headings; the first screen of
+  a long text comes before the rest, and Find goes on into the part shown
+  later; right-to-left text by its own direction, Find across Unicode's
+  normal forms.
+
 ## 0.15.185 - 2026-11-23
 
 A hotfix for ADB folders: listings of a phone's `/` and other folders with

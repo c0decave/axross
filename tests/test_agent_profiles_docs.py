@@ -68,7 +68,8 @@ def test_happy_the_menu_entries_and_the_store_are_named_as_on_screen(name):
     for needle in (on_screen(name, "New Tab from Profile"), on_screen(name, "Apply Profile…"),
                    on_screen(name, "Edit Agent Profiles…"),
                    on_screen(name, "Install from Catalog…"),
-                   _path(name, "Tools", "New Agent Tab from &Profile"),
+                   # Tools ▸ Agent ▸ since Tools has submenus (UX audit of 2026-11-26)
+                   _path(name, "Tools", "&Agent", "New Agent Tab from &Profile"),
                    _path(name, "Agent Settings", "**Profiles**"),
                    "(Preset)" if name.endswith("_de.md") else "(preset)",
                    on_screen(name, "*Copy*"),

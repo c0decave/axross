@@ -603,7 +603,14 @@ class WorkspaceMixin:
         folder = self._local_folder_or_home(cwd) if cwd else self._terminal_start_folder()
         term = self._preset_make_terminal_pane("local", cwd=folder)
         root = ws.root
-        root.addWidget(term)
+        # A full row gets the shell below its last terminal (as Open
+        # Terminal does), and with no room left at all a workspace of its
+        # own: added to the row regardless, ten shells made the window
+        # 2,666 px wide.
+        horizontal = root.orientation() == Qt.Orientation.Horizontal
+        if not (horizontal and self._stack_terminal(root, term, 0, root.count())):
+            if self._add_terminal_to_row(root, term):
+                return term  # (in a workspace of its own)
         term.show()
         # Once the layout has its size; a hidden root has none yet.
         QTimer.singleShot(
@@ -616,7 +623,8 @@ class WorkspaceMixin:
         workspace comes to the front, where the user can type in it."""
         term = self.add_terminal_pane(ws)
         if term is not None:
-            self._show_workspace(ws)
+            # (no room left in *ws*: it is in a workspace of its own)
+            self._show_workspace(self.workspace_of(term) or ws)
             term.setFocus()
         return term
 
@@ -914,16 +922,23 @@ class WorkspaceMixin:
         rename = menu.addAction(icon("edit"), tr("&Rename Workspace…"))
         rename.triggered.connect(lambda _c=False: self._ask_rename_workspace())
         ws = self._current_ws
+        from ui.menu_tips import set_enabled
+
         detach = menu.addAction(icon("window-restore"), tr("&Detach to Window"))
-        detach.setEnabled(ws.window is None
-                          and sum(w.window is None for w in self._workspaces) > 1)
+        # Disabled with the reason in its tooltip (ui.menu_tips).
+        set_enabled(detach, ws.window is None
+                    and sum(w.window is None for w in self._workspaces) > 1,
+                    tr("Only with another workspace left in the main window: "
+                       "Workspace ▸ New Workspace makes one"))
         detach.triggered.connect(lambda _c=False, w=ws: self.detach_workspace(w))
         close = menu.addAction(icon("x"), tr("&Close Workspace"))
-        close.setEnabled(len(self._workspaces) > 1)
+        set_enabled(close, len(self._workspaces) > 1,
+                    tr("The last workspace cannot be closed"))
         close.triggered.connect(lambda _c=False, w=ws: self.close_workspace(w))
         menu.addSeparator()
         move = menu.addMenu(icon("move-right"), tr("&Send Pane to Workspace"))
-        move.setEnabled(self._pane_to_move() is not None)
+        set_enabled(move.menuAction(), self._pane_to_move() is not None,
+                    tr("No pane to send: click a pane first"))
         move.aboutToShow.connect(lambda m=move: self._fill_move_menu(m))
         self._fill_move_menu(move)
         menu.addSeparator()

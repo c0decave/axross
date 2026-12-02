@@ -28,13 +28,30 @@ from tests.telnet_pty_server import PtyTelnetServer  # noqa: E402
 import core.telnet_client as tc  # noqa: E402
 
 
+def _count_sleeps_of_this_thread(monkeypatch) -> list[float]:
+    """The pauses the calling thread takes. tc.time is the time module
+    itself: its sleep is patched for every thread of the process, and a
+    thread an earlier test left running is no part of the upload (Fedora
+    45: "1 pauses, 45.0 s asleep" - the reaper of core.image_worker's child
+    pool, which sleeps a quarter of its 180 s idle time per round)."""
+    pauses: list[float] = []
+    real_sleep = time.sleep
+    uploader = threading.get_ident()
+
+    def sleep(seconds):
+        if threading.get_ident() == uploader:
+            pauses.append(seconds)
+        real_sleep(seconds)
+
+    monkeypatch.setattr(tc.time, "sleep", sleep)
+    return pauses
+
+
 def test_an_upload_is_not_paced_by_sleeps(tmp_path, monkeypatch):
     with PtyTelnetServer(cwd=str(tmp_path)) as srv:
         s = tc.TelnetSession("127.0.0.1", srv.port, "u", "pw")
         try:
-            pauses: list[float] = []
-            real_sleep = time.sleep
-            monkeypatch.setattr(tc.time, "sleep", lambda t: (pauses.append(t), real_sleep(t)))
+            pauses = _count_sleeps_of_this_thread(monkeypatch)
             data = os.urandom(2 * 1024 * 1024)
             with s.open_write(str(tmp_path / "up.bin")) as fh:
                 fh.write(data)
@@ -43,6 +60,18 @@ def test_an_upload_is_not_paced_by_sleeps(tmp_path, monkeypatch):
             assert sum(pauses) < 0.5, f"{len(pauses)} pauses, {sum(pauses):.1f} s asleep"
         finally:
             s.close()
+
+
+def test_edge_another_threads_sleep_is_not_counted_as_the_uploads(monkeypatch):
+    """The counter of the test above: a sleep in another thread is not one
+    of the uploading thread's pauses; one in this thread is."""
+    pauses = _count_sleeps_of_this_thread(monkeypatch)
+    other = threading.Thread(target=time.sleep, args=(0.2,))
+    other.start()
+    other.join()
+    assert pauses == []
+    time.sleep(0.01)
+    assert pauses == [0.01]
 
 
 def test_a_full_send_buffer_waits_instead_of_failing(monkeypatch):

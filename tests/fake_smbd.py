@@ -10,7 +10,8 @@ wrapper below puts the action a server would send.
 
 ``stop()`` ends the server and cuts its connections: a server that went
 away. impacket is an optional dependency (the ``wmi`` extra): the tests
-importorskip it.
+importorskip it, and :func:`no_session_reason` says when the installed one
+cannot open a session.
 """
 
 from __future__ import annotations
@@ -24,6 +25,33 @@ SHARE = "SHARE"
 
 _ACTION_FOR_DISPOSITION = {0: 0, 1: 1, 2: 2, 3: 2, 4: 3, 5: 3}
 _patched = False
+
+
+def _impacket_version() -> tuple[int, ...]:
+    from importlib import metadata
+
+    try:
+        text = metadata.version("impacket")
+    except metadata.PackageNotFoundError:
+        return ()
+    parts = []
+    for piece in text.split(".")[:2]:
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        parts.append(int(digits or 0))
+    return tuple(parts)
+
+
+def no_session_reason() -> str:
+    """Why no session can be opened with the installed impacket, "" when it
+    can. impacket 0.13 rewrote the SMB2 session setup; 0.12 (Debian 13,
+    Fedora 44) answers NTLM without the signing flag, and smbprotocol
+    refuses such a session ("Signing without integrity"). A refused login
+    is answered by either."""
+    version = _impacket_version()
+    if version and version < (0, 13):
+        return (f"impacket {'.'.join(map(str, version))}'s SMB server negotiates NTLM without "
+                "signing, which smbprotocol refuses; impacket 0.13 or newer opens a session")
+    return ""
 
 
 def _patch_create_action() -> None:
@@ -63,7 +91,7 @@ class FakeSmbd:
                                    ntlm.compute_nthash(PASSWORD).hex())
         self._server.setSMBChallenge("")
         self.connections: list = []
-        server = self._server.getServer()
+        server = self._socket_server()
         server.daemon_threads = True
         accept = server.process_request
 
@@ -88,8 +116,17 @@ class FakeSmbd:
                 time.sleep(0.05)
         raise RuntimeError("the SMB test server did not start")
 
+    def _socket_server(self):
+        """impacket's SMBSERVER (a socketserver) under the SimpleSMBServer.
+        getServer() came with impacket 0.13; 0.12 (Debian 13, Fedora 44)
+        keeps it only in its private attribute."""
+        get = getattr(self._server, "getServer", None)
+        if get is not None:
+            return get()
+        return self._server._SimpleSMBServer__server
+
     def stop(self) -> None:
-        server = self._server.getServer()
+        server = self._socket_server()
         server.shutdown()
         # Cut the open connections first: server_close() joins the
         # handler threads, which serve a connection until it ends.

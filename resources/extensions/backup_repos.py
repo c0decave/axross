@@ -37,7 +37,7 @@ from core.subprocess_env import clean_child_env
 EXTENSION = {
     "name": "Backup Repositories",
     "version": "1.0",
-    "description": "Right-click a folder: what a restic, Borg or duplicity repository holds - "
+    "description": "Right-click a folder: what a restic, Borg or duplicity repository holds – "
     "from its layout without a password, its snapshots with one.",
     "author": "axross",
 }

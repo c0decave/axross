@@ -71,6 +71,9 @@ def test_sad_the_image_viewer_info_line_neutralises_a_bidi_name(picture):
 
     dlg = ImageViewerDialog(LocalFS(), picture, siblings=[picture])
     try:
+        from tests.bg_wait import decoded
+
+        assert decoded(dlg)  # (decoded in the background: N6-M1)
         assert dlg.loaded
         assert RLO not in dlg._info.text() and "\ufffd" in dlg._info.text()
     finally:

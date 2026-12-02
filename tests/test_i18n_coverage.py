@@ -140,6 +140,11 @@ def _window_texts(language: str) -> list[tuple[str, str]]:
         win._reconnect_timer.stop()
         win.show()
         pump()
+        # The Extensions menu lists the switched-off extensions once their
+        # manifests are read in the background (it never waits for them).
+        from ui import extension_offers
+
+        assert extension_offers.wait_scanned(20)
         try:
             return _menu_texts(win)
         finally:

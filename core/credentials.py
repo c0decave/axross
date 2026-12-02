@@ -140,6 +140,13 @@ def is_keyring_available() -> bool:
     return _keyring_usable
 
 
+def keyring_known_unusable() -> bool:
+    """True only when the keyring was looked for already and none is
+    usable - never probes (the first probe asks the D-Bus daemon: not on
+    the GUI thread; release review 0.15.186, N4-L11)."""
+    return _keyring_checked and not _keyring_usable
+
+
 def recheck_keyring() -> bool:
     global _keyring_checked
     _keyring_checked = False
@@ -245,6 +252,21 @@ def get_password(profile_name: str) -> str | None:
     except Exception as exc:
         log.warning("Failed to retrieve password for profile %r: %s", profile_name, exc)
         return None
+
+
+def read_entry_strict(entry: str) -> str | None:
+    """The keyring entry *entry*, or None when there is none - raising
+    when the keyring cannot be read (a locked keyring, a D-Bus timeout):
+    unlike get_password(), which says None for every error, so a save's
+    roll-back took an unreadable entry for an absent one and deleted it
+    (release review 0.15.186, N5-L3). None too when no keyring is usable
+    (nothing could be written then either)."""
+    _ensure_non_interactive_keyring()
+    if not _keyring_usable:
+        return None
+    import keyring
+
+    return keyring.get_password(SERVICE_NAME, _entry_name(entry))
 
 
 def delete_password(profile_name: str) -> bool:

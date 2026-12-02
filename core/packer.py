@@ -37,6 +37,7 @@ import atexit
 import bz2
 import errno
 import gzip
+import importlib.util
 import io
 import logging
 import lzma
@@ -125,12 +126,29 @@ def zstd_decompress(data: bytes) -> bytes:
     return mod[1].decompress(data)
 
 
-def _have_py7zr() -> bool:
+def _installed(name: str) -> bool:
+    """Whether *name* can be imported - found, not imported (the Pack menu
+    asks for every right-click: importing py7zr pulled in Cryptodome,
+    cffi, brotli and multiprocessing on the GUI thread, half a second)."""
     try:
-        import py7zr  # noqa: F401
-    except ImportError:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):  # a broken install, or a parent that is no package
         return False
-    return True
+
+
+def _have_py7zr() -> bool:
+    """py7zr is installed and new enough for core.archive (1.0: the 7z code reads FileInfo.is_symlink)."""
+    if not _installed("py7zr"):
+        return False
+    from core import archive
+
+    return not archive.py7zr_problem()
+
+
+def _zstd_installed() -> bool:
+    """Whether zstd can be written - without importing it (_zstd_module
+    does, when a pack runs)."""
+    return _installed("compression.zstd") or _installed("backports.zstd")
 
 
 # ---------------------------------------------------------------------------
@@ -147,11 +165,15 @@ class Format:
     encrypts: bool = False  # takes a password
 
     def available(self) -> tuple[bool, str]:
-        if "zst" in self.fmt_id and _zstd_module() is None:
+        if "zst" in self.fmt_id and not _zstd_installed():
             return False, (
                 "zstd needs Python 3.14 or backports.zstd (pip install 'axross[archive]')"
             )
         if self.fmt_id == "7z" and not _have_py7zr():
+            if _installed("py7zr"):
+                from core import archive
+
+                return False, f"7z {archive.py7zr_problem()}"
             return False, "7z needs the py7zr package (pip install 'axross[archive]')"
         return True, ""
 

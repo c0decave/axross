@@ -186,6 +186,9 @@ def test_edge_the_dialog_keeps_the_sticky_bit_on_a_real_directory(tmp_path):
     try:
         dlg._widget._checks[6].setChecked(False)  # others read
         dlg.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+        from tests.bg_wait import wait_background
+
+        assert wait_background()  # (the chmod runs in the background)
         assert os.stat(shared).st_mode & 0o7777 == 0o1771
     finally:
         dlg.deleteLater()
@@ -256,6 +259,9 @@ def test_dialog_still_exposes_the_editor_and_applies(widget):
     APP.processEvents()
     dlg._widget._octal_edit.setText("640")
     dlg._apply()
+    from tests.bg_wait import wait_background
+
+    assert wait_background()  # (the chmod runs in the background)
     assert backend.calls == [("/tmp/y", 0o640)]
     dlg.deleteLater()
     APP.processEvents()

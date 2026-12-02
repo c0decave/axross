@@ -214,6 +214,9 @@ def test_happy_import_from_mailbox_closes_its_connection(tmp_path, monkeypatch):
         def get(self, name):
             return profile
 
+        def peek(self, name):  # (the list is made without reading the keyring)
+            return profile
+
     monkeypatch.setattr(PR, "ProfileManager", PM)
     folders = []
     monkeypatch.setattr("ui.mail_project.QInputDialog.getItem", staticmethod(lambda *a, **k: ("pop", True)))

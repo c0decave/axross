@@ -10,7 +10,7 @@ from core.i18n import tr
 EXTENSION = {
     "name": "Folder Treemap",
     "version": "1.0",
-    "description": "A panel that draws the current folder as a treemap - box area is size, "
+    "description": "A panel that draws the current folder as a treemap – box area is size, "
     "subfolders summed in the background (bounded); double-click a box to open it.",
     "author": "axross",
 }

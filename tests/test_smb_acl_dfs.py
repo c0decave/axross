@@ -19,6 +19,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+pytest.importorskip("smbprotocol")      # (the smb extra: Debian 13 has no package for it)
+
 from smbprotocol.security_descriptor import (  # noqa: E402
     AccessAllowedAce,
     AccessDeniedAce,

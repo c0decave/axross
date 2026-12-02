@@ -44,6 +44,32 @@ flow](#release-flow) below is the order in which a release is made; the
 [Self-update](#self-update-what-a-release-must-carry) section lists what
 it must carry for installed binaries to update.
 
+## Distribution packages (Debian, Fedora)
+
+A package for apt or dnf is built from the sdist against the **system's** Python libraries; nothing is bundled
+(distributions refuse a venv inside a package). What a packager needs, all in the sdist:
+
+- `pyproject.toml` declares the **security floors** for pip - the first releases free of the known
+  advisories (`core/dep_floors.py` `ADVISORY_FLOORS`; Pillow 13.0.0, paramiko 5.0, cryptography 50.0.0,
+  Pygments 2.20.0, `setuptools>=84.1.0` to build, ...; `tests/test_dep_floors.py` holds them equal) - and
+  PyQt6 without a cap. Debian 13 and Fedora 44/45 ship older releases and backport the security fixes
+  into them, so a distribution package lowers the floors in its build: the patch
+  `upstream-patches/axross-0003-distro-floors.patch` of c0decave/axross-packaging (paramiko 3.5, Pillow
+  11.1, cryptography 43, Pygments 2.18, `setuptools>=78.1.1`, ...), which its `distro-native` workflow
+  applies; the PyPI metadata keeps the security floors. A distribution's own libraries are never named
+  as too old at start. `build/requirements-bundle.in` keeps the advisory floors for the one-file builds.
+- `pip install --no-deps --no-build-isolation .`; the dependency packages are the table in
+  [INSTALL.md](../INSTALL.md#linux-distributions-the-systems-python-libraries). Optional features whose
+  libraries a distribution lacks are off and say which package they need.
+- `packaging/linux/`: `io.github.c0decave.axross.desktop`, `.metainfo.xml` (bump the `<release>` entry
+  and the screenshot tags for a release) and `.svg`.
+- An empty `/etc/axross/no-update-check` (a config file of the package; axross-markdown:
+  `/etc/axross-markdown/no-update-check`): the check at start stays off and the update window sends the
+  user to the package manager (`core.self_update.DISTRIBUTION_MARKER`).
+- `tools/distro-test.sh` does the install and a test run in a fresh Debian or Fedora container (apt/dnf only,
+  `--profile core` or `full`); the `distro-native` workflow of c0decave/axross-packaging runs it on
+  Debian 13 and Fedora 44/45. Which tests it runs: `tools/distro-tests.txt`.
+
 ## PyPI package
 
 The PyPI artifact is the normal Python distribution: an sdist plus a
@@ -678,7 +704,7 @@ it).
 
 ```bash
 export GH_HOST=github.com   # gh must talk to github.com, whatever its default host is
-VERSION=0.15.185
+VERSION=0.15.186
 ```
 
 1. **maintainer** - prepare the commit. `axross/_version.py` says
@@ -868,7 +894,7 @@ VERSION=0.15.185
 
 8. **maintainer** - assemble, sign and check the release, with the
    **field key**: a key of `FIELD_KEYS` in `scripts/sign_release.py`, the
-   key the binaries in use pin (for 0.15.185 that is still the first key,
+   key the binaries in use pin (for 0.15.186 that is still the first key,
    `rJX0yymA5/...`; see "Key rotation" below):
 
    ```bash

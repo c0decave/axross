@@ -24,6 +24,9 @@ Two parts, installed once when the ``ui`` package is imported
   instead. axross' own rich texts do neither, so they render as before; a
   hostile one reads as what it is. A label set to ``PlainText`` is left
   alone.
+* **Form rows and wizard pages.** ``QFormLayout.addRow(str, field)`` /
+  ``insertRow`` get a QLabel made in Python (through the wrappers above);
+  ``QWizardPage.setTitle`` / ``setSubTitle`` are defused.
 * **Progress and input dialogs.** Their label is a QLabel Qt makes in
   C++, so the QLabel wrappers never see its text: ``QProgressDialog(text,
   ...)``, ``setLabelText`` of QProgressDialog and QInputDialog and the
@@ -40,11 +43,12 @@ Two parts, installed once when the ``ui`` package is imported
   message boxes hold none - and the labels of a box made in Python do not
   open links.
 * **Text views.** ``QTextEdit`` / ``QTextBrowser`` (the agent transcript,
-  Markdown Preview, the scripting guide, the analysis dock) load images
-  through :func:`_safe_load_resource`: Qt resources, ``data:`` URLs and
-  regular local files up to :data:`MAX_IMAGE_BYTES` load as before; a
-  device, a FIFO, a socket, a huge file or anything else gets an empty
-  1x1 image - Qt then reads nothing itself.
+  the analysis dock, chat, the REPL's reference tabs) load resources
+  through :func:`_safe_load_resource`: Qt resources and ``data:`` URLs as
+  before; a local file - whatever it is, wherever it lies - or a share
+  gets a blank without a stat or a read (``/proc/self/pagemap`` ended
+  axross; a stale mount held the GUI thread) - Qt then reads nothing
+  itself.
 
 Item data set by role (``setItemData`` / ``setData`` with ``ToolTipRole``)
 is defused too. Item models that answer ``ToolTipRole`` in their own
@@ -59,14 +63,13 @@ import contextvars
 import functools
 import html
 import logging
-import os
 import re
-import stat
 from html.parser import HTMLParser
 
 log = logging.getLogger(__name__)
 
-#: A local image larger than this is not loaded into rich text (a real
+#: (No local image is loaded into rich text any more: _safe_load_resource.)
+#: A local image larger than this was not loaded into rich text (a real
 #: picture in a Markdown file is far smaller; /dev/zero has no end).
 MAX_IMAGE_BYTES = 32 * 1024 * 1024
 
@@ -963,61 +966,51 @@ def _no_external_links(box) -> None:
         pass
 
 
-def _local_path(url) -> str | None:
-    """The local file *url* names, or None for anything else."""
-    if url.isLocalFile():
-        return url.toLocalFile()
-    if url.scheme() == "" and url.path():
-        return url.path()
-    return None
-
-
-def _loadable(path: str) -> bool:
-    try:
-        info = os.stat(path)
-    except OSError:
-        return False
-    return stat.S_ISREG(info.st_mode) and info.st_size <= MAX_IMAGE_BYTES
-
-
 def _safe_load_resource(original):
+    """``loadResource`` of every QTextEdit / QTextBrowser that has none of
+    its own: Qt's resources (``qrc:``, ``:/``) and ``data:`` URLs as
+    before; anything else - a local file, a ``file://host/...`` share, a
+    relative name - a blank (ui.no_resources.blank_resource), without a
+    stat, an open or a read. It loaded regular local files up to
+    MAX_IMAGE_BYTES: procfs files say size 0 and ``/proc/self/pagemap``
+    read to its end ended axross (std::bad_alloc), the stat ran on the GUI
+    thread (a stale mount held it), and the stat-to-open gap let a FIFO
+    in. None of these views shows a local picture: the ones that do (the
+    Markdown viewer, its preview) read them on a worker themselves."""
     @functools.wraps(original)
     def load_resource(self, kind, url):
-        from PyQt6.QtGui import QImage
+        from ui.no_resources import blank_resource
 
         scheme = url.scheme().lower()
         if scheme in ("qrc", "data") or url.toString().startswith(":/"):
             return original(self, kind, url)
-        path = _local_path(url)
-        if path is not None:
-            if not os.path.isabs(path):
-                base = _base_folder(self)
-                path = os.path.join(base, path) if base else None
-            if path is not None and _loadable(path):
-                return original(self, kind, url)
         log.debug("rich text resource refused: %s", url.toString()[:200])
-        empty = QImage(1, 1, QImage.Format.Format_ARGB32)
-        empty.fill(0)
-        return empty
+        return blank_resource(kind)
 
     return load_resource
 
 
-def _base_folder(view) -> str | None:
-    """The folder a relative image of *view* is read from (a QTextBrowser's
-    source, else the document's base URL), or None."""
-    for get in (getattr(view, "source", None),
-                lambda: view.document().baseUrl()):
-        if get is None:
-            continue
-        try:
-            url = get()
-        except (RuntimeError, TypeError):
-            continue
-        if url is not None and url.isLocalFile():
-            local = url.toLocalFile()
-            return local if os.path.isdir(local) else os.path.dirname(local)
-    return None
+def _wrap_form_rows(cls) -> None:
+    """Wrap ``addRow`` / ``insertRow`` of QFormLayout: a label given as a
+    string became a QLabel Qt made in C++, past the QLabel wrappers - its
+    rich text loaded the pictures it named (review N-L7). The label is made
+    here, in Python, through those wrappers, with the field as its buddy
+    (as Qt sets it, for the mnemonic)."""
+    for name, index in (("addRow", 0), ("insertRow", 1)):
+        original = getattr(cls, name)
+
+        def wrapper(self, *args, _original=original, _index=index, **kwargs):
+            if len(args) > _index + 1 and isinstance(args[_index], str):
+                from PyQt6.QtWidgets import QLabel, QWidget
+
+                args = list(args)
+                label = QLabel(args[_index])
+                if isinstance(args[_index + 1], QWidget):
+                    label.setBuddy(args[_index + 1])
+                args[_index] = label
+            return _original(self, *args, **kwargs)
+
+        setattr(cls, name, functools.wraps(original)(wrapper))
 
 
 def _wrap_window_title(cls) -> None:
@@ -1048,6 +1041,7 @@ def install() -> None:
     from PyQt6.QtGui import QAction, QStandardItem
     from PyQt6.QtWidgets import (
         QComboBox,
+        QFormLayout,
         QInputDialog,
         QLabel,
         QListWidgetItem,
@@ -1061,6 +1055,7 @@ def install() -> None:
         QToolTip,
         QTreeWidgetItem,
         QWidget,
+        QWizardPage,
     )
 
     _wrap_init_strings(QLabel)
@@ -1101,6 +1096,11 @@ def install() -> None:
     for cls in (QTextEdit, QTextBrowser):
         cls.loadResource = _safe_load_resource(cls.loadResource)
     _wrap_window_title(QWidget)
+    # Labels Qt makes in C++ from a string: a form's row labels (made in
+    # Python instead), a wizard page's title and subtitle (defused).
+    _wrap_form_rows(QFormLayout)
+    for name in ("setTitle", "setSubTitle"):
+        _wrap_text_at(QWizardPage, name, 0)
 
 
 __all__ = ["MAX_CELLS", "MAX_FONT_PX", "MAX_IMAGE_BYTES", "MAX_INDENT_DEPTH", "MAX_LENGTH_PX",

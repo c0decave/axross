@@ -13,7 +13,7 @@ EXTENSION = {
     "name": "Agent Stats",
     "version": "1.0",
     "description": "A small window, on top and movable anywhere, with what the agent did: "
-    "tasks, answers, tool calls, errors, declined calls, tokens and time - for all tabs and "
+    "tasks, answers, tool calls, errors, declined calls, tokens and time – for all tabs and "
     "for the tab that ran last.",
     "author": "axross",
 }

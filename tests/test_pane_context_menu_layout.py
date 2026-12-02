@@ -45,7 +45,9 @@ WINDOW_ONLY = {
     # The tool group (window tools, no file in question).
     "agent", "analysis", "terminal", "find-files", "scripts", "console", "tag", "media-player",
     "audio-settings", "treemap",
-    "drives", "settings", "features",
+    "drives", "android", "settings", "features",
+    # The command palette (Ctrl+K): every command, no file in question.
+    "command-palette",
 }
 
 #: The key each entry shows, as the pane's eventFilter or a window QAction
@@ -230,21 +232,32 @@ def test_happy_entries_are_grouped_in_a_fixed_order(window) -> None:
         return next(i for i, g in enumerate(groups) if command in g)
 
     order = [
-        "open", "rename", "copy-to-target", "trash", "new-folder",
-        "properties", "more-menu",
+        "open", "rename", "copy-to-target", "trash", "new-menu",
     ]
     positions = [group_of(c) for c in order]
     assert positions == sorted(positions) and len(set(positions)) == len(positions), groups
     assert group_of("copy") == group_of("rename") == group_of("cut")
-    assert group_of("move-to-target") == group_of("copy-to-target") == group_of("pack")
+    assert group_of("move-to-target") == group_of("copy-to-target")
     assert group_of("delete") == group_of("trash")
-    assert group_of("properties") == group_of("analyse-menu")
-    # Round 6: Refresh, Copy Path, Links, Metadata and Tags live under More
-    # (the top level fits one column at 1024x600); Refresh comes first there.
-    more = _top(_menu(pane, "notes.txt"))["more-menu"].menu()
+    # Open Terminal Here in the first group (the user: an important feature);
+    # New ▸ (New Folder, New File…), then Properties, Analyse, Tags and More
+    # in one group; Pack ▸ under More (its toolbar button and the Actions
+    # menu keep it at hand). So the first level, with Tags ▸ and the
+    # terminal on it, still fits 1024x600 in one column.
+    assert group_of("terminal") == group_of("open")
+    top = _top(_menu(pane, "notes.txt"))
+    assert list(top).index("properties") < list(top).index("tags-menu") \
+        < list(top).index("more-menu")
+    assert group_of("new-menu") == group_of("properties") == group_of("analyse-menu") \
+        == group_of("tags-menu") == group_of("more-menu")
+    new = _top(top["new-menu"].menu())
+    assert list(new) == ["new-folder", "new-file"]
+    # Round 6: Refresh, Copy Path, Links and Metadata live under More;
+    # Refresh comes first there.
+    more = top["more-menu"].menu()
     inside = _groups(more)
     assert inside[0][0] == "refresh", inside
-    assert {"copy-path", "links-menu", "metadata-menu", "Tags"} <= set(inside[1]), inside
+    assert {"pack", "copy-path", "links-menu", "metadata-menu"} <= set(inside[1]), inside
 
 
 @pytest.mark.parametrize("cut", [False, True])
@@ -462,9 +475,9 @@ def test_happy_the_integrated_entries_sit_in_the_grouped_menu(window) -> None:
     assert "disk-image" in _top(analyse), inside
     assert group_of("find-files", inside) == group_of("duplicates", inside), inside
     more = _top(menu)["more-menu"].menu()
-    more_groups = _groups(more)
-    assert group_of("Tags", more_groups) == group_of("links-menu", more_groups), more_groups
-    assert group_of("Tags", more_groups) < group_of("send-to-agent", more_groups), more_groups
+    # Tags ▸ is at the top level now (UX audit of 2026-11-26, M7), beside
+    # Analyse - not in the agent's group under More.
+    assert group_of("tags-menu") == group_of("analyse-menu"), groups
     assert "send-to-agent" in _top(more)
 
 

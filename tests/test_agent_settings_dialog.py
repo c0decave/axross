@@ -144,7 +144,10 @@ def test_edge_the_tools_menu_opens_it(tmp_path, monkeypatch):
     try:
         actions = [a for a in win.menuBar().actions() if a.menu() is not None]
         tools = next(a.menu() for a in actions if a.text().replace("&", "") == "Tools")
-        labels = [a.text().replace("&", "") for a in tools.actions()]
+        # Tools ▸ Agent ▸ since Tools has submenus (UX audit of 2026-11-26).
+        agent = next(a.menu() for a in tools.actions()
+                     if a.menu() is not None and a.menu().objectName() == "axToolsAgentMenu")
+        labels = [a.text().replace("&", "") for a in agent.actions()]
         assert "Agent Settings…" in labels
     finally:
         win.close()

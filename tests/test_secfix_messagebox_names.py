@@ -150,6 +150,12 @@ def test_sad_the_checksum_question_shows_the_remote_name_as_written(folder):
         pane.deleteLater()
 
 
+def wait_background(seconds: float = 30.0) -> bool:
+    from tests.bg_wait import wait_background as wait
+
+    return wait(seconds)
+
+
 def test_sad_the_encrypt_overwrite_question_shows_the_name_as_written(folder):
     from core import encrypted_overlay as E
 
@@ -164,6 +170,7 @@ def test_sad_the_encrypt_overwrite_question_shows_the_name_as_written(folder):
                            return_value=QMessageBox.StandardButton.No) as question, \
                 mock.patch("ui.file_pane.QMessageBox.critical") as critical:
             pane._encrypt_selected_file(FileItem(name=HOSTILE, size=5))
+            assert wait_background()  # (the check runs in the background, then it asks)
         critical.assert_not_called()
         question.assert_called_once()
         _assert_as_written(question.call_args.args[2], HOSTILE + E.ENC_SUFFIX)
@@ -185,6 +192,7 @@ def test_sad_the_decrypt_overwrite_question_shows_the_name_as_written(folder):
                 mock.patch("ui.file_pane.QMessageBox.critical") as critical, \
                 mock.patch("ui.file_pane.QMessageBox.warning") as warning:
             pane._decrypt_selected_file(FileItem(name=HOSTILE + E.ENC_SUFFIX, size=5))
+            assert wait_background(30)  # (decrypted, then checked, in the background)
         critical.assert_not_called()
         warning.assert_not_called()
         question.assert_called_once()

@@ -118,6 +118,13 @@ class _Base(unittest.TestCase):
             label="t", profile=self.profile, connection_manager=self.cm, **kw
         )
         self.addCleanup(pane.deleteLater)
+        # (a profile's connect runs in the background - N4-H2: waited for)
+        import time
+
+        end = time.monotonic() + 10
+        while pane._connecting and time.monotonic() < end:
+            self.app.processEvents()
+            time.sleep(0.01)
         return pane
 
 

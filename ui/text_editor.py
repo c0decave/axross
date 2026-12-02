@@ -33,6 +33,16 @@ log = logging.getLogger(__name__)
 # Default cap, kept for importers; the effective limit is the user
 # setting (core.open_limits), read at every open.
 MAX_FILE_SIZE = DEFAULT_MAX_OPEN_MB * 1024 * 1024
+#: The conflict check before a save, at most (s): a stuck server held it
+#: for half an hour (release review 0.15.186, N5-H1).
+CHECK_TIMEOUT_S = 120.0
+#: The write of a save, at most (s); past it the save is said not ended.
+SAVE_TIMEOUT_S = 600.0
+
+
+def SAVING_NOTE() -> str:  # noqa: N802 - a text, translated when shown
+    """The status while a save runs: the text takes no keys then, and says so."""
+    return tr("Saving… (the text takes no edits until it is saved)")
 
 
 # The byte-faithful helpers live in core.text_document, shared with the
@@ -110,6 +120,7 @@ class TextEditorDialog(QDialog):
         self._utf16_codec = "utf-16-le"
         self._loading = False
         self._saving = False
+        self._was_read_only = read_only
         self._modified = False
         self._read_only = read_only
         # True once the file was read: a dialog whose load failed must
@@ -182,6 +193,11 @@ class TextEditorDialog(QDialog):
         self._btn_reload = QPushButton(tr("Reload"))
         self._btn_reload.clicked.connect(self._reload_file)
         btn_layout.addWidget(self._btn_reload)
+        # A click on Save or Reload leaves the keys in the text: Save, once
+        # disabled, sent the focus on to Close, and the next Return closed
+        # the dialog (release review 0.15.186, N7-L2). Tab still reaches them.
+        for button in (self._btn_save, self._btn_reload):
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
         btn_layout.addStretch()
 
@@ -314,89 +330,152 @@ class TextEditorDialog(QDialog):
             return
         if self._saving:
             return
-        # The windows stay live while the server answers (ui.off_gui): no
-        # typing meanwhile - an edit then would count as saved.
-        self._saving = True
-        was_read_only = self._editor.isReadOnly()
-        self._editor.setReadOnly(True)
-        try:
-            self._save_now()
-        finally:
-            if not sip.isdeleted(self):
-                self._saving = False
-                self._editor.setReadOnly(was_read_only)
+        # In the background: the conflict check, then the write - the window
+        # takes input all the while (a wait held every key and click for as
+        # long as a stuck server took, release review 0.15.186, N5-H1). The
+        # text and the buttons are off until the save has ended: an edit
+        # then would count as saved.
+        self._set_saving(True)
+        self._check_then_write()
 
-    def _save_now(self) -> None:
-        try:
-            # Check for remote conflict by content hash — the earlier
-            # stat-based size/mtime pre-check was dead code (its result
-            # was never compared to anything), so dropping it here saves
-            # one backend round-trip per save.
-            from ui.off_gui import run_off_gui
+    def _set_saving(self, saving: bool) -> None:
+        if sip.isdeleted(self):
+            return
+        from ui.background_task import FocusKeeper
 
-            backend, path = self._backend, self._file_path
+        if saving:
+            self._was_read_only = self._editor.isReadOnly()
+            # (the focus stays where it was: a disabled Save button sent it
+            # elsewhere, N6-H1; the text is read-only - said - until it is
+            # written, as an edit then would count as saved)
+            self._focus_keeper = FocusKeeper(self, fallback=self._editor)
+        self._saving = saving
+        self._editor.setReadOnly(True if saving else self._was_read_only)
+        for button in (self._btn_save, self._btn_reload):
+            button.setEnabled(not saving and (button is not self._btn_save or self._modified))
+        if saving:
+            self._focus_keeper.disabled()
+            self._status_label.setText(SAVING_NOTE())
+        else:
+            getattr(self, "_focus_keeper", None) and self._focus_keeper.restore()
 
-            def read_current() -> bytes:
-                with backend.open_read(path) as f:
-                    return _read_capped(f)
+    def _end_save(self, status: str = "") -> None:
+        self._set_saving(False)
+        if status and not sip.isdeleted(self):
+            self._status_label.setText(status)
 
-            try:
-                # off the GUI thread, the windows live meanwhile (ui.off_gui)
-                current_content = run_off_gui(read_current, status=self._status_label.setText,
-                                              text=tr("Checking…"))
-                if sip.isdeleted(self):
+    def _check_then_write(self) -> None:
+        """Check for a remote conflict by content hash, then write."""
+        from ui import background_task
+
+        backend, path = self._backend, self._file_path
+
+        def read_current() -> bytes:
+            with backend.open_read(path) as f:
+                return _read_capped(f)
+
+        def checked(current: bytes) -> None:
+            if current != self._original_content:
+                reply = QMessageBox.question(
+                    self,
+                    tr("File Changed"),
+                    tr("The file has been modified on the server since you opened it.\n"
+                       "Overwrite with your changes?"),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if reply != QMessageBox.StandardButton.Yes:
+                    self._end_save(tr("Not saved"))
                     return
+            self._write()
 
-                if current_content != self._original_content:
-                    reply = QMessageBox.question(
-                        self,
-                        tr("File Changed"),
-                        tr("The file has been modified on the server since you opened it.\n"
-                        "Overwrite with your changes?"),
-                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                        QMessageBox.StandardButton.No,
-                    )
-                    if reply != QMessageBox.StandardButton.Yes:
-                        return
-            except EditorReadLimitError as e:
+        def check_failed(exc: BaseException) -> None:
+            if isinstance(exc, EditorReadLimitError):
                 QMessageBox.warning(
                     self,
                     tr("File Too Large"),
-                    tr("Cannot safely check remote changes:\n{e}").format(e=e),
+                    tr("Cannot safely check remote changes:\n{e}").format(e=exc),
                 )
+                self._end_save(tr("Not saved"))
                 return
-            except OSError as e:
-                log.warning("Could not check for remote conflict, proceeding: %s", e)
-
-            # Encode and write
-            encoding = self._encoding
-            try:
-                content = self._encoded_text()
-            except UnicodeEncodeError as e:
-                QMessageBox.critical(
-                    self,
-                    tr("Save Error"),
-                    tr("The text holds characters {upper} cannot store (the file was opened "
-                        "as {upper}); nothing was written:\n{e}").format(upper=encoding.upper(), e=e),
-                )
+            if isinstance(exc, FileNotFoundError):
+                # (gone from the server meanwhile: nothing it could overwrite)
+                log.warning("The file to check is gone, saving it anew: %s", exc)
+                self._write()
                 return
+            # Not known whether someone else changed it: asked, never assumed.
+            reply = QMessageBox.question(
+                self,
+                tr("Not Checked"),
+                tr("Whether the file was changed on the server could not be checked:\n"
+                   "{e}\n\nSave anyway?").format(e=exc),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                self._write()
+            else:
+                self._end_save(tr("Not saved"))
 
-            run_off_gui(lambda: self._save_atomic(content), status=self._status_label.setText,
-                        text=tr("Saving…"))
-            if sip.isdeleted(self):
-                return
+        def check_cancelled() -> None:
+            # A cancelled check is no save: the conflict is never skipped (N5-M1).
+            self._end_save(tr("Not saved: the check was cancelled."))
 
+        task = background_task.start(
+            self, read_current, checked, failed=check_failed, on_cancel=check_cancelled,
+            timeout=CHECK_TIMEOUT_S,
+            text=tr("Checking whether {name} changed on the server…").format(
+                name=_shown(path.rsplit(backend.separator(), 1)[-1])),
+            title=tr("Save"))
+        if task is None:
+            self._end_save()
+
+    def _write(self) -> None:
+        from ui import background_task
+
+        # Encode and write
+        encoding = self._encoding
+        try:
+            content = self._encoded_text()
+        except UnicodeEncodeError as e:
+            QMessageBox.critical(
+                self,
+                tr("Save Error"),
+                tr("The text holds characters {upper} cannot store (the file was opened "
+                    "as {upper}); nothing was written:\n{e}").format(upper=encoding.upper(), e=e),
+            )
+            self._end_save()
+            return
+        # (the hint that keys are refused stays: "Saving…" alone left the
+        # keys typed now unexplained, N7-L3)
+        self._status_label.setText(SAVING_NOTE())
+
+        def written(_result) -> None:
             self._remember_lines(self._saved_text)
             self._original_content = content
             self._modified = False
-            self._btn_save.setEnabled(False)
-            self._status_label.setText(tr("Saved"))
+            self._end_save(tr("Saved"))
             log.info("Saved file: %s (%d bytes)", self._file_path, len(content))
             self.saved.emit()
 
-        except OSError as e:
+        def not_written(e: BaseException) -> None:
             log.error("Cannot save file %s: %s", self._file_path, e)
-            QMessageBox.critical(self, tr("Save Error"), tr("Cannot save file:\n{e}").format(e=e))
+            if isinstance(e, TimeoutError):
+                message = tr("The save did not end within {seconds} s; it may still finish "
+                             "in the background. The text stays marked modified.").format(
+                    seconds=f"{SAVE_TIMEOUT_S:g}")
+            else:
+                message = tr("Cannot save file:\n{e}").format(e=e)
+            QMessageBox.critical(self, tr("Save Error"), message)
+            self._end_save(tr("Not saved"))
+
+        # A write cannot be taken back: its Cancel only hides the note ("it
+        # goes on in the background"), and how it ended is said either way.
+        task = background_task.start(
+            self, lambda: self._save_atomic(content), written, failed=not_written,
+            write=True, timeout=SAVE_TIMEOUT_S, text=tr("Saving…"), title=tr("Save"))
+        if task is None:
+            self._end_save(tr("Not saved"))
 
     def _encoded_text(self) -> bytes:
         """The editor's text as the bytes the file should hold.
@@ -445,17 +524,33 @@ class TextEditorDialog(QDialog):
         return reply == QMessageBox.StandardButton.Yes
 
     def _on_close(self) -> None:
+        if self._saving:
+            self._status_label.setText(tr("Saving… – close once it is done."))
+            return
         if not self._confirm_discard_changes(tr("You have unsaved changes. Discard them?")):
             return
         self.accept()
 
     def reject(self) -> None:
+        if self._saving:
+            self._status_label.setText(tr("Saving… – close once it is done."))
+            return
         # Esc must not throw away edits silently either.
         if not self._confirm_discard_changes(tr("You have unsaved changes. Discard them?")):
             return
         super().reject()
 
     def closeEvent(self, event) -> None:
+        if self._saving:
+            # (a second close while it saves - a stuck server: asked, N6-L3)
+            from ui.background_task import close_while_saving
+
+            if close_while_saving(self, _shown(self._file_path)):
+                self._saving = False
+                event.accept()
+                return
+            event.ignore()
+            return
         if not self._confirm_discard_changes(tr("You have unsaved changes. Discard them?")):
             event.ignore()
             return

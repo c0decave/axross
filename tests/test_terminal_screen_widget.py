@@ -288,13 +288,27 @@ def test_edge_a_failed_restart_says_so_and_a_background_tab_gets_the_widget_size
     _pump(app)
     log.clear()
     dock.add_ssh_session("host", _Transport(log))
+    # (the shell opens in the background - N4-H2 - and the read timer takes it)
+    _until(app, lambda: log)
     assert log == [("pty", *dock._terminal.grid_size())]
     dock._session_combo.setCurrentText("SSH: host")
     _pump(app)
     dock.add_ssh_session("host", _Transport(log, fail=True))
-    assert dock._tabs["SSH: host"].session is None
-    assert "Reconnect failed: channel refused" in dock._terminal.toPlainText()
+    assert _until(app, lambda: dock._tabs["SSH: host"].session is None)
+    assert "channel refused" in dock._terminal.toPlainText()
     dock.shutdown()
+
+
+def _until(app, cond, seconds: float = 5.0) -> bool:
+    import time
+
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.processEvents()
+        if cond():
+            return True
+        time.sleep(0.01)
+    return bool(cond())
 
 
 # -- the caret after characters outside the BMP (bughunt 2026-10-22: the caret

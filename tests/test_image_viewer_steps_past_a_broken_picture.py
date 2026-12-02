@@ -25,6 +25,7 @@ from PyQt6.QtGui import QColor, QImage  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from core.local_fs import LocalFS  # noqa: E402
+from tests.bg_wait import decoded  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 
@@ -49,8 +50,11 @@ def test_sad_next_onto_a_corrupt_picture_keeps_the_viewer_open(tmp_path):
         dlg = ImageViewerDialog(LocalFS(), paths[0], siblings=paths)
         try:
             dlg.show()
+            # (each picture decoded in the background: N6-M1)
+            assert decoded(dlg)
             assert dlg.loaded
             dlg._next()
+            assert decoded(dlg)
             APP.processEvents()
             assert dlg.isVisible(), "the corrupt picture closed the viewer"
             assert warning.call_count == 0  # said in place, not in a box
@@ -58,6 +62,7 @@ def test_sad_next_onto_a_corrupt_picture_keeps_the_viewer_open(tmp_path):
             assert dlg._label.pixmap() is None or dlg._label.pixmap().isNull()
 
             dlg._next()  # steps past it
+            assert decoded(dlg)
             assert dlg._original is not None
             assert dlg._original.pixelColor(0, 0) == QColor(0, 0, 200)
             assert "c.png" in dlg._info.text()
@@ -74,12 +79,15 @@ def test_edge_prev_steps_back_past_it_too_and_zoom_is_harmless(tmp_path):
         dlg = ImageViewerDialog(LocalFS(), paths[2], siblings=paths)
         try:
             dlg.show()
+            assert decoded(dlg)
             dlg._prev()  # onto b.png
+            assert decoded(dlg)
             assert dlg.isVisible() and dlg._original is None
             dlg._zoom_by(2.0)  # nothing to zoom: no error
             dlg._fit_window()
             dlg._rotate_cw()
             dlg._prev()
+            assert decoded(dlg)
             assert dlg._original is not None
             assert dlg._original.pixelColor(0, 0) == QColor(200, 0, 0)
         finally:

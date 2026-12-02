@@ -72,7 +72,12 @@ def _select(pane, *names) -> None:
 
 
 def _pack_menu(pane) -> QMenu | None:
-    for action in pane._build_context_menu().actions():
+    # Pack ▸ is under More ▸ since the findability work (UX audit of
+    # 2026-11-26): the first level made room for Open Terminal Here and Tags.
+    menu = pane._build_context_menu()
+    more = next((a.menu() for a in menu.actions() if a.property("axCommand") == "more-menu"),
+                None)
+    for action in more.actions() if more is not None else ():
         if action.menu() is not None and action.text().replace("&", "") == "Pack":
             return action.menu()
     return None
@@ -151,6 +156,7 @@ def test_sad_single_file_formats_are_off_for_folders_and_unavailable_ones_say_wh
     from ui.pack_dialog import PackDialog
 
     monkeypatch.setattr(PK, "_zstd_module", lambda: None)
+    monkeypatch.setattr(PK, "_zstd_installed", lambda: False)  # (looked up, not imported)
     dlg = PackDialog(["docs"], "docs", single_file=False, parent=pane)
     assert not dlg.format_enabled("gz")
     assert not dlg.format_enabled("tar.zst")

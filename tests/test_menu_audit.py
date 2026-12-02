@@ -200,9 +200,12 @@ def test_edge_without_a_file_pane_the_actions_menu_says_so(window) -> None:
     assert "No file pane is active" in labels
 
 
-def test_edge_view_menu_has_shell_and_bookmarks(window) -> None:
+def test_edge_view_menu_has_the_terminal_pane_and_bookmarks(window) -> None:
+    # "Shell" is "New Terminal Pane" since the findability work (UX audit
+    # of 2026-11-26, M5: one name per kind of terminal), "Open Terminal"
+    # since it opens where the focused pane is.
     view = _labels(_menubar_menu(window, "&View"))
-    assert "Shell" in view and "Bookmarks" in view
+    assert "Open Terminal" in view and "Bookmarks" in view
 
 
 def _mnemonic(text: str) -> str:

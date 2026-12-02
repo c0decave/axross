@@ -1,5 +1,5 @@
 """Tags in the interface: the pane's Tags submenu, the coloured dots in the
-Name column, a new tag, and View > Tagged Files… (core.tags)."""
+Name column, a new tag, and Search > Tagged Files… (core.tags)."""
 
 from __future__ import annotations
 
@@ -64,14 +64,17 @@ def ask_new_tag(parent) -> T.Tag | None:
         return None
 
 
-def add_tags_menu(pane, menu: QMenu) -> None:
+def add_tags_menu(pane, menu: QMenu, title: str | None = None) -> QMenu | None:
     """Tags ▸ in the pane's context menu: one tick per tag (ticked when every
-    selected file has it), New Tag…, Tagged Files…."""
+    selected file has it), New Tag…, Tagged Files…. *title* is the submenu's
+    label (with the letter free in *menu*). Returns the submenu (None
+    without a selection)."""
     paths = pane.selected_items()
     if not paths:
-        return
+        return None
     store = T.store()
-    sub = menu.addMenu(tr("T&ags"))
+    sub = menu.addMenu(title or tr("T&ags"))
+    sub.setToolTipsVisible(True)
     for tag in store.tags():
         action = sub.addAction(sanitize_for_display(tag.name).replace("&", "&&"))  # "&" is shown
         action.setCheckable(True)
@@ -83,6 +86,7 @@ def add_tags_menu(pane, menu: QMenu) -> None:
     window = pane.window()
     if hasattr(window, "_show_tagged_files"):
         sub.addAction(tr("Tagged Files…")).triggered.connect(lambda _c=False: window._show_tagged_files())
+    return sub
 
 
 def _dot_icon(colour: str):

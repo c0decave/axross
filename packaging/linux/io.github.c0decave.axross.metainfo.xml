@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 c0decave -->
+<component type="desktop-application">
+  <id>io.github.c0decave.axross</id>
+  <name>Axross</name>
+  <summary>A multi-protocol file manager with a scripting surface and MCP server</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <developer id="io.github.c0decave">
+    <name>c0decave</name>
+  </developer>
+  <description>
+    <p>
+      Axross is a file manager for Linux, macOS and Windows that opens local folders and remote
+      systems side by side in one window: SFTP, SCP, FTP, SMB, WebDAV, S3-compatible storage,
+      rsync, NFS, Android phones over ADB or MTP and more. Files are copied, moved and compared
+      between any two panes, whatever protocol each one speaks.
+    </p>
+    <p>
+      Axross also has a built-in editor and viewers, a scripting API and an MCP server, so that
+      tools and agents can work on the same files.
+    </p>
+    <p>
+      Many protocols are optional: they appear when their Python modules are installed.
+      Axross asks for a network connection only when you open a remote location.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.c0decave.axross.desktop</launchable>
+  <url type="homepage">https://github.com/c0decave/axross</url>
+  <url type="bugtracker">https://github.com/c0decave/axross/issues</url>
+  <url type="vcs-browser">https://github.com/c0decave/axross</url>
+  <provides>
+    <binary>axross</binary>
+  </provides>
+  <categories>
+    <category>System</category>
+    <category>FileManager</category>
+  </categories>
+  <keywords>
+    <keyword>sftp</keyword>
+    <keyword>smb</keyword>
+    <keyword>webdav</keyword>
+    <keyword>s3</keyword>
+    <keyword>file manager</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.186/docs/screenshots/remote-panes.png</image>
+      <caption>Local, SFTP, FTP and WebDAV panes in one window</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.186/docs/screenshots/editor.png</image>
+      <caption>The built-in editor</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.186/docs/screenshots/markdown-viewer.png</image>
+      <caption>The Markdown viewer</caption>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.15.186" date="2026-12-02">
+      <description>
+        <p>Terminals open as panes among the files; a SQLite browser; a phone's SMS, MMS and contacts in a Messages window; Android phones in fastboot with flashing and unlocking; faster ADB over USB; every file opens the same on every connection; a command palette; nothing waits on the window any more.</p>
+      </description>
+      <url type="details">https://github.com/c0decave/axross/releases/tag/v0.15.186</url>
+    </release>
+    <release version="0.15.185" date="2026-11-23">
+      <description>
+        <p>A hotfix for ADB folders: listings of a phone's root and of other folders with entries the shell may not read are whole again.</p>
+      </description>
+      <url type="details">https://github.com/c0decave/axross/releases/tag/v0.15.185</url>
+    </release>
+  </releases>
+</component>

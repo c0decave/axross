@@ -1,7 +1,7 @@
 """Offline metadata index — search files across backends without hitting the network.
 
 The index is a SQLite database populated on demand by
-:func:`index_dir` (Edit > Index Active Folder… in the UI; browsing a
+:func:`index_dir` (Search > Index Active Folder… in the UI; browsing a
 folder does not index it). Once a directory has been indexed, its
 contents remain searchable even when the backend is offline. The file
 is :func:`default_db_path`.

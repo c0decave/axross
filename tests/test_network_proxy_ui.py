@@ -232,6 +232,9 @@ class NetworkProxyDialogTest(_QtCase):
         ]
         manager = mock.MagicMock()
         manager.all_profiles.return_value = profiles
+        # (listed with peek: switching the proxy reads no secret from the keyring)
+        manager.list_names.return_value = [p.name for p in profiles]
+        manager.peek.side_effect = {p.name: p for p in profiles}.get
         dialog = self._dialog(manager)
         from PyQt6.QtWidgets import QMessageBox as yes
 

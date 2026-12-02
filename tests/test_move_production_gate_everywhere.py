@@ -176,6 +176,12 @@ def test_happy_an_accepted_countdown_lets_the_viewer_delete(tmp_path, monkeypatc
     shown = _countdown(monkeypatch, QDialog.DialogCode.Accepted)
     monkeypatch.setattr(QMessageBox, "question",
                         lambda *a, **k: QMessageBox.StandardButton.Yes)
-    assert VFA.delete_file(None, fs, str(victim), None) is True
+    gone: list[bool] = []
+    # (the delete runs in the background: None now, then(True) once it is gone)
+    assert VFA.delete_file(None, fs, str(victim), None, then=gone.append) is None
+    from tests.bg_wait import wait_background
+
+    assert wait_background()
+    assert gone == [True]
     assert not victim.exists()
     assert len(shown) == 1

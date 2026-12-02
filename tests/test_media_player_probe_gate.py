@@ -78,7 +78,8 @@ def _background(work, done, failed):
         try:
             value = work()
         except Exception as exc:  # noqa: BLE001
-            _RELAY.go.emit(lambda: failed(exc))
+            # (bound now: Python deletes exc when the except block ends)
+            _RELAY.go.emit(lambda error=exc: failed(error))
             return
         _RELAY.go.emit(lambda: done(value))
 

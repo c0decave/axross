@@ -39,6 +39,7 @@ from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from core.local_fs import LocalFS  # noqa: E402
+from tests.bg_wait import finished, wait_background  # noqa: E402
 from core.text_document import TextDocument  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -127,6 +128,15 @@ def test_edge_save_as_to_a_remote_backend():
 # -- New ---------------------------------------------------------------------------------
 
 
+def _settled(window, result):
+    """Save / Save All's answer: at once, or - None: its writes run in the
+    background - once they have ended, whether every tab is saved."""
+    if result is not None:
+        return result
+    assert wait_background(15)
+    return not any(t.is_modified() for t in window._tabs() if not t.read_only)
+
+
 def test_happy_new_opens_an_untitled_tab_and_its_save_asks_where(window, tmp_path):
     tab = window.new_tab()
     assert window.tabs.count() == 1 and window.current_tab() is tab
@@ -135,7 +145,7 @@ def test_happy_new_opens_an_untitled_tab_and_its_save_asks_where(window, tmp_pat
     assert window.tabs.tabText(0) == "Untitled-1 *"
     target = tmp_path / "hello.py"
     with mock.patch.object(window, "_ask_save_path", return_value=(FS, str(target))) as asked:
-        assert window.save_current() is True
+        assert _settled(window, window.save_current()) is True
     asked.assert_called_once()
     assert target.read_text() == "hello"
     assert window.tabs.tabText(0) == "hello.py" and tab.path == str(target)
@@ -146,7 +156,7 @@ def test_sad_cancelling_the_save_dialog_of_an_untitled_tab_saves_nothing(window,
     tab = window.new_tab()
     tab.editor.insertPlainText("draft")
     with mock.patch.object(window, "_ask_save_path", return_value=None):
-        assert window.save_current() is False
+        assert _settled(window, window.save_current()) is False
     assert tab.is_modified() and tab.path == ""
     assert list(tmp_path.iterdir()) == []
 
@@ -179,7 +189,7 @@ def test_edge_save_all_asks_where_for_a_modified_untitled_tab(window, tmp_path):
     untitled.editor.insertPlainText("new")
     target = tmp_path / "n.txt"
     with mock.patch.object(window, "_ask_save_path", return_value=(FS, str(target))):
-        assert window.save_all() is True
+        assert _settled(window, window.save_all()) is True
     assert target.read_text() == "new" and p.read_text().startswith("y")
 
 
@@ -223,7 +233,7 @@ def test_happy_save_as_writes_a_new_local_file_and_the_tab_follows(window, tmp_p
     window.saved.connect(lambda b, path: saved.append(path))
     target = tmp_path / "b.txt"
     with mock.patch.object(window, "_ask_save_path", return_value=(FS, str(target))):
-        assert window.save_as() is True
+        assert finished(window.save_as) is True
     assert target.read_text() == "zero one\n" and p.read_text() == "one\n"
     assert tab.path == str(target) and not tab.is_modified()
     assert window.tabs.tabText(0) == "b.txt" and str(target) in window.tabs.tabToolTip(0)
@@ -236,7 +246,7 @@ def test_happy_save_as_on_a_remote_tab_asks_for_a_path_on_the_same_backend(windo
     tab = window.open_file(ram, "/dir/a.txt")
     with mock.patch("ui.editor_window.QInputDialog.getText",
                     return_value=("/dir/b.txt", True)) as asked:
-        assert window.save_as() is True
+        assert finished(window.save_as) is True
     assert asked.call_args.kwargs.get("text") == "/dir/a.txt"
     assert _ram_read(ram, "/dir/b.txt") == b"remote\n"
     assert tab.backend is ram and tab.path == "/dir/b.txt"
@@ -249,12 +259,12 @@ def test_sad_save_as_over_an_existing_file_asks_and_no_keeps_it(window, tmp_path
     tab = window.open_file(FS, str(p))
     with mock.patch.object(window, "_ask_save_path", return_value=(FS, str(other))), \
             mock.patch("ui.editor_window.QMessageBox.question", return_value=NO) as asked:
-        assert window.save_as() is False
+        assert finished(window.save_as) is False
     asked.assert_called_once()
     assert other.read_text() == "theirs\n" and tab.path == str(p)
     with mock.patch.object(window, "_ask_save_path", return_value=(FS, str(other))), \
             mock.patch("ui.editor_window.QMessageBox.question", return_value=YES):
-        assert window.save_as() is True
+        assert finished(window.save_as) is True
     assert other.read_text() == "mine\n"
 
 
@@ -266,7 +276,7 @@ def test_sad_save_as_onto_a_file_open_in_another_tab_is_refused(window, tmp_path
     tab_a = window.open_file(FS, str(a))
     with mock.patch.object(window, "_ask_save_path", return_value=(FS, str(b))), \
             mock.patch("ui.editor_window.QMessageBox.warning") as warned:
-        assert window.save_as(tab_a) is False
+        assert finished(window.save_as, tab_a) is False
     warned.assert_called_once()
     assert b.read_text() == "b\n"
 
@@ -276,7 +286,7 @@ def test_sad_save_as_of_a_read_only_tab_is_refused(window, tmp_path):
     p.write_text("a\n")
     window.open_file(FS, str(p), read_only=True)
     with mock.patch.object(window, "_ask_save_path") as asked:
-        assert window.save_as() is False
+        assert finished(window.save_as) is False
     assert not asked.called
 
 
@@ -287,7 +297,7 @@ def test_sad_save_as_into_a_missing_folder_reports_the_error(window, tmp_path):
     target = tmp_path / "missing" / "b.txt"
     with mock.patch.object(window, "_ask_save_path", return_value=(FS, str(target))), \
             mock.patch("ui.editor_window.QMessageBox.critical") as said:
-        assert window.save_as() is False
+        assert finished(window.save_as) is False
     said.assert_called_once()
     assert tab.path == str(p)
 
@@ -299,7 +309,7 @@ def test_edge_save_as_to_its_own_path_is_a_plain_save(window, tmp_path):
     tab.editor.insertPlainText("b")
     with mock.patch.object(window, "_ask_save_path", return_value=(FS, str(p))), \
             mock.patch("ui.editor_window.QMessageBox.question") as asked:
-        assert window.save_as() is True
+        assert finished(window.save_as) is True
     assert not asked.called  # no "overwrite?" for the file itself
     assert p.read_text() == "ba\n"
 
@@ -309,7 +319,7 @@ def test_edge_a_remote_save_as_with_an_empty_path_saves_nothing(window):
     _ram_file(ram, "/a.txt", b"x\n")
     tab = window.open_file(ram, "/a.txt")
     with mock.patch("ui.editor_window.QInputDialog.getText", return_value=("   ", True)):
-        assert window.save_as() is False
+        assert finished(window.save_as) is False
     assert tab.path == "/a.txt" and not ram.exists("/   ")
 
 
@@ -423,17 +433,26 @@ def test_e2e_shortcuts_drive_new_type_save_as_and_open(window, tmp_path):
     with mock.patch("ui.editor_window.QFileDialog.getSaveFileName",
                     return_value=(str(first), "")):
         QTest.keyClick(editor, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+        assert wait_background()  # (the check and the write run in the background)
     assert first.read_text() == "if x {\ny"  # Text only: no extra level for "{"
     second = tmp_path / "second.txt"
     with mock.patch("ui.editor_window.QFileDialog.getSaveFileName",
                     return_value=(str(second), "")):
         QTest.keyClick(editor, Qt.Key.Key_S,
                        Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+        assert wait_background()
     assert second.read_text() == first.read_text()
     assert window.current_tab().path == str(second)
     with mock.patch("ui.editor_window.QFileDialog.getOpenFileNames",
                     return_value=([str(first)], "")):
         QTest.keyClick(editor, Qt.Key.Key_O, Qt.KeyboardModifier.ControlModifier)
+    # (the menu's Open reads the file off the window's thread: its tab follows)
+    import time
+
+    end = time.monotonic() + 30
+    while window.tabs.count() < 2 and time.monotonic() < end:
+        APP.processEvents()
+        time.sleep(0.005)
     assert window.tabs.count() == 2 and window.current_tab().path == str(first)
 
 
@@ -443,7 +462,7 @@ def test_edge_a_remote_save_as_with_a_bare_name_stays_in_the_tabs_folder(window)
     _ram_file(ram, "/dir/a.txt", b"x\n")
     tab = window.open_file(ram, "/dir/a.txt")
     with mock.patch("ui.editor_window.QInputDialog.getText", return_value=("c.txt", True)):
-        assert window.save_as() is True
+        assert finished(window.save_as) is True
     assert tab.path == "/dir/c.txt" and _ram_read(ram, "/dir/c.txt") == b"x\n"
 
 
@@ -491,7 +510,7 @@ def test_e2e_tools_text_editor_opens_the_editor_with_an_untitled_tab(main_window
     editor.current_tab().editor.insertPlainText("note")
     target = tmp_path / "note.txt"
     with mock.patch("ui.editor_window.QFileDialog.getSaveFileName", return_value=(str(target), "")):
-        assert editor.save_current() is True
+        assert _settled(editor, editor.save_current()) is True
     assert target.read_text() == "note"
 
 
@@ -523,7 +542,7 @@ def test_sad_save_as_onto_a_folder_is_refused_without_asking_to_replace(window, 
     with mock.patch.object(window, "_ask_save_path", return_value=(FS, str(tmp_path / "folder"))), \
             mock.patch("ui.editor_window.QMessageBox.question") as asked, \
             mock.patch("ui.editor_window.QMessageBox.warning") as warned:
-        assert window.save_as() is False
+        assert finished(window.save_as) is False
     assert not asked.called and warned.call_count == 1
     assert (tmp_path / "folder").is_dir() and tab.path == str(p)
 
@@ -535,5 +554,5 @@ def test_edge_a_relative_remote_save_as_path_is_below_the_tabs_folder(window):
     _ram_file(ram, "/dir/a.txt", b"x\n")
     tab = window.open_file(ram, "/dir/a.txt")
     with mock.patch("ui.editor_window.QInputDialog.getText", return_value=("sub/c.txt", True)):
-        assert window.save_as() is True
+        assert finished(window.save_as) is True
     assert tab.path == "/dir/sub/c.txt" and _ram_read(ram, "/dir/sub/c.txt") == b"x\n"

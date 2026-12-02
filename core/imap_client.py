@@ -213,13 +213,22 @@ class _LiteralInSteps:
         self.state = "LOGOUT"
         raise ImapAnswerTooLarge(command, budget, seen)
 
+    def _axross_stream(self):
+        """The reply stream: Python 3.15 keeps it in ``_imaplib_file``, 3.14 in ``_file``, and both mark ``file`` as
+        unsupported (it warns, and is removed in 3.19); before 3.14 it is ``file``."""
+        for name in ("_imaplib_file", "_file"):
+            stream = getattr(self, name, None)
+            if stream is not None:
+                return stream
+        return self.file
+
     def read(self, size):
         if self._axross_used + size > self._axross_budget:
             self._axross_over(self._axross_used + size)
         buf = bytearray()
         while len(buf) < size:
             step = min(size - len(buf), _LITERAL_CHUNK)
-            chunk = self.file.read(step)
+            chunk = self._axross_stream().read(step)
             buf += chunk
             if len(chunk) < step:
                 break
@@ -229,7 +238,7 @@ class _LiteralInSteps:
     def readline(self):
         left = self._axross_budget - self._axross_used
         maxline = self._axross_maxline or imaplib._MAXLINE
-        line = self.file.readline(min(maxline, left) + 1)
+        line = self._axross_stream().readline(min(maxline, left) + 1)
         self._axross_used += len(line)
         if self._axross_used > self._axross_budget:
             self._axross_over(self._axross_used)

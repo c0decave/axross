@@ -120,14 +120,23 @@ import unittest.case  # noqa: E402
 def pytest_runtest_call(item):
     """A Markdown window's stress test whose heartbeat froze (tests/markdown_heartbeat.py's Frozen) is run
     once more before it fails: its budget is a few tenths of a second, which a second pytest beside it can
-    take now and then - a freeze of the window's own fails both times."""
+    take now and then - a freeze of the window's own fails both times. And no heartbeat a test stopped saw
+    a turn of the GUI thread over the gate (gate_turns: CPU time, whatever the machine's load - it fails in
+    every job)."""
+    heartbeat = sys.modules.get("tests.markdown_heartbeat")
+    mark = len(heartbeat.STOPPED) if heartbeat is not None else 0
+    result = None
     try:
-        return (yield)
+        result = yield
     except AssertionError as error:
         heartbeat = sys.modules.get("tests.markdown_heartbeat")
-        if heartbeat is None or not isinstance(error, heartbeat.Frozen):
+        if heartbeat is None:
             raise
-        return heartbeat.measure_again(item.runtest, error)
+        mark = heartbeat.after_failure(item, error) or mark
+    heartbeat = sys.modules.get("tests.markdown_heartbeat")
+    if heartbeat is not None:
+        heartbeat.gate_turns(item, mark)
+    return result
 
 
 def pytest_configure(config):
@@ -192,6 +201,85 @@ def _record_escaped(exc_type, exc, tb) -> None:
 
 if sys.excepthook is sys.__excepthook__:
     sys.excepthook = _record_escaped
+
+
+@pytest.fixture(autouse=True)
+def _markdown_collector_settled(request):
+    """Before a test of the Markdown window: the windows the tests before it closed are deleted
+    (tests/markdown_heartbeat.py's settle_collector) - its turns and gaps are the window's own."""
+    if getattr(request.module, "__name__", "").rsplit(".", 1)[-1].startswith("test_markdown"):
+        from tests.markdown_heartbeat import settle_collector
+
+        settle_collector()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _api_keys_forgotten():
+    """The LLM API keys the docks kept after a keyring read (ui.api_keys) gone after a test:
+    one test's keyring is no later test's."""
+    yield
+    module = sys.modules.get("ui.api_keys")
+    if module is not None:
+        module.forget()
+
+
+@pytest.fixture(autouse=True)
+def _background_tasks_dropped():
+    """The background tasks a test left running (ui.background_task: a save, a rename, a
+    check) dropped after it: their results - a box among them - never reach a later test,
+    whose patches are not theirs. A test that needs a result waits for it itself."""
+    yield
+    module = sys.modules.get("ui.background_task")
+    if module is None:
+        return
+    for task in list(module.RUNNING):
+        try:
+            task._finish()  # noqa: SLF001 - its result dropped, its note closed
+        except RuntimeError:  # (its Qt side gone with the test's application objects)
+            if task in module.RUNNING:
+                module.RUNNING.remove(task)
+
+
+@pytest.fixture(autouse=True)
+def _save_failure_listeners_reset():
+    """The save-failure listeners (core.json_store) back to what they were before the test: every
+    MainWindow registers its "Not saved" box there for good (one window a process in the program), so
+    a window an earlier test left alive opened that box in a later test that only simulated a full disk
+    (test_scripting_bookmark_calls, test_new_features: "the test left a message box up" in the full
+    suite, never alone)."""
+    module = sys.modules.get("core.json_store")
+    before = list(module._SAVE_FAILURE_LISTENERS) if module is not None else []
+    yield
+    module = sys.modules.get("core.json_store")
+    if module is not None:
+        module._SAVE_FAILURE_LISTENERS[:] = before
+
+
+@pytest.fixture(autouse=True)
+def _no_message_box_left():
+    """A test that ends with a message box still up - shown, modal, never answered - fails here,
+    and the box is closed: left open, it was the active modal widget of every later test of the
+    same worker (release review 0.15.186, N7-L10: two off_gui tests failed on another test's
+    box)."""
+    yield
+    module = sys.modules.get("PyQt6.QtWidgets")
+    if module is None:
+        return
+    app = module.QApplication.instance()
+    if app is None:
+        return
+    left = []
+    try:
+        for widget in app.topLevelWidgets():
+            if isinstance(widget, module.QMessageBox) and widget.isVisible():
+                left.append(f"{widget.windowTitle()!r}: {widget.text()[:120]!r}")
+                widget.done(0)
+                widget.hide()
+    except RuntimeError:  # (deleted with the test's application objects)
+        return
+    if left:
+        pytest.fail("the test left a message box up: " + "; ".join(left), pytrace=False)
 
 
 @pytest.fixture(autouse=True)

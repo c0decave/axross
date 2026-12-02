@@ -92,11 +92,24 @@ def is_local_backend(backend) -> bool:
     return isinstance(backend, LocalFS)
 
 
+#: The longest name _temp_name makes, and the longest extension it keeps.
+_TEMP_NAME_MAX = 200
+_TEMP_EXT_MAX = 32
+
+
 def _temp_name(name: str) -> str:
-    """A file name safe inside the temp dir that keeps the extension."""
+    """A file name safe inside the temp dir that keeps the extension: a long
+    name is cut in its stem (``base[:200]`` cut the extension off), and a
+    name that is all dots before its extension (``..png``) keeps it
+    (``file.png``, not ``png``)."""
     base = os.path.basename(name.replace("\x00", "").replace("\\", "/"))
-    base = _UNSAFE_NAME.sub("_", base).strip(". ")
-    return base[:200] or "file"
+    base = _UNSAFE_NAME.sub("_", base).rstrip(". ")
+    stem, dot, ext = base.rpartition(".")
+    if not stem or not ext.strip(" ") or len(ext) > _TEMP_EXT_MAX:
+        # (no extension - a dot file's name is its name: ".bashrc" -> "bashrc")
+        return base.strip(". ")[:_TEMP_NAME_MAX] or "file"
+    stem = stem.strip(". ")[:_TEMP_NAME_MAX - len(ext) - 1].rstrip(". ") or "file"
+    return f"{stem}.{ext}"
 
 
 class FileAnalyzer:

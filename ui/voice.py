@@ -695,7 +695,9 @@ class VoiceController(QObject):
                 self._stt_consent.add(target)
 
             def work() -> str:
-                return self._server_transcribe(profile, key, pcm, language=language)
+                # (a callable key is read here, on this thread: never the GUI's)
+                api_key = key() if callable(key) else key
+                return self._server_transcribe(profile, api_key, pcm, language=language)
         else:
             _piper, whisper = self._packages()
             model = VM.whisper_model(profile.stt_model)

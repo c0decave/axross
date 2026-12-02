@@ -19,8 +19,12 @@
 # Qt 6.11.2 fixes the SVG, QXmlStreamReader and QDom advisories 6.10.2 is
 # subject to (wiki.qt.io/List_of_known_vulnerabilities_in_Qt_products);
 # axross renders SVG thumbnails of untrusted files.
-# <6.12 as in pyproject: 6.12 dropped QtPdf from PyQt6 / PyQt6-Qt6, so a
-# refresh of the lock would otherwise ship bundles without the PDF viewer.
+# <6.12 (pyproject.toml has no cap, so that a distribution can package axross
+# against its own PyQt6; the PDF viewer is optional there): 6.12 dropped QtPdf
+# from PyQt6 / PyQt6-Qt6, so a refresh of the lock would otherwise ship
+# bundles without the PDF viewer.
+# The floors in this file are the advisory floors of core/dep_floors.py for the
+# libraries it names, as in pyproject.toml (tests/test_dep_floors.py).
 PyQt6>=6.11.0,<6.12
 PyQt6-Qt6>=6.11.2,<6.12
 PyQt6_sip>=13.11
@@ -55,7 +59,7 @@ redis>=5.0
 pymongo>=4.18.3
 dulwich>=1.2.9
 urllib3>=2.8.0
-dnspython>=2.9.0
+dnspython>=2.9.2
 puremagic>=1.20
 chardet>=5.2
 pysnmp>=6.2

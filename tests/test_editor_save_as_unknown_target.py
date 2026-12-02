@@ -27,6 +27,7 @@ from PyQt6.QtGui import QAction  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from core.ram_fs import RamFsSession  # noqa: E402
+from tests.bg_wait import finished, wait_background  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 YES = QMessageBox.StandardButton.Yes
@@ -91,7 +92,7 @@ def test_happy_a_free_name_saves_without_asking(window):
     tab = window.open_file(ram, "/dir/a.txt")
     with mock.patch("ui.editor_window.QInputDialog.getText", return_value=("/dir/c.txt", True)), \
             mock.patch("ui.editor_window.QMessageBox.question") as asked:
-        assert window.save_as() is True
+        assert finished(window.save_as) is True
     assert not asked.called
     assert _read(ram, "/dir/c.txt") == b"mine\n" and tab.path == "/dir/c.txt"
 
@@ -102,7 +103,7 @@ def test_sad_a_failed_existence_probe_writes_nothing(window):
     with mock.patch("ui.editor_window.QInputDialog.getText", return_value=("/dir/b.txt", True)), \
             mock.patch("ui.editor_window.QMessageBox.question", return_value=YES) as asked, \
             mock.patch("ui.editor_window.QMessageBox.critical") as said:
-        assert window.save_as() is False
+        assert finished(window.save_as) is False
     said.assert_called_once()
     assert "b.txt" in said.call_args.args[2]
     assert not asked.called
@@ -116,7 +117,7 @@ def test_edge_a_failed_folder_probe_of_an_existing_name_writes_nothing(window):
     with mock.patch("ui.editor_window.QInputDialog.getText", return_value=("/dir/b.txt", True)), \
             mock.patch("ui.editor_window.QMessageBox.question", return_value=YES), \
             mock.patch("ui.editor_window.QMessageBox.critical") as said:
-        assert window.save_as() is False
+        assert finished(window.save_as) is False
     said.assert_called_once()
     assert _read(ram, "/dir/b.txt") == b"theirs\n"
     assert tab.path == "/dir/a.txt"
@@ -132,6 +133,6 @@ def test_e2e_file_menu_save_as_with_a_failing_probe_keeps_the_file(window):
             mock.patch("ui.editor_window.QMessageBox.question", return_value=YES), \
             mock.patch("ui.editor_window.QMessageBox.critical") as said:
         action.trigger()
-        APP.processEvents()
+        assert wait_background()  # (its check runs in the background)
     said.assert_called_once()
     assert _read(ram, "/dir/b.txt") == b"theirs\n"

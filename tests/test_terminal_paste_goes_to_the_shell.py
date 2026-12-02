@@ -147,7 +147,8 @@ def test_sad_the_context_menu_offers_no_editing_of_the_screen(app, term):
     names = [
         a.text().replace("&", "").split("\t")[0] for a in menu.actions() if not a.isSeparator()
     ]
-    assert names == ["Copy", "Paste", "Select All"]
+    # (and Shell History: what the next shell keeps - core.shell_history)
+    assert names == ["Copy", "Paste", "Select All", "Shell History"]
     menu.deleteLater()
 
 

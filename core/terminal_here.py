@@ -12,13 +12,19 @@ Two ways to get a terminal in the folder a pane shows:
   ``cwd`` set, new session, stdio detached; a daemon thread reaps the
   child so it never lingers as a zombie.
 
+Where *Open Terminal Here* opens its shell is a setting (:func:`open_in`):
+a **Terminal Pane** among the file panes (the default since 0.15.186 - a
+pane each, several side by side) or the **Terminal Panel** at the bottom
+of the window, as before.
+
 No Qt here: the pane decides what to show, the main window routes the
-request to the dock.
+request to a terminal pane or the dock.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -77,6 +83,21 @@ def profile_has_shell(profile) -> bool:
     return getattr(profile, "protocol", "") in SHELL_PROTOCOLS
 
 
+def ssh_session_like(backend) -> bool:
+    """Whether *backend* is an SSH session (SFTP / SCP) - one with a shell
+    once it is connected - also while its connection is down. A session
+    that lost its link may hand out no transport at all; its class still
+    says what it is (looked up only when loaded: no paramiko import here)."""
+    import sys
+
+    for module, name in (("core.ssh_client", "SSHSession"), ("core.scp_client", "SCPSession")):
+        cls = getattr(sys.modules.get(module), name, None)
+        if isinstance(cls, type) and isinstance(backend, cls):
+            return True
+    transport = getattr(backend, "transport", None)
+    return transport is not None and callable(getattr(transport, "open_session", None))
+
+
 def shell_kind(backend) -> str:
     """:data:`LOCAL`, :data:`SSH` or :data:`NONE` for a pane's backend."""
     from core.local_fs import LocalFS
@@ -89,14 +110,46 @@ def shell_kind(backend) -> str:
 
 
 def no_shell_reason(backend) -> str:
-    """Tooltip for a disabled *Open Terminal Here* entry."""
-    if getattr(backend, "transport", None) is not None and ssh_transport(backend) is None:
-        return "The SSH connection of this pane is not active; reconnect first."
-    kind = type(backend).__name__
-    return (
-        f"{kind} has no shell: a terminal opens in local folders and on "
-        "SSH connections (SFTP / SCP) only."
-    )
+    """Why *backend*'s pane has no shell (a disabled *Open Terminal Here*
+    entry's tooltip, a message, the status bar) - in the user's language."""
+    from core.i18n import tr
+
+    if ssh_session_like(backend):  # (it has a shell, so its link is down)
+        return tr("The SSH connection of this pane is not active; reconnect first.")
+    return tr("{kind} has no shell: a terminal opens in local folders and on SSH connections "
+              "(SFTP / SCP) only.").format(kind=type(backend).__name__)
+
+
+# ---------------------------------------------------------------------------
+# Where Open Terminal Here opens its shell
+# ---------------------------------------------------------------------------
+
+#: A Terminal Pane among the file panes (the default).
+OPEN_IN_PANE = "pane"
+#: The Terminal Panel (the dock at the bottom of the window).
+OPEN_IN_PANEL = "panel"
+OPEN_IN_CHOICES: tuple[str, ...] = (OPEN_IN_PANE, OPEN_IN_PANEL)
+#: settings.json key of the choice.
+OPEN_IN_SETTING = "terminal_open_in"
+
+
+def open_in() -> str:
+    """Where Open Terminal Here opens its shell: :data:`OPEN_IN_PANE` or
+    :data:`OPEN_IN_PANEL`. Anything else stored (the file is hand-editable)
+    reads as the default, a pane."""
+    from core import open_limits as OL
+
+    value = OL.read_setting(OPEN_IN_SETTING, OPEN_IN_PANE)
+    return value if value in OPEN_IN_CHOICES else OPEN_IN_PANE
+
+
+def set_open_in(where: str) -> None:
+    """Store where Open Terminal Here opens its shell (Settings > Terminal)."""
+    if where not in OPEN_IN_CHOICES:
+        raise ValueError(f"terminals open in one of {', '.join(OPEN_IN_CHOICES)}, not {where!r}")
+    from core import open_limits as OL
+
+    OL.write_setting(OPEN_IN_SETTING, where)
 
 
 # ---------------------------------------------------------------------------
@@ -104,7 +157,30 @@ def no_shell_reason(backend) -> str:
 # ---------------------------------------------------------------------------
 
 
-def remote_cd_command(path: str) -> bytes:
+#: A folder of a Windows SSH server ("/C:/Users/..." over SFTP, "C:\\..." typed).
+_WINDOWS_DRIVE_PATH = re.compile(r"^/?[A-Za-z]:[\\/]")
+#: What cmd.exe reads as an operator or a variable even inside single quotes,
+#: and what PowerShell (OpenSSH's other usual default shell on Windows) ends
+#: or escapes a quoted string with: ' and the typographic single quotes
+#: ‘ ’ ‚ ‛, its double ones and the backtick.
+_CMD_OPERATORS = frozenset('&|<>^%!"' + "'`\u2018\u2019\u201a\u201b\u201c\u201d\u201e")
+
+
+#: What a Windows SSH server names itself in its banner (OpenSSH for
+#: Windows, Bitvise WinSSHD / FlowSsh, ...): its shell is cmd.exe or
+#: PowerShell whatever its paths look like.
+_WINDOWS_BANNER = re.compile(r"windows|winsshd|flowssh|bitvise|freesshd|vandyke|solarwinds",
+                             re.IGNORECASE)
+
+
+def windows_server(transport) -> bool:
+    """Whether the SSH server behind *transport* says it runs on Windows
+    (paramiko's ``remote_version``, the server's banner)."""
+    banner = getattr(transport, "remote_version", "")
+    return isinstance(banner, str) and bool(_WINDOWS_BANNER.search(banner))
+
+
+def remote_cd_command(path: str, *, windows: bool = False) -> bytes:
     """The line that moves a fresh remote shell into *path*.
 
     ``shlex.quote`` keeps spaces, quotes and ``$``/``;`` literal, and ``--``
@@ -112,7 +188,14 @@ def remote_cd_command(path: str) -> bytes:
     it out of the history of shells that honour ``ignorespace``. Control
     characters are refused: they would reach the remote tty's line
     discipline (``^C``, ``^U``, a newline ending the line early) before any
-    quoting applies.
+    quoting applies. So are a Windows server's folders with a cmd.exe
+    operator (cmd.exe has no single quotes) or a quote PowerShell ends its
+    string at (it takes ‘ ’ ‚ ‛ for ') and a backslash before a quote
+    or at the end (fish reads ``\\'`` in single quotes as an escape): the
+    shell then stays in its login folder (ValueError; the terminal says so).
+    *windows*: the server says it runs on Windows (:func:`windows_server`) -
+    its folders count as Windows ones also without a drive letter (Bitvise
+    and the like show virtual paths, and log in to cmd.exe).
 
     ``~`` and ``~/...`` (a terminal bookmark's folder is typed by hand) name
     the remote home folder: the tilde stays unquoted so the remote shell
@@ -123,6 +206,19 @@ def remote_cd_command(path: str) -> bytes:
         raise ValueError("remote folder is empty")
     if any(ord(c) < 0x20 or ord(c) == 0x7F for c in path):
         raise ValueError(f"remote folder contains a control character: {path!r}")
+    if (windows or _WINDOWS_DRIVE_PATH.match(path)) and any(c in _CMD_OPERATORS for c in path):
+        # A Windows server (OpenSSH's SFTP names its folders /C:/...) logs
+        # in to cmd.exe by default, which knows no single quotes: in
+        # "cd -- '/C:/x & calc & rem'" the & ran calc. Such a folder name
+        # is the server's, so the cd is not sent at all. PowerShell, the
+        # other usual login shell there, ends '...' at ‘ ’ ‚ ‛ too:
+        # "cd -- '/C:/x‘;calc;‘'" ran calc.
+        raise ValueError(f"a Windows folder with a cmd.exe or PowerShell operator or quote "
+                         f"in its name: {path!r}")
+    if "\\'" in path or path.endswith("\\"):
+        # fish reads \' inside single quotes as an escaped quote: the
+        # quoting would end somewhere else than shlex meant it to.
+        raise ValueError(f"a backslash before a quote or at the end: {path!r}")
     if path == "~" or path.startswith("~/"):
         rest = path[2:]
         return (f" cd -- ~/{shlex.quote(rest)}\n" if rest else " cd -- ~\n").encode()
@@ -181,6 +277,35 @@ def terminal_command(prefix: list[str], directory: str) -> list[str]:
     return [*prefix, *extra]
 
 
+#: How long the GUI thread waits for a local folder to say whether it is
+#: one (s): a healthy disk answers in microseconds, a hung network mount
+#: (NFS, sshfs) never does.
+FOLDER_PROBE_S = 0.1
+
+
+def local_folder_state(path: str, timeout: float = FOLDER_PROBE_S) -> bool | None:
+    """Whether local *path* is a folder: True, False (gone, a file, not
+    readable), or None when the filesystem did not answer within *timeout*
+    (a hung mount). Asked on a daemon thread, so the caller - the GUI
+    thread - never waits longer than *timeout*; a probe that hangs is left
+    to end by itself (release review P2-M2)."""
+    answer: list[bool] = []
+    done = threading.Event()
+
+    def probe() -> None:
+        try:
+            answer.append(os.path.isdir(path))
+        except Exception:  # noqa: BLE001 - an odd path is no folder
+            answer.append(False)
+        finally:
+            done.set()
+
+    threading.Thread(target=probe, name="folder-probe", daemon=True).start()
+    if not done.wait(timeout):
+        return None
+    return answer[0]
+
+
 def _reap(proc) -> None:
     try:
         proc.wait()
@@ -234,16 +359,26 @@ def launch_external_terminal(
 
 
 __all__ = [
+    "FOLDER_PROBE_S",
     "KNOWN_TERMINALS",
     "LOCAL",
     "NONE",
+    "OPEN_IN_CHOICES",
+    "OPEN_IN_PANE",
+    "OPEN_IN_PANEL",
+    "OPEN_IN_SETTING",
     "SSH",
     "TerminalLaunchError",
     "find_terminal",
     "launch_external_terminal",
+    "local_folder_state",
     "no_shell_reason",
+    "open_in",
     "remote_cd_command",
+    "windows_server",
+    "set_open_in",
     "shell_kind",
+    "ssh_session_like",
     "ssh_transport",
     "terminal_command",
 ]

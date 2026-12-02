@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import zlib
@@ -272,8 +273,13 @@ def _content(state, args, out):
         rows = [r for r in rows if r.get("type") == types.get(box)]
     where = opts.get("--where")
     if where:
-        key, value = where.split("=", 1)
-        rows = [r for r in rows if r.get(key) == value]
+        listed = re.fullmatch(r"(\w+) IN \(([0-9,]*)\)", where)
+        if listed:
+            values = set(listed.group(2).split(","))
+            rows = [r for r in rows if r.get(listed.group(1)) in values]
+        else:
+            key, value = where.split("=", 1)
+            rows = [r for r in rows if r.get(key) == value]
     if opts.get("--sort") == "date DESC":
         rows.sort(key=lambda r: int(r.get("date", "0")), reverse=True)
     columns = opts.get("--projection", "_id").split(":")

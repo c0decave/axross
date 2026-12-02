@@ -47,7 +47,7 @@ class _Host:
     _preset_make_terminal_pane = MW.MainWindow._preset_make_terminal_pane
 
     def __init__(self, profiles):
-        self._profile_manager = SimpleNamespace(get=profiles.get)
+        self._profile_manager = SimpleNamespace(get=profiles.get, peek=profiles.get)
         self._connection_manager = object()
         self.placeholders = []
         self.made = []

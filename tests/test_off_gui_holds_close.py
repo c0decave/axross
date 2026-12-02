@@ -1,18 +1,20 @@
-"""A close during a background wait waits for the wait (ui.off_gui).
+"""A wait of ui.off_gui uses Qt's own modality - no filter of ours holds a
+close or eats input (release review 0.15.186, N5-H1, N5-H2).
 
-Before: ``run_off_gui`` waited in a local event loop that held back only
-user input. A close from the window manager (Alt+F4, the title bar's X,
-the taskbar) - and a close() from a timer - is no user input, so the
-window's closeEvent ran inside the wait. A viewer or editor with
-WA_DeleteOnClose was deleted while its call ran, and the caller then used
-the deleted widgets (the image viewer's Next: "wrapped C/C++ object of
-type QLabel has been deleted"). Ctrl+S on a slow server followed by
-Alt+F4 even started a second, parallel Save: the editor's closeEvent
-asked about the unsaved tab and saved it again.
+Before: ``run_off_gui`` held every window's close with an application
+event filter, and (from review 4) every key and click too - real input
+was eaten at the window, the note's Cancel could not be clicked, dialogs
+opened during the wait were dead. Now:
 
-Now every window shown when the wait starts refuses its close while the
-wait runs; the close is replayed once the wait is over and its caller is
-done, and the callers check ``sip.isdeleted`` after their waits.
+* for the first MODAL_AFTER_MS the GUI thread only waits for the call -
+  nothing runs in between (no timer, no close);
+* then a window-modal note blocks the owner window through Qt; dialogs
+  and windows opened meanwhile work as usual, a close of a window runs as
+  it comes (a close the window refuses stays refused), and the callers
+  check ``sip.isdeleted`` after their waits;
+* long or remote calls never wait here (the editor's save runs in the
+  background: a close during it waits for the save, and no second save
+  starts).
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget  # noqa: E402
 
 from core import previews as P  # noqa: E402
 from core.local_fs import LocalFS  # noqa: E402
+from tests.bg_wait import finished, wait_background  # noqa: E402
 from ui.off_gui import run_off_gui  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -64,42 +67,55 @@ def _slow(seconds: float, value="done"):
     return fn
 
 
-def test_happy_a_close_in_the_wait_runs_after_it(monkeypatch):
-    w = _window()
-    seen: list[bool] = []
-    QTimer.singleShot(50, w.close)  # what Alt+F4 does, as far as the wait sees
-    # A window opened during the wait (a host-key question) closes as usual.
+def test_happy_a_short_wait_paints_defers_input_and_its_note_is_window_modal():
+    from ui import off_gui as OG
+
+    owner = _window()
+    order: list[str] = []
+    QTimer.singleShot(0, lambda: order.append("timer"))
+    # (the window system's input waits in Qt's queue meanwhile - its
+    # ExcludeUserInputEvents: deferred by Qt, never eaten by axross)
+    assert run_off_gui(_slow(0.05), parent=owner) == "done"
+    order.append("returned")
+    _pump(0.05)
+    assert order == ["timer", "returned"]  # (the windows go on - timers, painting)
+    seen: dict = {}
+
+    def look() -> None:
+        note = QApplication.activeModalWidget()
+        seen["note"] = note
+        seen["modality"] = note.windowModality() if note is not None else None
+        seen["parent"] = note.parentWidget() if note is not None else None
+
+    QTimer.singleShot(OG.MODAL_AFTER_MS + 100, look)  # (in the note's loop)
+    assert run_off_gui(_slow(OG.MODAL_AFTER_MS / 1000 + 0.6), parent=owner) == "done"
+    assert seen["note"] is not None
+    assert seen["modality"] == Qt.WindowModality.WindowModal and seen["parent"] is owner
+    assert QApplication.activeModalWidget() is None  # (the note gone with the wait)
+    assert not any(hasattr(OG, n) for n in ("_CloseHold", "_close_hold", "_INPUT", "_hold"))
+    owner.close()
+    _pump()
+
+
+def test_edge_a_window_opened_during_a_wait_works_and_closes_as_usual():
     late: list[QWidget] = []
+    closed: list[bool] = []
 
     def open_and_close_late():
         q = QWidget()
         q.show()
         late.append(q)
-        seen.append(q.close())
+        closed.append(q.close())
 
-    QTimer.singleShot(80, open_and_close_late)
-    assert run_off_gui(_slow(0.4)) == "done"
-    assert not sip.isdeleted(w) and w.isVisible()  # still whole for the caller
-    assert seen == [True] and not late[0].isVisible()
-    _pump()
-    assert sip.isdeleted(w)  # the held close ran once the wait was over
+    QTimer.singleShot(0, open_and_close_late)
+    assert run_off_gui(_slow(0.8)) == "done"
+    assert closed == [True] and not late[0].isVisible()
     late[0].deleteLater()
 
 
-def test_edge_a_nested_wait_does_not_free_the_outer_one():
-    w = _window()
-    inner: list = []
-    QTimer.singleShot(30, lambda: inner.append(run_off_gui(_slow(0.1, "inner"))))
-    QTimer.singleShot(60, w.close)
-    assert run_off_gui(_slow(0.5)) == "done"
-    assert inner == ["inner"]
-    assert not sip.isdeleted(w) and w.isVisible()
-    _pump()
-    assert sip.isdeleted(w)
-
-
 def test_sad_a_close_refused_by_the_window_is_not_forced():
-    """The replay is a plain close(): a window that says no stays open."""
+    """A close that comes during the wait runs then - and a window that
+    says no stays open: nothing forces or replays it."""
 
     class Keeper(QWidget):
         asked = 0
@@ -110,9 +126,8 @@ def test_sad_a_close_refused_by_the_window_is_not_forced():
 
     w = Keeper()
     w.show()
-    QTimer.singleShot(50, w.close)
-    run_off_gui(_slow(0.3))
-    assert Keeper.asked == 0  # not inside the wait
+    QTimer.singleShot(0, w.close)
+    run_off_gui(_slow(0.8))
     _pump()
     assert Keeper.asked == 1 and w.isVisible()
     w.deleteLater()
@@ -143,10 +158,9 @@ def test_sad_closing_the_image_viewer_during_a_decode_breaks_nothing(tmp_path, m
 
     monkeypatch.setattr(P, "decode_image", slow)
     QTimer.singleShot(100, viewer.close)
-    viewer._next()  # the decode waits; the close comes meanwhile
-    # (conftest fails the test on an exception escaping into Qt)
-    assert not sip.isdeleted(viewer)
-    assert viewer.current_path() == paths[1] and viewer._original is not None
+    viewer._next()  # the decode waits (its note's loop); the close comes meanwhile
+    # (conftest fails the test on an exception escaping into Qt): the viewer
+    # may be gone once the wait is over - nothing of it is used then
     _pump()
     assert sip.isdeleted(viewer)
 
@@ -178,10 +192,12 @@ def test_sad_alt_f4_during_a_save_starts_no_second_save(tmp_path, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", staticmethod(
         lambda *a, **k: (asked.append(a), QMessageBox.StandardButton.Save)[1]))
     QTimer.singleShot(100, window.close)
-    assert window.save_tab(tab) is True
-    assert len(calls) == 1  # no second save inside the first
-    assert asked == []  # the close came after the save: nothing unsaved to ask about
-    _pump()
+    # (the save runs in the background since N5-H1: the close during it
+    # waits for it, and the window closes once it is saved)
+    assert finished(window.save_tab, tab) is True
+    assert len(calls) == 1  # no second save started by the close
+    assert asked == []  # nothing unsaved was left to ask about
+    _pump(0.5)
     assert sip.isdeleted(window)
     assert path.read_text() == "changed\n"
 
@@ -208,6 +224,9 @@ def test_edge_the_editor_survives_its_window_going_during_a_save(tmp_path):
     tab.document.save = slow
     QTimer.singleShot(50, lambda: sip.delete(window))
     with mock.patch.object(QMessageBox, "critical") as critical:
-        assert window.save_tab(tab) is True  # written; nothing left to update
+        # (in the background since N5-H1: started now, written while the
+        # window goes; nothing left to update, nothing said)
+        assert window.save_tab(tab) is None
+        assert wait_background()
     critical.assert_not_called()
     assert path.read_text() == "y\n"

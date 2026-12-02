@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 from core.local_fs import LocalFS  # noqa: E402
 from models.file_item import FileItem  # noqa: E402
 
+from tests.bg_wait import wait_background  # noqa: E402
 APP = QApplication.instance() or QApplication([])
 
 # TICKS_NOTE: a timer that ticked at all ran during the wait - a GUI thread
@@ -77,6 +78,7 @@ def test_happy_the_batch_renames_off_the_gui_thread_and_counts(tmp_path):
     timer.start()
     try:
         dlg._apply()
+        wait_background()  # (it runs in the background since N5-H1)
     finally:
         timer.stop()
     assert sorted(p.name for p in tmp_path.iterdir()) == [f"img{i:02d}.jpg" for i in range(12)]
@@ -90,6 +92,7 @@ def test_sad_a_taken_name_outside_the_set_stops_before_anything_moves(tmp_path):
     (tmp_path / "img01.jpg").write_text("other")
     with mock.patch.object(QMessageBox, "warning") as warning:
         dlg._apply()
+        wait_background()  # (it runs in the background since N5-H1)
     warning.assert_called_once()
     assert "img01.jpg" in warning.call_args.args[2]
     assert (tmp_path / "shot00.jpg").exists() and (tmp_path / "img01.jpg").read_text() == "other"

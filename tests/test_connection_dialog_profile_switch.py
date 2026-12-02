@@ -208,9 +208,12 @@ def test_sad_deploy_ssh_key_takes_the_default_proxy(dialogs, manager, tmp_path, 
 
     with mock.patch.object(CD, "SSHSession", FakeSession), \
             mock.patch.object(QInputDialog, "getItem", return_value=("id.pub", True)), \
-            mock.patch("ui.off_gui.run_off_gui", side_effect=lambda f: f()), \
+            mock.patch.object(QMessageBox, "critical"), \
             mock.patch.object(dlg, "_validate_backend_available", return_value=True):
         dlg._deploy_ssh_key()
+        from tests.bg_wait import wait_background
+
+        assert wait_background()  # (the deploy runs in the background)
     profile = seen["profile"]
     assert (profile.proxy_type, profile.proxy_host) == ("socks5", "proxy.corp")
 

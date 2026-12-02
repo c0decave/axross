@@ -58,8 +58,10 @@ def test_happy_the_project_has_its_command_and_only_what_the_tool_needs(exported
         assert module not in files, module
     # (markdown: 64 - its SVGs are drawn through core.svg_gate and core.svg_worker's child; 72 - the
     # editor's highlighting child, core.lex_worker, runs on core.image_worker's pool of children; 80 -
-    # 0.17.0's themes, their menu, the settings file, the updater, its Ed25519 and its menu: six more)
-    assert len(files) < {"amp": 75, "markdown": 80}.get(name, 45), len(files)
+    # 0.17.0's themes, their menu, the settings file, the updater, its Ed25519 and its menu: six more;
+    # 84 - the editor's saves in the background, ui.background_task, and the children's secrets out of
+    # /proc, core.env_scrub: two more)
+    assert len(files) < {"amp": 75, "markdown": 84}.get(name, 45), len(files)
 
 
 def test_happy_no_exported_module_imports_axross_directly(exported):
@@ -198,7 +200,11 @@ def test_happy_the_readme_is_a_short_front_page_and_the_full_text_is_beside_it(t
         assert (out / url.removeprefix(raw)).is_file(), url
     assert len(readme.splitlines()) <= 100
     extended = (out / EXP.EXTENDED).read_text(encoding="utf-8")
-    assert app.readme in extended and "](../README.md)" in extended
+    # (what names the release - its version, its wheel - filled in: release_filled)
+
+
+    # (the release's own names filled in: its version, its wheel - EXP.release_filled)
+    assert EXP.release_filled(app, app.readme) in extended and "](../README.md)" in extended
 
 
 def test_happy_the_readme_is_title_tagline_hero_punchlines_contents_then_the_other_screenshots(tmp_path):
@@ -948,6 +954,31 @@ def test_sad_the_timing_tests_run_on_their_own_and_block_no_release(tmp_path):
     assert "a duration over its budget is a warning" in readme
 
 
+def test_sad_a_release_waits_for_the_turn_gate(tmp_path):
+    """Before: no test of the window's answering blocked a release - the freeze sweep and the stress grids
+    ran in the job that blocks nothing, and a heartbeat over its budget was a warning in the blocking one.
+    A turn is the GUI thread's own CPU time, whatever the runner's load: the job turns runs the timing tests
+    for it alone (their wall-clock assertions warnings), is never skipped and never continue-on-error; the
+    exported conftest judges every heartbeat's turns after each test."""
+    yaml = pytest.importorskip("yaml")
+    out = EXP.export("markdown", tmp_path / "md")
+    jobs = yaml.safe_load((out / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8"))["jobs"]
+    turns = jobs["turns"]
+    assert "if" not in turns and "continue-on-error" not in turns and turns["needs"] == jobs["test"]["needs"]
+    runs = [str(step.get("run", "")) for step in turns["steps"]]
+    assert any("AXROSS_TIMING_BUDGETS=gate python -m pytest" in run and "-m timing tests" in run for run in runs)
+    assert next(run for run in runs if "requirements.lock.txt" in run).count("--require-hashes") == 2
+    assert _workflow("axross-markdown")["jobs"]["python"]["needs"] == "ci"  # (all of tests.yml: turns too)
+    conftest = (out / "tests" / "conftest.py").read_text(encoding="utf-8")
+    assert "heartbeat.gate_turns(item, mark)" in conftest and "heartbeat.after_failure(item, error)" in conftest
+    heartbeat = (out / "tests" / "markdown_heartbeat.py").read_text(encoding="utf-8")
+    assert "TURN_GATE = 0.25" in heartbeat and "def gate_turns" in heartbeat
+    sweep = (out / "tests" / "test_markdown_freeze_sweep.py").read_text(encoding="utf-8")
+    assert "def test_sad_no_text_of_the_sweep_holds_a_turn" in sweep and "a raw HTML table of 50,000 rows" in sweep
+    readme = (out / "README.md").read_text(encoding="utf-8")
+    assert "AXROSS_TIMING_BUDGETS=gate" in readme and "a release waits for it" in readme
+
+
 
 def _pip_installs(text: str) -> list[str]:
     """The pip install commands of a workflow, a command continued over lines with "\\" joined."""
@@ -992,6 +1023,15 @@ def test_sad_the_gate_checks_every_lock_the_builds_install_from_or_says_why_not(
     assert installed == {"requirements.lock.txt", "packaging/requirements-pyinstaller.txt",
                          "packaging/requirements-build.txt", "packaging/requirements-test.txt"}
     assert installed - set(config["locks"]) == set(EXP.GATE_UNREVIEWED_LOCKS)
+    # Each lock left out has pins the baseline has not reviewed - named here; with none left it belongs to
+    # the gate (GATE_REPO_LOCKS), and this fails until it is moved.
+    for rel in EXP.GATE_UNREVIEWED_LOCKS:
+        unreviewed = EXP.gate_unreviewed((out / rel).read_text(encoding="utf-8"))
+        assert unreviewed, f"every pin of {rel} is reviewed: move it to GATE_REPO_LOCKS"
+    build = EXP.gate_unreviewed((out / "packaging/requirements-build.txt").read_text(encoding="utf-8"))
+    assert {pin.split("==")[0] for pin in build} >= {"twine", "readme-renderer", "nh3", "docutils"}
+    for rel in config["locks"]:
+        assert EXP.gate_unreviewed((out / rel).read_text(encoding="utf-8")) == [], rel
     baseline = EXP.ROOT / "security" / "supply_chain_baseline"
     for rel in config["locks"]:
         for name, version in re.findall(r"^([A-Za-z0-9_.-]+)==([^\s;\\]+)", (out / rel).read_text(), re.MULTILINE):
@@ -1038,3 +1078,194 @@ def test_sad_the_readme_says_how_to_check_sha256sums_sig_and_the_command_works(t
     (folder / "SHA256SUMS").write_text(sums.replace("9.9.9", "9.9.8"))
     run = subprocess.run(["bash", "-e", "-c", commands], cwd=folder, capture_output=True, text=True, timeout=60)
     assert run.returncode != 0 and "Signature Verified Successfully" not in run.stdout
+
+
+# -- the catalogue of translations a tool carries -----------------------------------------------------------
+
+
+def _tr_literals(package: Path) -> set[str]:
+    """Every text an exported package's modules hand to tr(), tr_n() or Translator.known() as a literal."""
+    found = set()
+    for path in package.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, "id", getattr(node.func, "attr", ""))
+            args = node.args[1:3] if name == "tr_n" else node.args[:1] if name in ("tr", "known") else []
+            found |= {arg.value for arg in args if isinstance(arg, ast.Constant) and isinstance(arg.value, str)}
+    return found
+
+
+@pytest.fixture(scope="module")
+def markdown_export(tmp_path_factory):
+    return EXP.export("markdown", tmp_path_factory.mktemp("md-catalogue") / "md")
+
+
+def test_sad_the_markdown_export_carries_only_the_translations_it_uses(markdown_export):
+    """The wheel carried all of axross's German catalogue - 485 KB of its 841 KB, 5,149 of 5,376 keys no
+    module of the package uses - and five empty catalogues of 3 bytes. Now de.json holds the texts the
+    package's modules name (every string constant of theirs that is a key: what tr() is called with, also
+    through a name or a helper) and Qt's own button texts ui.qt_translations answers; an empty catalogue
+    is not exported."""
+    import json
+
+    package = markdown_export / "src" / "axross_markdown"
+    folder = package / "_ax" / "resources" / "i18n"
+    assert sorted(path.name for path in folder.glob("*.json")) == ["de.json"]
+    whole = json.loads((ROOT / "resources" / "i18n" / "de.json").read_text(encoding="utf-8"))
+    slim = json.loads((folder / "de.json").read_text(encoding="utf-8"))
+    assert (folder / "de.json").stat().st_size < 60_000 and len(slim) < len(whole) // 5
+    assert all(whole[key] == value for key, value in slim.items())
+    # every tr() literal of the exported package that axross translates is in the exported catalogue
+    literals = _tr_literals(package)
+    assert len(literals) > 200
+    lost = sorted(text for text in literals if text in whole and text not in slim)
+    assert not lost, lost
+    untranslated = sorted(text for text in literals if text not in whole)
+    assert not untranslated, untranslated  # (and axross translates every one of them)
+    # texts that reach tr() through a name or a helper, and the About dialog's
+    for text in ("not a text file (it holds binary data) – not shown", "About {name}…", "About {name}",
+                 "standard input is closed: nothing to read", "&Close Tab", "Open Markdown files"):
+        assert text in slim, text
+    # every string constant of the package that axross translates: the superset the export promises
+    constants = EXP.catalogue_texts({str(path.relative_to(package)): path.read_text(encoding="utf-8")
+                                     for path in package.rglob("*.py")})
+    assert {key for key in whole if key in constants} <= set(slim)
+
+
+def test_sad_qt_s_own_button_texts_stay_in_the_cut_down_catalogue(markdown_export):
+    """Qt asks ui.qt_translations for its standard buttons' texts at run time (no module names "Cancel" or
+    "&Yes"): cut down by the modules' texts alone, a German dialog said "Cancel" again. Each text Qt asks
+    for here - recorded from Qt itself - that axross translates is in the exported catalogue."""
+    import json
+
+    pytest.importorskip("PyQt6.QtWidgets")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtCore import QTranslator
+    from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QKeySequenceEdit, QMessageBox, QTabWidget, QWidget
+
+    from ui.qt_translations import CONTEXTS
+
+    app = QApplication.instance() or QApplication([])
+    asked = set()
+
+    class Recorder(QTranslator):
+        def translate(self, context, source, disambiguation=None, n=-1):  # noqa: N802 - Qt API
+            if context in CONTEXTS and source:
+                asked.add(source)
+            return None
+
+        def isEmpty(self) -> bool:  # noqa: N802 - Qt API
+            return False
+
+    recorder = Recorder()
+    app.installTranslator(recorder)
+    try:
+        box = QDialogButtonBox()
+        for button in QDialogButtonBox.StandardButton:
+            if button.value:
+                box.addButton(button)
+        message = QMessageBox()
+        message.setDetailedText("details")
+        tabs = QTabWidget()
+        tabs.setTabsClosable(True)
+        tabs.addTab(QWidget(), "one")
+        keys = QKeySequenceEdit()
+        for widget in (box, message, tabs, keys):
+            widget.show()
+        app.processEvents()
+        for widget in (box, message, tabs, keys):
+            widget.close()
+    finally:
+        app.removeTranslator(recorder)
+    assert {"Cancel", "&Yes", "Apply", "Close Tab"} <= asked
+    whole = json.loads((ROOT / "resources" / "i18n" / "de.json").read_text(encoding="utf-8"))
+    slim = json.loads((markdown_export / "src" / "axross_markdown" / "_ax" / "resources" / "i18n"
+                       / "de.json").read_text(encoding="utf-8"))
+    lost = sorted(text for text in asked if text in whole and text not in slim)
+    assert not lost, lost
+    assert slim["Cancel"] == "Abbrechen" and slim["&Yes"] == "&Ja"
+
+
+def test_sad_the_exported_package_still_finds_german_and_only_german(markdown_export, tmp_path):
+    """Without the empty catalogues the language detection of the exported package works as before:
+    German for a German locale, English for a French or Spanish one (no catalogue: not offered), the
+    window's and the terminal program's texts translated."""
+    code = (
+        "import json, sys\n"
+        "from axross_markdown._ax.core import i18n\n"
+        "from axross_markdown._ax.core import markdown_cli as C\n"
+        "out = {'available': sorted(i18n.available_languages()),\n"
+        "       'de': i18n.detect_language(env={'LANG': 'de_DE.UTF-8'}, timezone=None),\n"
+        "       'fr': i18n.detect_language(env={'LANG': 'fr_FR.UTF-8'}, timezone=None),\n"
+        "       'es': i18n.detect_language(configured='es', env={}, timezone=None),\n"
+        "       'size': i18n.catalogue_size('de'), 'floor': i18n.MIN_CATALOGUE_ENTRIES}\n"
+        "restore = C._language({'LANG': 'de_DE.UTF-8'})\n"
+        "out['about'] = i18n.tr('About {name}…'); out['binary'] = i18n.tr(C.BINARY)\n"
+        "out['menu'] = i18n.tr('Open Markdown files')\n"
+        "restore()\n"
+        "print(json.dumps(out))\n")
+    import json
+
+    env = dict(os.environ, PYTHONPATH=str(markdown_export / "src"), HOME=str(tmp_path),
+               XDG_CONFIG_HOME=str(tmp_path / ".config"))
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120, env=env,
+                         cwd=str(tmp_path))
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout)
+    assert got["available"] == ["de", "en"] and got["de"] == "de" and got["fr"] == "en" and got["es"] == "en"
+    assert got["size"] >= got["floor"]
+    assert got["about"] == "Über {name}…" and got["menu"] == "Markdown-Dateien öffnen"
+    assert got["binary"].startswith("keine Textdatei")
+
+
+def test_sad_a_catalogue_cut_below_what_i18n_offers_stops_the_export(tmp_path):
+    """core.i18n offers a language only with MIN_CATALOGUE_ENTRIES texts: a cut-down catalogue under that
+    would lose German without a word - the export stops instead. An empty catalogue is left out."""
+    import json
+
+    source = tmp_path / "de.json"
+    source.write_text(json.dumps({f"text {i}": f"Text {i}" for i in range(500)}), encoding="utf-8")
+    kept = json.loads(EXP.slim_catalogue(source, {f"text {i}" for i in range(300)} | {"not in it"}))
+    assert len(kept) == 300 and kept["text 7"] == "Text 7"
+    with pytest.raises(EXP.ExportError, match="fewer than"):
+        EXP.slim_catalogue(source, {f"text {i}" for i in range(20)})
+    empty = tmp_path / "fr.json"
+    empty.write_text("{}\n", encoding="utf-8")
+    assert EXP.slim_catalogue(empty, {"text 1"}) == ""
+    assert EXP.catalogue_texts({"ui/a.py": "LABELS = ('One', 'Two')\ndef f():\n    return tr('Three' ' more')\n",
+                                "data/x.json": "{}"}) >= {"One", "Two", "Three more"}
+    assert "Cancel" not in EXP.catalogue_texts({"ui/a.py": "x = 1\n"})
+    assert "Cancel" in EXP.catalogue_texts({"ui/qt_translations.py": "x = 1\n"})
+    for name in ("media-player", "mcp"):  # (the other tools: their catalogues as they were)
+        assert not EXP.APPS[name].slim_catalogues
+
+
+def test_sad_the_readme_s_install_section_names_the_release_s_wheel_and_says_pypi_may_lag(tmp_path, monkeypatch):
+    """``pip install axross-markdown``, the README's first install line, gave 0.16.8: PyPI lagged behind
+    the releases and the README named no other way. Both install sections now say so and give the wheel
+    of the release - its address made from the version the export writes, never a number typed into the
+    text - with the SHA256SUMS check."""
+    import dataclasses
+
+    out = EXP.export("markdown", tmp_path / "md")
+    version = EXP.APPS["markdown"].version
+    wheel = f"axross_markdown-{version}-py3-none-any.whl"
+    url = f"https://github.com/c0decave/axross-markdown/releases/download/v{version}/{wheel}"
+    for path in (out / "README.md", out / "docs" / "README-extended.md"):
+        text = path.read_text(encoding="utf-8")
+        assert "PyPI may lag behind the releases" in text, path.name
+        assert f"pip install {url}" in text, path.name
+        assert f"pip install ./{wheel}" in text and "SHA256SUMS.sig" in text, path.name
+        assert "{version}" not in text and "{wheel" not in text, path.name
+        assert "pip install axross-markdown " in text  # (PyPI's line stays)
+    assert "#checking-a-download-by-hand" in (out / "README.md").read_text(encoding="utf-8")
+    assert "### Checking a download by hand" in (out / "docs" / "README-extended.md").read_text(encoding="utf-8")
+    assert f'version = "{version}"' in (out / "pyproject.toml").read_text(encoding="utf-8")
+    # the next release: the same texts, its number
+    app = EXP.APPS["markdown"]
+    assert version not in app.readme_short and f"v{version}/" not in app.readme
+    later = dataclasses.replace(app, version="9.8.7")
+    assert "releases/download/v9.8.7/axross_markdown-9.8.7-py3-none-any.whl" in EXP.short_readme(later)
+    assert "axross_markdown-9.8.7-py3-none-any.whl" in EXP.release_filled(later, app.readme)
+    assert version not in EXP.release_filled(later, app.readme_short)

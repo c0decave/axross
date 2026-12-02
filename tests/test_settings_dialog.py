@@ -32,7 +32,8 @@ from tests.settings_testkit import app, isolate  # noqa: E402
 APP = app()
 
 CATEGORIES = [
-    "General", "Appearance", "Toolbar", "Files & Panes", "Network & Proxy", "LLM Profiles",
+    "General", "Appearance", "Toolbar", "Files & Panes", "Terminal", "Network & Proxy",
+    "LLM Profiles",
     "Analysis (sift)", "Agent", "Voice", "Audio", "Metadata", "Search", "Security",
     "Extensions", "Updates", "Logging",
 ]
@@ -110,7 +111,9 @@ def test_happy_the_categories_are_sorted_and_agent_has_its_pages(stores, win) ->
     [
         (lambda w: _entry(_menu(w, "&Tools"), "Network & Proxy…").trigger(), "network"),
         (lambda w: _entry(_menu(w, "&Tools"), "LLM Profiles…").trigger(), "llm"),
-        (lambda w: _entry(_menu(w, "&Tools"), "Agent Settings…").trigger(), "agent"),
+        # Tools ▸ Agent ▸ since Tools has submenus (UX audit of 2026-11-26).
+        (lambda w: _entry(_entry(_menu(w, "&Tools"), "Agent").menu(), "Agent Settings…")
+         .trigger(), "agent"),
         (lambda w: _entry(_menu(w, "&Tools"), "Metadata Settings…").trigger(), "metadata"),
         (lambda w: _entry(w.extensions_menu, "Manage Extensions…").trigger(), "extensions"),
         (lambda w: w._analysis_dock.settings_button.click(), "llm"),

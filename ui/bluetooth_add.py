@@ -309,7 +309,14 @@ class AddDeviceDialog(QDialog):
                 # nothing else enables the button again - say why here.
                 self.power_label.setText(error)
                 self.power_button.setEnabled(True)
-            return  # on success the adapter's PropertiesChanged starts the scan
+                return
+            # On success the scan starts here or at the adapter's
+            # PropertiesChanged, whichever comes last: Powered may change
+            # before the call's answer, while the adapter still counts as
+            # busy - then that change started nothing and the list stayed
+            # empty (seen under load).
+            self._adapters_changed()
+            return
         if path == self.adapter_path and op == "scan" and error:
             self.scan_label.setText(error)
             return

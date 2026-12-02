@@ -227,7 +227,12 @@ def test_sad_remote_profiles_lists_only_allowed_hosts(tmp_path, monkeypatch):
 
     saved = [ConnectionProfile(name="ok", protocol="sftp", host="files.example", port=22),
              ConnectionProfile(name="secret", protocol="sftp", host="hidden.example", port=22)]
+    # (the list reads names and keyring-free profiles: list_names and peek)
     monkeypatch.setattr(P.ProfileManager, "all_profiles", lambda self: saved)
+    monkeypatch.setattr(P.ProfileManager, "list_names", lambda self: [p.name for p in saved])
+    monkeypatch.setattr(
+        P.ProfileManager, "peek", lambda self, name: next((p for p in saved if p.name == name), None)
+    )
     sent = []
     config = A.AgentConfig(profile=_profile(), root=str(tmp_path), groups=frozenset({"remote"}))
     agent = SB.SandboxedAgent(
@@ -241,7 +246,13 @@ def test_sad_remote_profiles_lists_only_allowed_hosts(tmp_path, monkeypatch):
     )
     agent.close()
     text = sent[0]["value"]["text"]
-    assert "files.example" in text and "hidden.example" not in text and "secret" not in text
+    import json as _json
+
+    rows = _json.loads(text)["profiles"]
+    hosts = [r.get("host") for r in rows]
+    names = [r.get("name") for r in rows]
+    # (the list's own keys - needs_secret - are no profile's name)
+    assert hosts == ["files.example"] and names == ["ok"], rows
 
 
 # -- L10: an extension's tool ends with the extension ------------------------------------

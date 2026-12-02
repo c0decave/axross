@@ -34,6 +34,8 @@ from ui import media_viewer as MV  # noqa: E402
 from ui.file_pane import TRANSFER_MIME_TYPE, FilePaneWidget  # noqa: E402
 from ui.image_viewer import ImageViewerDialog  # noqa: E402
 
+from tests.bg_wait import wait_background  # noqa: E402
+
 APP = QApplication.instance() or QApplication([])
 
 
@@ -136,6 +138,7 @@ def test_happy_delete_in_the_image_viewer_removes_the_file_and_shows_the_next(pi
     dlg = _image_viewer(pics, pane)
     with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
         dlg.delete_current()
+        wait_background()  # (the delete runs in the background since N5-H1)
     assert not pics[0].exists() and pics[1].exists()
     assert dlg.current_path() == str(pics[1])
     dlg.reject()
@@ -170,6 +173,7 @@ def test_happy_the_media_viewer_deletes_and_drags_out_too(pics, pane):
     first = dlg.viewer.current_item().path
     with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
         dlg.delete_current()
+        wait_background()  # (the delete runs in the background since N5-H1)
     assert not Path(first).exists()
     assert [i.path for i in dlg.model.items()] == [p for p in map(str, pics) if p != first]
     assert dlg.viewer.current_item().path != first
@@ -197,6 +201,7 @@ def test_happy_a_tile_of_the_overview_drags_and_deletes(pics, pane):
     view.setCurrentIndex(dlg.overview.proxy.index(0, 0))
     with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
         dlg.delete_current()
+        wait_background()  # (the delete runs in the background since N5-H1)
     assert dlg.model.items() == []
     dlg.reject()
 
@@ -208,6 +213,7 @@ def test_sad_no_answers_no_and_a_failing_remove_keep_the_file(pics, pane):
     dlg = _image_viewer(pics, pane)
     with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
         dlg.delete_current()
+        wait_background()  # (the delete runs in the background since N5-H1)
     assert pics[0].exists() and dlg.current_path() == str(pics[0])
     with (
         mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
@@ -215,6 +221,7 @@ def test_sad_no_answers_no_and_a_failing_remove_keep_the_file(pics, pane):
         mock.patch.object(QMessageBox, "warning") as warned,
     ):
         dlg.delete_current(permanent=True)
+        wait_background()  # (the delete runs in the background since N5-H1)
     assert pics[0].exists() and dlg.current_path() == str(pics[0])
     assert "read-only" in str(warned.call_args)
     with (
@@ -223,6 +230,7 @@ def test_sad_no_answers_no_and_a_failing_remove_keep_the_file(pics, pane):
         mock.patch.object(QMessageBox, "warning") as warned,
     ):
         dlg.delete_current()
+        wait_background()  # (the delete runs in the background since N5-H1)
     assert pics[0].exists() and dlg.current_path() == str(pics[0])
     assert "no trash here" in str(warned.call_args)
     dlg.reject()
@@ -253,6 +261,7 @@ def test_edge_deleting_the_last_image_closes_the_viewer(pics, pane):
     dlg = _image_viewer(pics[:1], pane)
     with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
         dlg.delete_current()
+        wait_background()  # (the delete runs in the background since N5-H1)
     assert not pics[0].exists()
     assert wait_until(lambda: not dlg.isVisible())
 
@@ -360,6 +369,7 @@ def test_happy_delete_after_the_pane_was_closed_removes_the_file_and_the_item(pi
     first = dlg.viewer.current_item().path
     with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
         dlg.delete_current()
+        wait_background()  # (the delete runs in the background since N5-H1)
     assert not Path(first).exists()
     assert first not in [i.path for i in dlg.model.items()]
     dlg.reject()
@@ -394,5 +404,9 @@ def test_edge_the_actions_take_a_closed_pane_for_no_pane(pics):
         action = VFA.start_file_drag(QApplication.activeWindow(), LocalFS(), str(pics[1]), gone)
     assert action == Qt.DropAction.IgnoreAction and fake.payloads == []
     with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
-        assert VFA.delete_file(None, LocalFS(), str(pics[0]), gone) is True
+        done: list = []
+        # (started, in the background since N5-H1: None now, then(gone) after)
+        assert VFA.delete_file(None, LocalFS(), str(pics[0]), gone, then=done.append) is None
+        wait_background()
+        assert done == [True]
     assert not pics[0].exists()

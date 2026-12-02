@@ -53,12 +53,15 @@ def audit() -> list[dict]:
                     "detail": "verify_tls=False — MITM-vulnerable",
                 }
             )
-        if proto in ("sftp", "telnet") and not profile.suppress_shell_history:
+        if proto in ("sftp", "telnet") and (
+            getattr(profile, "shell_history", "") == "full"
+            or (not getattr(profile, "shell_history", "") and not profile.suppress_shell_history)
+        ):
             findings.append(
                 {
                     "profile": profile.name,
                     "rule": "shell_history_kept",
-                    "detail": "suppress_shell_history=False on a remote shell",
+                    "detail": "shell history Full (saved to disk) on a remote shell",
                 }
             )
         if (

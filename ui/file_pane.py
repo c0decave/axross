@@ -41,7 +41,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from core.file_type import BINARY_SIGNATURES
+from core import open_dispatch as OD
 from core.i18n import format_decimal, tr, tr_n
 from core.open_limits import describe_limit, max_open_bytes
 from core.redaction import redact_url
@@ -101,20 +101,23 @@ def _is_safe_leaf_name(name: str, backend=None) -> bool:
 #: neither ("Ambiguous shortcut overload").
 CONTEXT_COMMANDS: dict[str, tuple[str | None, str | None]] = {
     # open / view the selection
-    "open": (None, "Return"),
+    "open": ("file", "Return"),
     "open-with": ("file", None),
     "open-text": ("file", None),
     "open-hex": ("code", None),
     "open-markdown": ("file", None),
+    "open-sqlite": ("database", None),
+    "open-system": ("computer", None),
+    "open-html": ("globe", None),
     "open-root": ("shield", None),
     "preview-archive": ("archive", None),
     "extract": ("download", None),
     "view-selected-media": ("media-view", None),
     # clipboard / edit
-    "copy": (None, "Ctrl+C"),
-    "copy-path": (None, None),
-    "cut": (None, "Ctrl+X"),
-    "paste": (None, "Ctrl+V"),
+    "copy": ("copy", "Ctrl+C"),
+    "copy-path": ("copy", None),
+    "cut": ("cut", "Ctrl+X"),
+    "paste": ("paste", "Ctrl+V"),
     "rename": ("edit", "F2"),
     "batch-rename": ("edit", None),
     # transfer
@@ -130,19 +133,20 @@ CONTEXT_COMMANDS: dict[str, tuple[str | None, str | None]] = {
     # create in this folder
     "new-folder": ("folder", "F7"),
     "new-file": ("plus", None),
-    "new-symlink": (None, None),
-    "new-hardlink": (None, None),
-    "xlink": (None, None),
+    "new-menu": ("plus", None),
+    "new-symlink": ("link", None),
+    "new-hardlink": ("link", None),
+    "xlink": ("link", None),
     # info / analysis
-    "identify": (None, None),
-    "identify-folder": (None, None),
+    "identify": ("file", None),
+    "identify-folder": ("folder", None),
     "analyse-sift": ("analysis", None),
     "analyse-folder-sift": ("analysis", None),
     "disk-image": ("disk-usage", None),
-    "checksum": (None, None),
-    "versions": (None, None),
+    "checksum": ("shield", None),
+    "versions": ("history", None),
     "calculate-size": ("disk-usage", None),
-    "link-target": (None, None),
+    "link-target": ("link", None),
     "permissions": ("lock", None),
     "properties": ("settings", "Alt+Return"),
     "metadata": ("metadata", None),
@@ -166,12 +170,13 @@ CONTEXT_COMMANDS: dict[str, tuple[str | None, str | None]] = {
     # agent
     "send-to-agent": ("bot", None),
     # the pane itself
-    "send-to-workspace": (None, None),
+    "send-to-workspace": ("workspace", None),
     # submenus of the right-click menu
     "metadata-menu": ("metadata", None),
     "analyse-menu": ("analysis", None),
-    "links-menu": (None, None),
-    "more-menu": (None, None),
+    "links-menu": ("link", None),
+    "tags-menu": ("tag", None),
+    "more-menu": ("more", None),
 }
 
 
@@ -270,14 +275,11 @@ def skipped_links_note(result, limit: int = 10) -> str:
     )
 
 
-#: Never handed to the desktop's default application from an archive, not
-#: even when the user asks (Open with the System Application…): a launcher
-#: or script there may run instead of being shown.
-_NO_SYSTEM_APP_EXTENSIONS = frozenset({
-    ".desktop", ".sh", ".bash", ".zsh", ".run", ".bin", ".appimage", ".exe", ".msi",
-    ".bat", ".cmd", ".com", ".ps1", ".vbs", ".jar", ".py", ".pl", ".rb", ".command",
-    ".app", ".deb", ".rpm", ".flatpakref",
-})
+#: Never handed to the desktop's default application, not even when the user
+#: asks (Open with the System Application…): a launcher, script, program or
+#: installer by its name (core.launcher_names: the list and the shared MIME
+#: database's types) or by its first bytes (a desktop entry, "#!", ELF, PE).
+from core.launcher_names import BLOCKED_EXTENSIONS as _NO_SYSTEM_APP_EXTENSIONS  # noqa: E402,F401 - (the name kept)
 
 
 #: What Open hands to the desktop's default application from an archive -
@@ -306,17 +308,35 @@ def _system_app_document(mime: str) -> bool:
         mime in _SYSTEM_APP_TYPES or mime.startswith(_SYSTEM_APP_PREFIXES))
 
 
-def _system_app_type(path: str, name: str) -> tuple[bool, str]:
-    """(whether *path* is a document Open may hand to the desktop's default
-    application, what its content is) - by its first bytes: a recognised
-    type, or a ZIP / OLE container whose name says such a document."""
-    from core import file_type as FT
+def _launcher_blocked(name: str) -> bool:
+    """Whether *name* is a launcher, a script, a program or an installer by
+    its name - as the desktop will see it (core.launcher_names: trailing
+    dots and spaces, invisible characters, NFKC, the copy's name; the list
+    and the shared MIME database's types)."""
+    from core.launcher_names import blocked_name
 
-    try:
-        with open(path, "rb") as handle:
-            data = handle.read(64 * 1024)
-    except OSError:
-        return False, ""
+    return blocked_name(name)
+
+
+#: What _system_app_type says of a launcher, a script or a program by its
+#: content: never handed over, not even after a question.
+LAUNCHER_CONTENT = "launcher"
+
+#: How long the look at a local file before it goes to the system
+#: application may take (a stat and its first 64 KiB, on a worker): past it
+#: the file is said not to answer (a stale network mount).
+SYSTEM_APP_PROBE_TIMEOUT_S = 10.0
+
+
+def _system_app_type_of(data: bytes, name: str) -> tuple[bool, str]:
+    """:func:`_system_app_type` for the first bytes *data* of *name*. A
+    desktop entry, a script or a program by its content is none, and
+    :data:`LAUNCHER_CONTENT` says so (no question offers it)."""
+    from core import file_type as FT
+    from core.launcher_names import launcher_content
+
+    if launcher_content(data):
+        return False, LAUNCHER_CONTENT
     info = FT.identify_bytes(data, name)
     what = info.description or info.mime or tr("unknown data")
     if _system_app_document(info.mime) and not info.mismatch:
@@ -325,6 +345,48 @@ def _system_app_type(path: str, name: str) -> tuple[bool, str]:
             and _system_app_document(info.extension_mime):
         return True, what
     return False, what
+
+
+def _system_app_type(path: str, name: str) -> tuple[bool, str]:
+    """(whether *path* is a document Open may hand to the desktop's default
+    application, what its content is) - by its first bytes: a recognised
+    type, or a ZIP / OLE container whose name says such a document. A FIFO
+    or a device is no document and is not read (core.regular_file)."""
+    from core.regular_file import read_regular
+
+    try:
+        data = read_regular(path, 64 * 1024)
+    except OSError:
+        return False, ""
+    return _system_app_type_of(data, name)
+
+
+def _probe_system_app(path: str, name: str) -> tuple[str, str]:
+    """The look at the local file *path* before it goes to the system
+    application - on a worker, never the GUI thread (a FIFO named
+    ``report.docx`` or a stale mount held the window): ``(verdict, what)``
+    with verdict ``"document"`` (a type it may go as), ``"ask"`` (anything
+    else: *what* it is), ``"executable"`` (the execute bit: not handed
+    over), ``"special"`` (no regular file: a FIFO, a device, a socket) or
+    ``"error"`` (*what*: why it could not be looked at)."""
+    import os as _os
+    import stat as _stat
+
+    from core.regular_file import NotRegularFile, read_regular
+
+    try:
+        mode = _os.stat(path).st_mode
+        if not _stat.S_ISREG(mode):
+            return "special", ""
+        if mode & 0o111:
+            return "executable", ""
+        data = read_regular(path, 64 * 1024)
+    except NotRegularFile:
+        return "special", ""
+    except OSError as exc:
+        return "error", str(exc)
+    document, what = _system_app_type_of(data, name)
+    return ("document" if document else "ask"), what
 
 
 def _ask_system_app(parent, name: str, what: str) -> bool:
@@ -358,10 +420,11 @@ def open_local_file_in_viewer(
     as :meth:`FilePaneWidget._on_double_click` (reported: archive members
     had no syntax highlighting and a PDF only opened in the hex editor):
 
-    * a Markdown file -> the Markdown viewer,
-    * an image -> the image viewer,
-    * a PDF or a video -> the media viewer, that file alone,
-    * text -> a tab of the window's editor (highlighting, read-only),
+    * what :mod:`core.open_dispatch` chooses for it, as for a file in a
+      pane: a Markdown file -> the Markdown viewer, an image -> the image
+      viewer, a PDF or a video -> the media viewer (that file alone), a
+      SQLite database -> the SQLite browser, text -> a tab of the
+      window's editor (highlighting, read-only),
     * any other binary -> the desktop's default application (xdg-open on
       the extracted copy) when the security mode allows external viewers
       and its content is a document of :data:`_SYSTEM_APP_TYPES`, else the
@@ -411,25 +474,34 @@ def open_local_file_in_viewer(
             return text_view()
         if view == "system":
             return "system" if _open_with_system_app(path, name, parent=owner, ask=True) else ""
-        from ui import markdown_view as MDV
-
-        if MDV.is_markdown(name):
+        opener = _local_opener(path, name)
+        if opener == OD.MARKDOWN:
             from ui.markdown_viewer import open_markdown_viewer
 
             open_markdown_viewer(backend, path, owner)
             return "markdown"
-        if FilePaneWidget._looks_like_image(name):
+        if opener == OD.IMAGE:
             from ui.image_viewer import ImageViewerDialog
 
             dlg = ImageViewerDialog(backend, path, siblings=[path], parent=owner)
-            if dlg.loaded:
+            if dlg.loaded or dlg.opening:  # (decoded in the background: N6-M1)
                 VW.show_independent(dlg)
                 return "image"
             dlg.deleteLater()
             return ""
-        if _open_local_media(owner, path, name):
+        if opener in (OD.PDF, OD.VIDEO) and _open_local_media(owner, path, name):
             return "media"
-        if not _classify_local_file_is_binary(backend, path, name):
+        if opener == OD.SQLITE:
+            from ui.sqlite_browser import open_sqlite_browser
+
+            # an archive member's extract: a change would go into a temporary file that is
+            # thrown away - read-only, with no switch (N17)
+            open_sqlite_browser(backend, path, owner, read_only=True, locked_reason=tr(
+                "A member of an archive, extracted to a temporary copy: it is only read "
+                "here (a change would be lost with the copy). Export it to keep a changed "
+                "copy."))
+            return "sqlite"
+        if opener in (OD.TEXT, OD.TOO_LARGE):
             return text_view()
         if _open_with_system_app(path, name):
             return "system"
@@ -466,14 +538,50 @@ def _open_local_media(owner, path: str, name: str) -> bool:
     return True
 
 
-def _open_with_system_app(path: str, name: str, *, parent=None, ask: bool = False) -> bool:
+def _system_app_offered() -> bool:
+    """Whether Open with the System Application… is offered: xdg-open
+    systems, a security mode that allows external viewers."""
+    import sys as _sys
+
+    from core.security_mode import current_policy
+
+    if _sys.platform.startswith("win") or _sys.platform == "darwin":
+        return False
+    return bool(current_policy().allow_external_viewer)
+
+
+def _system_app_available() -> bool | None:
+    """:func:`_system_app_offered` and xdg-open is there to ask; None when
+    xdg-open was not looked up yet (:func:`_find_system_app`, on a worker:
+    shutil.which stats every PATH folder, and one on a dead mount held the
+    window - final release review 1, P2-M3)."""
+    from core.desktop_open import known_xdg_open
+
+    if not _system_app_offered():
+        return False
+    known, opener = known_xdg_open()
+    return (opener is not None) if known else None
+
+
+def _find_system_app() -> bool:
+    """Look xdg-open up (and keep the answer) - on a worker."""
+    from core.desktop_open import find_xdg_open
+
+    return find_xdg_open() is not None
+
+
+def _open_with_system_app(path: str, name: str, *, parent=None, ask: bool = False,
+                          probed: tuple[str, str] | None = None) -> bool:
     """Hand *path* to the desktop's default application (xdg-open): a
     document whose content is of a type on the allow-list
     (:func:`_system_app_type`); anything else only with *ask* (Open with
     the System Application…) and the user's yes. Never launchers and
     scripts by name, never with the execute bit (cleared first: an
     extracted member keeps its archive mode), not when the security mode
-    forbids external viewers."""
+    forbids external viewers. Launchers and scripts by the name as the
+    desktop will resolve it (:func:`_launcher_blocked`: *name* and the
+    file's own). *probed*: the worker's look at the file
+    (:func:`_probe_system_app`) - then nothing is read or stat'ed here."""
     import os as _os
     import stat as _stat
     import sys as _sys
@@ -482,21 +590,36 @@ def _open_with_system_app(path: str, name: str, *, parent=None, ask: bool = Fals
 
     if not current_policy().allow_external_viewer:
         return False
-    if _os.path.splitext(name)[1].lower() in _NO_SYSTEM_APP_EXTENSIONS:
+    if _launcher_blocked(name) or _launcher_blocked(_os.path.basename(path)):
         return False
     if _sys.platform.startswith("win") or _sys.platform == "darwin":
         return False  # xdg-open only; elsewhere the hex editor as before
-    document, what = _system_app_type(path, name)
+    if probed is not None:
+        verdict, what = probed
+        if verdict not in ("document", "ask"):
+            return False
+        document = verdict == "document"
+    else:
+        document, what = _system_app_type(path, name)
+    if what == LAUNCHER_CONTENT:
+        # (a desktop entry, a script or a program by its first bytes: the
+        # name of a copy, "evil.desktop_", does not make it a document)
+        if parent is not None:
+            QMessageBox.information(parent, tr("Open with the System Application"), as_written(
+                tr("{name} is a launcher, a script or a program by its content; it is not "
+                   "handed to another program.").format(name=_shown_name(name, 200))))
+        return False
     if not document and not (ask and _ask_system_app(parent, name, what)):
         return False
-    try:
-        mode = _os.lstat(path).st_mode
-        if not _stat.S_ISREG(mode):
+    if probed is None:
+        try:
+            mode = _os.lstat(path).st_mode
+            if not _stat.S_ISREG(mode):
+                return False
+            if mode & 0o111:
+                _os.chmod(path, _stat.S_IMODE(mode) & ~0o111)
+        except OSError:
             return False
-        if mode & 0o111:
-            _os.chmod(path, _stat.S_IMODE(mode) & ~0o111)
-    except OSError:
-        return False
     from core.desktop_open import spawn_opener
 
     if spawn_opener(path):
@@ -505,31 +628,41 @@ def _open_with_system_app(path: str, name: str, *, parent=None, ask: bool = Fals
     return False
 
 
-def _classify_local_file_is_binary(backend, path: str, name: str) -> bool:
-    """Binary/text sniff for :func:`open_local_file_in_viewer`.
+def heif_readable() -> bool:
+    """Whether the image viewer shows HEIC / HEIF here: a Qt image plugin
+    reads it (kimageformats) and the previews' allow-list takes its type."""
+    from PyQt6.QtGui import QImageReader
 
-    Reuses ``FilePaneWidget``'s extension tables + magic-byte
-    signatures (shared constants, not behaviour) so a standalone caller
-    routes a file the same way the file pane would, without needing a
-    live pane instance."""
-    lower = name.lower()
-    for ext in FilePaneWidget._BINARY_EXTENSIONS:
-        if lower.endswith(ext):
-            return True
-    for ext in FilePaneWidget._TEXT_EXTENSIONS:
-        if lower.endswith(ext):
-            return False
-    try:
-        with backend.open_read(path) as f:
-            header = f.read(512)
-    except (OSError, ValueError):
-        return False
-    if not header:
-        return False
-    for offset, magic in FilePaneWidget._BINARY_MAGIC:
-        if header[offset : offset + len(magic)] == magic:
-            return True
-    return b"\x00" in header
+    from core import previews
+
+    formats = {bytes(f).decode("ascii", "replace").lower()
+               for f in QImageReader.supportedImageFormats()}
+    return bool(formats & {"heic", "heif"}) and bool(
+        {"image/heic", "image/heif"} & set(previews.ALLOWED_THUMBNAIL_MIMES))
+
+
+def _local_opener(path: str, name: str) -> str:
+    """What core.open_dispatch opens the LOCAL file *path* (named *name*)
+    in - the choice the file pane makes for a double-click, so an archive
+    member opens as the same file in a folder does. Its first bytes are
+    read when the name does not decide."""
+    from core import media_collect as MC
+    from core.security_mode import current_policy
+    from ui import media_viewer as MV
+
+    kind = MC.classify(name)
+    abilities = OD.Abilities(previews=bool(current_policy().allow_auto_preview),
+                             pdf=kind == MC.PDF and MV.pdf_supported(),
+                             video=kind == MC.VIDEO and MV.video_supported(),
+                             heif=name.lower().endswith(OD.HEIF_EXTENSIONS) and heif_readable())
+    header = b""
+    if OD.needs_header(name, abilities):
+        try:
+            with open(path, "rb") as handle:
+                header = handle.read(512)
+        except OSError:
+            header = b""
+    return OD.choose(name, abilities, header)
 
 
 def _dialog_lines(lines) -> str:
@@ -580,6 +713,10 @@ def _paths_overlap(a: str, b: str) -> bool:
         b.startswith(a.rstrip(sep) + sep) or a.startswith(b.rstrip(sep) + sep)
         for sep in ("/", "\\")
     )
+
+
+#: The .axenc files an Encrypt is writing now, as (id(backend), path).
+_ENCRYPTING: set[tuple[int, str]] = set()
 
 
 def _claim_removal(backend, paths: list[str]) -> tuple[int | None, list[str]]:
@@ -1176,6 +1313,10 @@ _MIN_COLUMN_WIDTH = 60
 CHECKSUM_CHUNK = 1024 * 1024
 #: Seconds Mount as FUSE waits for the kernel to show the mount.
 FUSE_MOUNT_WAIT_S = 5
+#: A FUSE unmount, at most (s): fusermount -u, umount, the serving thread.
+FUSE_UNMOUNT_TIMEOUT_S = 60.0
+#: A pane action's backend calls (a link, encrypt, decrypt, a check), at most (s).
+PANE_OP_TIMEOUT_S = 300.0
 
 
 def _creates_exclusively(backend) -> bool:
@@ -1391,7 +1532,9 @@ class FilePaneWidget(QWidget):
         # the pane: a pane deleted with its window (no shutdown()) may be
         # being deleted while the thread reports (core/thread_relay.py).
         self._watch_call = GuiCall(self._on_watch_call)
-        self.destroyed.connect(lambda *_: self._mark_destroyed())
+        # (A pane deleted meanwhile is noticed by _on_backend_change itself:
+        # a Python slot on the pane's own destroyed signal ran inside the
+        # deletion.)
 
         if async_initial_load:
             self.navigate_async(self._current_path)
@@ -1627,6 +1770,11 @@ class FilePaneWidget(QWidget):
 
         self._model.tag_lookup = self._tags_of_item
         self._table.setItemDelegateForColumn(0, TagDotsDelegate(self))
+        # An empty folder says so, with a link to connect (ui.pane_hints).
+        from ui.pane_hints import EmptyFolderHint
+
+        self._empty_hint = EmptyFolderHint(self, self._table, self._model)
+        self.navigation_finished.connect(self._empty_hint.update)
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._table.setSortingEnabled(True)
@@ -1759,6 +1907,8 @@ class FilePaneWidget(QWidget):
         self._probe_job: ScanJob | None = None
         self._probe_text = ""
         self._probe_then = (None, None, None)
+        # The look at a local file for the system application (its token).
+        self._system_app_probe = None
         # New Folder / New File / Rename: their backend calls (see _run_op).
         self._op_job: ScanJob | None = None
         self._op_text = ""
@@ -2194,13 +2344,13 @@ class FilePaneWidget(QWidget):
             self._watcher = None
             self._watched_path = None
 
-    def _mark_destroyed(self) -> None:
-        self._shutting_down = True
-
     def _on_backend_change(self, event_type: str, path: str, kind: str) -> None:
         """Watcher callback. Runs on a background thread, so we just
         emit a signal — the GUI thread debounces it into a refresh."""
-        if self._shutting_down:
+        from PyQt6 import sip
+
+        if self._shutting_down or sip.isdeleted(self):
+            self._shutting_down = True  # (deleted without shutdown())
             return
         self._note_watch_report()
         log.debug("Watch event: %s %s (%s)", event_type, path, kind)
@@ -2282,16 +2432,29 @@ class FilePaneWidget(QWidget):
         self._stop_watcher(wait=True)  # no watcher thread outlives its pane
         handle = getattr(self, "_fuse_handle", None)
         if handle is not None:
-            from ui.off_gui import run_off_gui
+            # Before the pane lets go of its backend (a mount over a dropped
+            # connection hangs every program that reads it), so waited for:
+            # in a window-modal note with Cancel after a moment, bounded by
+            # FUSE_UNMOUNT_TIMEOUT_S (ui.off_gui) - never by eating input.
+            from ui.off_gui import Cancelled, run_off_gui
 
             try:
-                run_off_gui(handle.unmount)  # up to ~15 s: off the GUI thread
+                run_off_gui(handle.unmount, parent=self, timeout=FUSE_UNMOUNT_TIMEOUT_S,
+                            text=tr("Unmounting {path}…").format(path=handle.mount_point))
+            except Cancelled:
+                log.warning("FUSE unmount of %s not waited for (cancelled)", handle.mount_point)
             except Exception as exc:  # noqa: BLE001 — never block close
                 log.debug("FilePane shutdown: FUSE unmount failed: %s", exc)
             self._fuse_handle = None
 
-    def deleteLater(self) -> None:
+    def deleteLater(self) -> None:  # noqa: N802 - Qt override
         self.shutdown()
+        # Its Python side (the lambdas on its signals) kept until Qt has
+        # deleted it: a cycle collection in between emptied them while the
+        # C++ side could still call them (ui.qt_lifetime).
+        from ui.qt_lifetime import keep_until_destroyed
+
+        keep_until_destroyed(self)
         super().deleteLater()
 
     def closeEvent(self, event) -> None:
@@ -2319,9 +2482,9 @@ class FilePaneWidget(QWidget):
             self.navigate_async(self._history[pos], history=pos)
 
     def _view_selected(self) -> None:
-        """Open selected file read-only (F3) — routes to the best
-        viewer: image for supported MIMEs (local only), the media viewer
-        for a PDF, text for text files, hex for everything else binary."""
+        """Open selected file read-only (F3): the viewer a double-click
+        opens (core.open_dispatch), the editors and the SQLite browser
+        read-only - on every backend the same."""
         items = self.selected_file_items()
         files = [i for i in items if not i.is_dir]
         if len(files) != 1:
@@ -2330,50 +2493,126 @@ class FilePaneWidget(QWidget):
         full_path = self._safe_item_path(item)
         if full_path is None:
             return
-        if self._open_markdown_viewer(full_path, item.name):
+        self._open_by_dispatch(item, full_path, "view")
+
+    def _abilities(self, name: str):
+        """What may open *name* here (core.open_dispatch.Abilities): the
+        security mode's previews, QtPdf and Qt Multimedia - asked only for
+        a name that needs them (Qt Multimedia loads its libraries) - and the
+        viewer's module imported only then: it pulls in the image decoder
+        (PIL), which held the first right-click on any file."""
+        from core import media_collect as MC
+        from core import open_dispatch as OD
+        from core.security_mode import current_policy
+
+        kind = MC.classify(name)
+        if kind in (MC.PDF, MC.VIDEO):
+            from ui import media_viewer as MV
+
+            pdf = kind == MC.PDF and MV.pdf_supported()
+            video = kind == MC.VIDEO and MV.video_supported()
+        else:
+            pdf = video = False
+        return OD.Abilities(previews=bool(current_policy().allow_auto_preview),
+                            pdf=pdf, video=video,
+                            heif=name.lower().endswith(OD.HEIF_EXTENSIONS) and heif_readable())
+
+    def _open_by_dispatch(self, item, full_path: str, intent: str) -> None:
+        """Open *item* in the viewer core.open_dispatch chooses from its
+        name, size and - when the name does not say - its first bytes (read
+        on a worker): the same viewer whatever the backend. *intent*
+        ``"open"`` (double-click, Enter, Open) or ``"view"`` (F3:
+        read-only)."""
+        from core import open_dispatch as OD
+
+        name = item.name
+        abilities = self._abilities(name)
+        limit = max_open_bytes() if intent == "open" else None
+        if not OD.needs_header(name, abilities):
+            self._run_opener(OD.choose(name, abilities, size=item.size, limit=limit,
+                                       intent=intent), item, full_path, intent)
             return
-        if self._looks_like_image(item.name) and (self._open_image_viewer(full_path)
-                                                  or self._open_remote_image(item.name)):
+        backend = self._backend
+
+        def opened(header) -> None:
+            from ui.pane_hints import remember_header
+
+            remember_header(self, item, full_path, header)  # the right-click menu's label
+            self._run_opener(OD.choose(name, abilities, header, size=item.size, limit=limit,
+                                       intent=intent), item, full_path, intent)
+
+        self._probe(tr("Opening {name}…").format(name=name),
+                    lambda _cancelled, _report: _read_header(backend, full_path), opened)
+
+    def _run_opener(self, opener: str, item, full_path: str, intent: str) -> None:
+        """Open *full_path* in *opener* (a core.open_dispatch constant).
+        How its bytes get there is the backend's part: the image viewer and
+        the archive view get a private copy of a file that is not on the
+        local disk (ui.remote_fetch); the others read through the backend."""
+        from core import open_dispatch as OD
+
+        read_only = intent == "view"
+        self._say_why_not_viewed(item.name, opener)
+        if opener == OD.MARKDOWN:
+            self._open_markdown_viewer(full_path, item.name)
+        elif opener == OD.IMAGE:
+            self._open_image(full_path, item)
+        elif opener in (OD.PDF, OD.VIDEO):
+            self._open_media_alone(item.name, opener)
+        elif opener == OD.AUDIO:
+            self._play_audio(full_path, item)
+        elif opener == OD.FONT:
+            self._open_font(full_path, item)
+        elif opener == OD.SYSTEM:
+            self._open_system_default(full_path, item)
+        elif opener == OD.ARCHIVE:
+            self._open_archive_preview(full_path, item)
+        elif opener == OD.SQLITE:
+            self._open_as_sqlite(full_path, read_only=True if read_only else None)
+        elif opener == OD.HEX:
+            if read_only:
+                self._open_hex_editor(full_path, read_only=True)
+            else:
+                self._open_hex_editor(full_path)
+        elif read_only:
+            self._open_editor(full_path, read_only=True)
+        else:  # TEXT, TOO_LARGE
+            self._open_by_kind(item, full_path, False)
+
+    def _say_why_not_viewed(self, name: str, opener: str) -> None:
+        """Log why a picture, PDF or video goes to an editor instead of its
+        viewer: QtPdf or Qt Multimedia missing, the security mode."""
+        from core import media_collect as MC
+        from core import open_dispatch as OD
+        from core.security_mode import current_policy
+
+        kind = MC.classify(name)
+        if opener not in (OD.HEX, OD.TEXT) or kind is None:
             return
-        if self._open_document_viewer(full_path, item.name):
-            return
-        self._when_binary_known(full_path, item.name, lambda binary: (
-            self._open_hex_editor(full_path, read_only=True) if binary
-            else self._open_editor(full_path, read_only=True)))
+        policy = current_policy()
+        if not policy.allow_auto_preview:
+            log.info("Opening %s in an editor: the '%s' security mode blocks the media viewer",
+                     name, policy.name)
+        elif kind == MC.PDF:
+            log.info("Opening %s in the hex editor: PDF viewing needs QtPdf, which cannot be "
+                     "loaded here", name)
+        elif kind == MC.VIDEO:
+            log.info("Opening %s in the hex editor: video needs Qt Multimedia, which cannot be "
+                     "loaded here", name)
 
     @staticmethod
     def _looks_like_image(name: str) -> bool:
         """Cheap extension-based sniff; the real allowlist check lives
         inside core.previews.thumbnail(). This just avoids calling
         into the image pipeline for a .txt file."""
-        lower = name.lower()
-        return lower.endswith(
-            (
-                ".png",
-                ".jpg",
-                ".jpeg",
-                ".gif",
-                ".bmp",
-                ".webp",
-                ".tif",
-                ".tiff",
-                ".ppm",
-                ".pgm",
-                ".pbm",
-                ".pnm",
-            )
-        )
+        return OD.is_image_name(name)
 
     def _open_image_viewer(self, path: str) -> bool:
         """Open *path* in the ImageViewerDialog. Returns True if the
-        dialog opened, False if we should fall back to another viewer
-        (e.g. remote backend where previews are disabled)."""
+        dialog opened, False if the backend is not local (the image then
+        goes through :meth:`_open_image`, which fetches a private copy)."""
         from core import previews as P
-        from ui.image_viewer import ImageViewerDialog
 
-        # Gate on is_local — previews refuses remote anyway, but we
-        # short-circuit here to avoid a pop-up that just says "remote
-        # not supported" when the user probably expects a text fallback.
         if not P._is_local_backend(self._backend):
             return False
         # Build a sibling list so Prev/Next works inside the current dir.
@@ -2386,22 +2625,60 @@ class FilePaneWidget(QWidget):
                         siblings.append(sibling)
         except OSError:
             siblings = [path]
+        self._show_image_viewer(path, siblings, None)
+        return True
+
+    def _show_image_viewer(self, path: str, siblings: list[str], prefetched) -> None:
+        from ui import viewer_window as VW
+        from ui.image_viewer import ImageViewerDialog
+
         if path not in siblings:
             siblings.append(path)
-        from ui import viewer_window as VW
-
         dlg = ImageViewerDialog(
             self._backend,
             path,
             siblings=sorted(siblings),
             parent=VW.owner_window(self),
             source_pane=self,
+            prefetched=prefetched,
         )
-        if dlg.loaded:
+        if dlg.loaded or dlg.opening:  # (decoded in the background: N6-M1)
             VW.show_independent(dlg)
         else:  # it said why; nothing to show
             dlg.deleteLater()
-        return True
+
+    def _open_image(self, path: str, item) -> None:
+        """*path* in the image viewer, whatever the backend: a local file
+        where it is; a file of a server, a phone or the RAM workspace
+        through a private copy fetched with progress and Cancel
+        (ui.remote_fetch) - Prev / Next fetch theirs as they come. Before,
+        such an image went to the media viewer (or, a .pgm, to the hex
+        editor)."""
+        if self._open_image_viewer(path):
+            return
+        from core import previews as P
+        from ui.remote_fetch import fetch_then
+
+        # The pictures of the listing shown: no listing on the GUI thread.
+        siblings = [p for p in (self._safe_item_path(it, warn=False)
+                                for it in self._model_items()
+                                if not it.is_dir and self._looks_like_image(it.name))
+                    if p is not None]
+        backend, folder = self._backend, self._current_path
+
+        def show(_local: str, copy) -> None:
+            if backend is not self._backend or folder != self._current_path or self._shutting_down:
+                copy.cleanup()  # the pane moved on meanwhile
+                return
+            self._show_image_viewer(path, siblings, {path: copy})
+
+        # The decoder's own cap, as for a local picture (core.previews).
+        fetch_then(self, backend, path, item.name, item.size, show, limit=P.MAX_INPUT_SIZE)
+
+    def _model_items(self) -> list:
+        """The entries of the listing shown (no backend call)."""
+        model = self._model
+        return [i for i in (model.get_item(r) for r in range(model.rowCount())) if i is not None]
 
     def _open_as_markdown(self, path: str) -> None:
         """Open With > Open as Markdown: *path* rendered in the Markdown viewer
@@ -2409,6 +2686,14 @@ class FilePaneWidget(QWidget):
         from ui.markdown_viewer import open_markdown_viewer
 
         open_markdown_viewer(self._backend, path, self, source_pane=self)
+
+    def _open_as_sqlite(self, path: str, read_only: bool | None = None) -> None:
+        """Open With > Open as SQLite Database: *path* in the SQLite browser
+        (ui.sqlite_browser), which opens a local file in place and fetches
+        any other into a working copy - off the GUI thread."""
+        from ui.sqlite_browser import open_sqlite_browser
+
+        open_sqlite_browser(self._backend, path, self, source_pane=self, read_only=read_only)
 
     def _open_markdown_viewer(self, path: str, name: str) -> bool:
         """Open the Markdown file *name* rendered in the Markdown viewer
@@ -2423,58 +2708,200 @@ class FilePaneWidget(QWidget):
         open_markdown_viewer(self._backend, path, self, source_pane=self)
         return True
 
-    def _open_remote_image(self, name: str) -> bool:
-        """An image on a remote backend (ADB, SFTP, SMB, ...) in the media
-        viewer, which reads it off the GUI thread into a temporary copy.
-        Before, a double-click on a PNG on a phone opened the hex editor: the
-        image viewer is for local files only. False when *name* is no image
-        the viewer shows or the security mode blocks it (the caller then goes
-        on to the hex editor)."""
+    def _play_audio(self, path: str, item) -> None:
+        """A sound file in axross' media player (the bundled extension,
+        switched on after a question when it is off): a local file plays
+        where it is, a remote one is copied by the player off the GUI thread
+        and plays once it is there - the same for every backend. Without
+        the player (declined, a pane outside the main window): the desktop's
+        application, as for a file axross has no viewer of."""
+        player = getattr(self.window(), "play_in_media_player", None)
+        if callable(player) and player(self._backend, [path], pane=self):
+            return
+        self._open_system_default(path, item)
+
+    def _open_font(self, path: str, item) -> None:
+        """A font in the font preview (ui.font_viewer): read from where it
+        is, a remote one from a private copy fetched with progress and
+        Cancel and removed once read."""
+        from ui import font_viewer as FV
+        from ui.remote_fetch import fetch_then
+
+        def show(local: str, copy) -> None:
+            FV.open_font_preview(self, local, item.name, copy=copy)
+
+        fetch_then(self, self._backend, path, item.name, item.size, show, limit=FV.FONT_LIMIT)
+
+    def _open_html_rendered(self, path: str, item) -> None:
+        """Open With ▸ Open Rendered (Safe): an HTML file drawn by a
+        QTextBrowser that loads nothing - no picture, style sheet or link
+        from the network or the disk, no script (ui.html_safe_view)."""
+        from ui import html_safe_view as HV
+        from ui.remote_fetch import fetch_then
+
+        name = item.name if item is not None else path.rsplit("/", 1)[-1]
+
+        def show(local: str, copy) -> None:
+            # (too large to draw, or drawn only in part: the whole file as text)
+            HV.open_safe_html(self, local, name, copy=copy,
+                              as_text=lambda: self._open_editor(path, read_only=True))
+
+        fetch_then(self, self._backend, path, name, item.size if item is not None else None,
+                   show, limit=max_open_bytes())
+
+    def _open_system_default(self, path: str, item) -> None:
+        """A file axross has no viewer of (an office document, HEIC without a
+        Qt plugin): the desktop's application - a remote file through a
+        private copy - with a note in the status line that says so; where
+        no system application can be asked (the security mode, no xdg-open)
+        a box says so and offers the hex editor."""
+        available = _system_app_available()
+        if available is None:
+            # xdg-open not looked up yet (the start's warm-up has not come
+            # to it): on the probe worker, then on here.
+            name = item.name if item is not None else path.rsplit("/", 1)[-1]
+            self._probe(tr("Opening {name}…").format(name=_shown_name(name, 200)),
+                        lambda _cancelled, _report: _find_system_app(),
+                        lambda found: self._open_system_default_then(path, item, bool(found)))
+            return
+        self._open_system_default_then(path, item, available)
+
+    def _open_system_default_then(self, path: str, item, available: bool) -> None:
+        """:meth:`_open_system_default` once it is known whether a system
+        application can be asked."""
+        name = item.name if item is not None else path.rsplit("/", 1)[-1]
+        shown = _shown_name(name, 200)
+        if available:
+            self.status_message(tr("axross has no built-in viewer for {name}: it opens in the "
+                                   "system application.").format(name=shown))
+            self._open_in_system_app(path, item)
+            return
+        answer = QMessageBox.question(
+            self, tr("No Built-in Viewer"),
+            as_written(tr("axross has no built-in viewer for {name}, and no system application "
+                          "can be asked here (the security mode or the desktop). Open it in "
+                          "the hex editor?").format(name=shown)),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            self._open_hex_editor(path, read_only=True)
+
+    def _open_in_system_app(self, path: str, item) -> None:
+        """Open With ▸ Open with the System Application…: *path* handed to
+        the desktop's default application (xdg-open) - a document of a known
+        type at once, anything else after a question (as for an archive
+        member). A file on another backend goes as a private, read-only
+        copy (core.remote_open) fetched with progress and Cancel; the
+        program gets that copy, which stays until axross exits (the program
+        may still have it open) - what it saves is not written back. A local
+        file with the execute bit is not handed over: its mode is the
+        user's, not ours to change. A launcher or a script by its name is
+        refused before anything is fetched or read. A local file is looked
+        at on a worker (:func:`_probe_system_app`, at most
+        SYSTEM_APP_PROBE_TIMEOUT_S): a FIFO or a device is refused, a file
+        on a mount that does not answer is said to - the window never
+        waits for it."""
+        import os
+
+        from ui.remote_fetch import fetch_then, is_local
+
+        name = item.name if item is not None else path.rsplit("/", 1)[-1]
+        title = tr("Open with the System Application")
+        if _launcher_blocked(name):
+            QMessageBox.information(self, title, as_written(tr(
+                "{name} is a launcher or a script by its name; it is not handed to another "
+                "program.").format(name=_shown_name(name, 200))))
+            return
+        if is_local(self._backend):
+            self._probe_for_system_app(path, name)
+            return
+
+        def hand_over(local: str, copy) -> None:
+            # Read-only: what the program would save there never reaches the
+            # server - it says the file is read-only instead of losing it.
+            os.chmod(local, 0o400)
+            if not _open_with_system_app(local, name, parent=self, ask=True):
+                copy.cleanup()  # nothing took it
+
+        fetch_then(self, self._backend, path, name, item.size if item is not None else None,
+                   hand_over)
+
+    def _probe_for_system_app(self, path: str, name: str) -> None:
+        """The local *path* looked at on a worker, then handed over (or
+        refused) on the GUI thread; given up after
+        SYSTEM_APP_PROBE_TIMEOUT_S."""
+        title = tr("Open with the System Application")
+        shown = _shown_name(name, 200)
+        token = object()
+        self._system_app_probe = token
+
+        def probed(result) -> None:
+            if self._system_app_probe is not token:
+                return  # given up on, or replaced by a newer one
+            self._system_app_probe = None
+            verdict, what = result
+            if verdict == "error":
+                QMessageBox.warning(self, title, as_written(what))
+            elif verdict == "special":
+                QMessageBox.information(self, title, as_written(tr(
+                    "{name} is no regular file (a pipe, a device or a socket); it is not "
+                    "handed to another program.").format(name=shown)))
+            elif verdict == "executable":
+                QMessageBox.information(self, title, as_written(
+                    tr("{name} is executable; it is not handed to another program.")
+                    .format(name=shown)))
+            else:
+                _open_with_system_app(path, name, parent=self, ask=True, probed=result)
+
+        def give_up() -> None:
+            if self._system_app_probe is not token:
+                return
+            self._system_app_probe = None
+            if self._probe_job is not None and self._probe_then[0] is probed:
+                self._probe_job.abandon()
+                self._probe_then = (None, None, None)
+                self._status.setText(self._items_text())
+            self.status_message(tr("{name} does not answer (a stale mount?); it was not "
+                                   "opened.").format(name=shown))
+
+        self._probe(tr("Opening {name}…").format(name=shown),
+                    lambda _cancelled, _report: _probe_system_app(path, name), probed)
+        timer = QTimer(self)  # (goes with the pane)
+        timer.setSingleShot(True)
+        timer.timeout.connect(give_up)
+        timer.timeout.connect(timer.deleteLater)
+        timer.start(int(SYSTEM_APP_PROBE_TIMEOUT_S * 1000))
+
+    def _open_media_alone(self, name: str, opener: str) -> None:
+        """The PDF or video *name* (in this folder) alone in the media
+        viewer, which reads a file of any backend itself (core.media_load:
+        a private bounded copy, off the GUI thread)."""
         from core import media_collect as MC
-        from core.security_mode import current_policy
+        from core import open_dispatch as OD
         from ui import media_viewer as MV
 
-        if MC.classify(name) != MC.IMAGE:
-            return False
-        policy = current_policy()
-        if not policy.allow_auto_preview:
-            log.info("Opening %s in the hex editor: the '%s' security mode blocks the media viewer",
-                     name, policy.name)
-            return False
-        options = MV.MediaViewOptions(kinds=frozenset({MC.IMAGE}), start_mode=MV.START_BROWSE)
-        self.open_media_viewer(options, only_names={name})
-        return True
+        kind = MC.PDF if opener == OD.PDF else MC.VIDEO
+        options = MV.MediaViewOptions(kinds=frozenset({kind}), start_mode=MV.START_BROWSE)
+        from ui.remote_fetch import fetch_then, is_local
 
-    def _open_document_viewer(self, path: str, name: str) -> bool:
-        """Open the PDF *name* (in this folder) on its own in the media
-        viewer - "document mode": file navigation has nothing to step to,
-        the page control turns its pages. Returns False when *name* is no
-        PDF or the viewer cannot show it (QtPdf missing, the security mode
-        blocks the media viewer); the caller then opens the hex editor."""
-        from core import media_collect as MC
-        from core.security_mode import current_policy
-        from ui import media_viewer as MV
+        item = next((i for i in self._model_items() if i.name == name), None)
+        path = self._safe_item_path(item, warn=False) if item is not None else None
+        if kind != MC.VIDEO or is_local(self._backend) or path is None:
+            self.open_media_viewer(options, only_names={name})
+            return
+        # A remote video: fetched here with progress and Cancel, after a
+        # question past 64 MB, up to core.remote_open.FETCH_LIMIT - as large
+        # a video as plays from the local disk, not the open size limit the
+        # media viewer's own copy has.
+        backend, folder = self._backend, self._current_path
 
-        if MC.classify(name) != MC.PDF:
-            return False
-        if not MV.pdf_supported():
-            log.info(
-                "Opening %s in the hex editor: PDF viewing needs QtPdf, "
-                "which cannot be loaded here",
-                path,
-            )
-            return False
-        policy = current_policy()
-        if not policy.allow_auto_preview:
-            log.info(
-                "Opening %s in the hex editor: the '%s' security mode blocks the media viewer",
-                path,
-                policy.name,
-            )
-            return False
-        options = MV.MediaViewOptions(kinds=frozenset({MC.PDF}), start_mode=MV.START_BROWSE)
-        self.open_media_viewer(options, only_names={name})
-        return True
+        def play(_local: str, copy) -> None:
+            if backend is not self._backend or folder != self._current_path or self._shutting_down:
+                copy.cleanup()
+                return
+            self.open_media_viewer(options, only_names={name}, prefetched={path: copy})
+
+        fetch_then(self, backend, path, name, item.size, play)
 
     #: The last media-view choices, shared by every pane for the session.
     _media_view_defaults = None
@@ -2637,8 +3064,11 @@ class FilePaneWidget(QWidget):
         FilePaneWidget._media_view_defaults = options
         return self.open_media_viewer(options, only_names=names)
 
-    def open_media_viewer(self, options, only_names: set[str] | None = None):
-        """Open the media viewer without asking (``options`` already chosen)."""
+    def open_media_viewer(self, options, only_names: set[str] | None = None, *,
+                          prefetched: dict | None = None):
+        """Open the media viewer without asking (``options`` already chosen).
+        *prefetched*: ``{path: core.remote_open.PrivateCopy}`` of remote
+        videos fetched already; the window removes them."""
         from ui.media_viewer import MediaViewerDialog
 
         dialog = MediaViewerDialog(
@@ -2649,6 +3079,7 @@ class FilePaneWidget(QWidget):
             include_hidden=bool(getattr(self._proxy, "show_hidden", False)),
             parent=self.window(),
             source_pane=self,
+            prefetched=prefetched,
         )
         dialog.show()
         dialog.start()
@@ -3002,15 +3433,31 @@ class FilePaneWidget(QWidget):
         """Show the folder holding *path* with that entry selected and
         scrolled into view - loading the folder in the background first
         when the pane shows another one."""
-        backend = self._backend
-        folder = backend.parent(path)
-        name = path[len(folder):].lstrip("/\\") if path.startswith(folder) else path
-        if not name:
+        self.reveal_paths([path])
+
+    def reveal_paths(self, paths: list[str]) -> None:
+        """:meth:`reveal_path` for several entries of one folder (the first
+        one's): all of them selected, the first current and in view
+        (``axross -- *``: one pane, not one per entry)."""
+        if not paths:
             return
+        backend = self._backend
+        folder = backend.parent(paths[0])
+        names = []
+        for path in paths:
+            name = path[len(folder):].lstrip("/\\") if path.startswith(folder) else path
+            if name and name not in names:
+                names.append(name)
+        if not names:
+            return
+        name = names[0]
 
         def select() -> None:
-            note = self._make_visible(name)
-            self._restore_selection({name}, name)
+            # Every name made visible, not the first alone: "axross -- a .b .c"
+            # selected 2 of 9 with hidden ones among them, and said nothing.
+            notes = [self._make_visible(each) for each in names]
+            note = next((n for n in notes if n), "")
+            self._restore_selection(set(names), name)
             index = self._table.currentIndex()
             if index.isValid():
                 self._table.scrollTo(index)
@@ -3070,14 +3517,57 @@ class FilePaneWidget(QWidget):
             return text.format(name=sanitize_for_display(name))
         return tr("{name} is not in this folder").format(name=sanitize_for_display(name))
 
-    def _wait(self, fn, text: str):
-        """*fn()* - backend calls an action needs the answer of before it
-        goes on (encrypt, decrypt, a link's target) - off the GUI thread:
-        the windows keep painting meanwhile (ui.off_gui)."""
-        from ui.off_gui import run_off_gui
+    def _in_background(self, fn, text: str, then, failed=None, *, write: bool = False,
+                       on_cancel=None, timeout: float = PANE_OP_TIMEOUT_S) -> None:
+        """*fn()* - the backend calls of an action (encrypt, decrypt, a
+        link, a link's target, FUSE) - in the background (ui.background_task:
+        a note with Cancel when it takes long, a timeout), *then(result)* /
+        *failed(exc)* / *on_cancel()* on the GUI thread afterwards. The pane
+        and the rest of axross take input meanwhile (a wait held every key
+        and click while a server answered, release review 0.15.186, N5-H1;
+        a disabled pane lost its focus, N6-H1). A *write* cannot be taken back: its Cancel hides
+        the note, its end is said either way."""
+        from PyQt6 import sip
 
-        return run_off_gui(fn, text=text, status=lambda shown: self._status.setText(
-            shown or self._items_text()))
+        from ui import background_task
+
+        # The pane is NOT disabled: that threw its keyboard focus to the other
+        # pane, and the arrows and Delete after New Symlink went there - Delete
+        # offered to trash the other pane's file (release review 0.15.186,
+        # N6-H1). Each action reads its paths before it starts, so another one
+        # meanwhile acts on what it was asked for; the status line says what
+        # runs.
+        self._ops_pending = getattr(self, "_ops_pending", 0) + 1
+        self._status.setText(text)
+
+        def over() -> None:
+            if sip.isdeleted(self):
+                return
+            self._ops_pending -= 1
+            if self._ops_pending <= 0:
+                self._ops_pending = 0
+                self._status.setText(self._items_text())
+
+        def ok(result) -> None:
+            over()
+            then(result)
+
+        def bad(exc: BaseException) -> None:
+            over()
+            if failed is not None:
+                failed(exc)
+            else:
+                log.warning("%s failed: %s", text, exc)
+
+        def stopped() -> None:
+            over()
+            if on_cancel is not None:
+                on_cancel()
+
+        task = background_task.start(self, fn, ok, failed=bad, on_cancel=stopped, write=write,
+                                     timeout=timeout, text=text)
+        if task is None:
+            over()
 
     def _items_text(self) -> str:
         """The status line's count: the entries, not the "." and ".." rows -
@@ -3328,7 +3818,10 @@ class FilePaneWidget(QWidget):
 
         type_label = tr({"local": "LOCAL", "remote": "REMOTE", "root": "ROOT"}[session_type])
         self.refresh_security()
-        name = backend_label(self._backend.name)
+        from ui.adb_pane_switch import header_name, header_tooltip
+
+        name = backend_label(header_name(self._backend))  # an ADB pane names its phone
+        self._header_label.setToolTip(header_tooltip(self._backend))
         # "Local [LOCAL]" said one thing twice: the badge only where it adds
         # something (a remote or root connection, or a renamed local one).
         badge = (f" <small>[{type_label}]</small>"
@@ -3538,19 +4031,21 @@ class FilePaneWidget(QWidget):
         dirs = [path for path, item in entries if item.is_dir]
 
         drag = QDrag(self._table)
-        mime = QMimeData()
-        from core.local_fs import LocalFS
+        from ui.remote_drag import RemoteDragMime
+        from ui.remote_fetch import is_local
 
-        urls: list[QUrl] = []
-        for path in selected:
-            if isinstance(self._backend, LocalFS):
-                urls.append(QUrl.fromLocalFile(path))
-            else:
-                url = QUrl()
-                url.setScheme("sftp")
-                url.setPath(path)
-                urls.append(url)
-        mime.setUrls(urls)
+        if is_local(self._backend):
+            mime = QMimeData()
+            mime.setUrls([QUrl.fromLocalFile(path) for path in selected])
+        else:
+            # Another program gets the files' local copies, fetched in the
+            # background once it asks (ui.remote_drag) - never the window
+            # held for a download, never a URL it cannot open.
+            mime = RemoteDragMime(
+                self._backend,
+                [(path, item.name, item.size, item.modified) for path, item in entries
+                 if not item.is_dir],
+                say=self.status_message, parent=self)
         mime.setData(TRANSFER_MIME_TYPE, self._encode_transfer_payload(selected, dirs))
         drag.setMimeData(mime)
         # What moves travels with the mouse; without a pixmap only the
@@ -3857,33 +4352,12 @@ class FilePaneWidget(QWidget):
             self._activate_file(item, full_path)
 
     def _activate_file(self, item, full_path: str) -> None:
-        """A double-click on a file: the viewer or editor it calls for."""
-        # Supported archives open in the non-modal preview dock
-        # (Task A4) BEFORE the binary/hex branch - otherwise a .zip
-        # would fall through to the hex editor. Local-backend only;
-        # the preview-dock owner extracts to the local filesystem.
-        from core import archive as _ARCH
-        from core import previews as _PV
-
-        if _PV._is_local_backend(self._backend) and _ARCH.is_supported_archive(item.name):
-            self._open_archive_preview(full_path)
-            return
-        # Route to the best viewer:
-        #   images (local only) -> ImageViewerDialog
-        #   PDFs                -> media viewer, that document alone
-        #   binaries            -> hex
-        #   text                -> text editor
-        #   fallthrough         -> emit for other handlers
-        #   Markdown            -> the Markdown viewer (F4 still edits it)
-        if self._open_markdown_viewer(full_path, item.name):
-            return
-        if self._looks_like_image(item.name) and (self._open_image_viewer(full_path)
-                                                  or self._open_remote_image(item.name)):
-            return
-        if self._open_document_viewer(full_path, item.name):
-            return
-        self._when_binary_known(full_path, item.name,
-                                lambda binary: self._open_by_kind(item, full_path, binary))
+        """A double-click on a file: the viewer or editor it calls for -
+        core.open_dispatch decides, the same for every backend (Markdown,
+        pictures, PDFs and videos in their viewers, archives in the archive
+        view, SQLite databases by their first bytes in the browser,
+        binaries in hex, text in the editor)."""
+        self._open_by_dispatch(item, full_path, "open")
 
     def _open_by_kind(self, item, full_path: str, binary: bool) -> None:
         if binary:
@@ -3901,148 +4375,13 @@ class FilePaneWidget(QWidget):
         else:
             self.file_activated.emit(full_path)
 
-    # Known binary extensions
-    _BINARY_EXTENSIONS = {
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".gif",
-        ".bmp",
-        ".ico",
-        ".webp",
-        ".tiff",
-        ".mp3",
-        ".mp4",
-        ".avi",
-        ".mkv",
-        ".flac",
-        ".wav",
-        ".ogg",
-        ".webm",
-        ".zip",
-        ".gz",
-        ".bz2",
-        ".xz",
-        ".tar",
-        ".7z",
-        ".rar",
-        ".zst",
-        ".pdf",
-        ".doc",
-        ".docx",
-        ".xls",
-        ".xlsx",
-        ".ppt",
-        ".pptx",
-        ".exe",
-        ".dll",
-        ".so",
-        ".dylib",
-        ".o",
-        ".a",
-        ".pyc",
-        ".pyo",
-        ".class",
-        ".wasm",
-        ".bin",
-        ".dat",
-        ".db",
-        ".sqlite",
-        ".sqlite3",
-        ".iso",
-        ".img",
-        ".dmg",
-        ".deb",
-        ".rpm",
-    }
-
-    # Known text extensions
-    _TEXT_EXTENSIONS = {
-        ".txt",
-        ".md",
-        ".py",
-        ".js",
-        ".ts",
-        ".json",
-        ".xml",
-        ".html",
-        ".css",
-        ".csv",
-        ".yml",
-        ".yaml",
-        ".toml",
-        ".ini",
-        ".cfg",
-        ".conf",
-        ".sh",
-        ".bash",
-        ".zsh",
-        ".fish",
-        ".c",
-        ".h",
-        ".cpp",
-        ".hpp",
-        ".java",
-        ".rs",
-        ".go",
-        ".rb",
-        ".pl",
-        ".lua",
-        ".sql",
-        ".log",
-        ".env",
-        ".gitignore",
-        ".dockerfile",
-        ".makefile",
-        ".tsx",
-        ".jsx",
-        ".svelte",
-        ".vue",
-        ".scss",
-        ".less",
-        ".sass",
-        ".php",
-        ".swift",
-        ".kt",
-        ".scala",
-        ".zig",
-        ".nim",
-        ".r",
-        ".jl",
-        ".ex",
-        ".exs",
-        ".erl",
-        ".hs",
-        ".ml",
-        ".v",
-        ".sv",
-        ".vhd",
-        ".tcl",
-        ".cmake",
-        ".service",
-        ".timer",
-        ".socket",
-        ".desktop",
-        ".rules",
-    }
-
-    # Known text filenames (no extension)
-    _TEXT_FILENAMES = {
-        "makefile",
-        "dockerfile",
-        "readme",
-        "license",
-        "changelog",
-        "authors",
-        "todo",
-        "copying",
-        "contributing",
-        "cmakelists.txt",
-    }
-
+    # The tables core.open_dispatch decides by (one copy for every opener).
+    _BINARY_EXTENSIONS = OD.BINARY_EXTENSIONS
+    _TEXT_EXTENSIONS = OD.TEXT_EXTENSIONS
+    _TEXT_FILENAMES = OD.TEXT_FILENAMES
     # Binary magic bytes: (offset, signature). Derived from the signature
     # table core.file_type classifies with, so the two cannot drift apart.
-    _BINARY_MAGIC = list(BINARY_SIGNATURES)
+    _BINARY_MAGIC = list(OD.BINARY_MAGIC)
 
     def _is_binary_file(self, path: str, name: str) -> bool:
         """Detect if a file is binary using extension + magic bytes. Reads
@@ -4057,23 +4396,11 @@ class FilePaneWidget(QWidget):
     def _binary_by_name(self, name: str) -> bool | None:
         """True / False when the extension says; None when only the
         content can."""
-        lower = name.lower()
-        for ext in self._BINARY_EXTENSIONS:
-            if lower.endswith(ext):
-                return True
-        for ext in self._TEXT_EXTENSIONS:
-            if lower.endswith(ext):
-                return False
-        return None
+        return OD.binary_by_name(name)
 
     def _header_is_binary(self, header: bytes) -> bool:
         """Magic bytes, or a NUL in the first bytes of the file."""
-        if not header:
-            return False
-        for offset, magic in self._BINARY_MAGIC:
-            if header[offset : offset + len(magic)] == magic:
-                return True
-        return b"\x00" in header
+        return OD.header_is_binary(header)
 
     def _when_binary_known(self, path: str, name: str, then) -> None:
         """*then(is_binary)*: at once when the name decides, else once the
@@ -4273,11 +4600,12 @@ class FilePaneWidget(QWidget):
     def _build_base_context_menu(self) -> QMenu:
         """The pane's own right-click entries: one column of at most
         eighteen, the rarer ones in submenus. Open first (a folder opens in
-        this pane, a file in its viewer, as Enter does), then the core file
-        operations - copy, cut, paste and rename, copy / move to the target
-        pane, trash and delete, new - then Properties, Analyse and More
-        (Refresh, this folder, Copy Path, Links, Metadata, Tags, terminals,
-        mounts, the agent, Send to Workspace). Each entry shows
+        this pane, a file in its viewer, as Enter does) and Open Terminal
+        Here, then the core file operations - copy, cut, paste and rename,
+        copy / move to the target pane, trash and delete, New ▸ - then
+        Properties, Analyse, Tags and More (Refresh, this folder, Pack,
+        Copy Path, Links, Metadata, the external terminal, mounts, the
+        agent, Send to Workspace). Each entry shows
         the icon its command has in the toolbar or a dock and the key the
         pane or the window reacts to (:data:`CONTEXT_COMMANDS`); the
         underlined letter (``&``) picks it while the menu is open, unique
@@ -4329,7 +4657,16 @@ class FilePaneWidget(QWidget):
         # -- open: what Enter / a double-click does, then Open With ▸
         if len(selected) == 1 and not hostile and not selected[0].is_nav:
             item = selected[0]
-            opener = entry("open", tr("&Open"), lambda _checked=False, i=item: self._open_item(i))
+            # Says what opens it: "Open in SQLite Browser" (ui.pane_hints).
+            from ui.pane_hints import open_label
+
+            opener = entry("open", open_label(self, item, single_path if not item.is_dir else None),
+                           lambda _checked=False, i=item: self._open_item(i))
+            if item.is_dir:
+                from ui.icon_provider import icon as _icon
+
+                opener.setIcon(_icon("folder"))
+                opener.setProperty("axIcon", "folder")
             bold = opener.font()
             bold.setBold(True)
             opener.setFont(bold)
@@ -4343,6 +4680,24 @@ class FilePaneWidget(QWidget):
             # double-click does this only for Markdown names.
             with_entry("open-markdown", tr("Open as &Markdown"),
                        lambda: self._open_as_markdown(single_path))
+            # A file that may be a database in the SQLite browser: its name, or its first
+            # bytes when known without waiting on a remote backend (ui.pane_hints).
+            from ui.pane_hints import may_be_sqlite
+
+            if may_be_sqlite(self, single, single_path):
+                with_entry("open-sqlite", tr("Open as S&QLite Database"),
+                           lambda: self._open_as_sqlite(single_path))
+            # HTML drawn without loading anything (a double-click opens it as text).
+            if single is not None and single.name.lower().endswith((".html", ".htm", ".xhtml")):
+                with_entry("open-html", tr("Open &Rendered (Safe)"),
+                           lambda _checked=False, i=single: self._open_html_rendered(
+                               single_path, i))
+            # The desktop's application for it, on every backend (one not on the local
+            # disk through a private copy) - where external viewers are allowed.
+            if _system_app_offered():
+                with_entry("open-system", tr("Open with the S&ystem Application…"),
+                           lambda _checked=False, i=single: self._open_in_system_app(
+                               single_path, i))
             # "Open as root…" only for local backends with pkexec + the
             # helper binaries (cat/tee/stat/ls): no click into an error dialog.
             if self._elevated_io_available():
@@ -4366,6 +4721,11 @@ class FilePaneWidget(QWidget):
             bold = extract.font()
             bold.setBold(True)
             extract.setFont(bold)
+        # A shell in this folder (a selected folder: that one), in the first
+        # level on files, folders and empty space alike - disabled, with the
+        # reason, where the connection has no shell. External Terminal is
+        # under More.
+        self._add_terminal_actions(menu, external=False)
 
         # -- clipboard / edit. Paste is offered on empty space too.
         if selected or self.can_paste():
@@ -4406,7 +4766,9 @@ class FilePaneWidget(QWidget):
                 tr("Mo&ve to Target Pane"),
                 lambda _checked=False: self._move_to_target(),
             )
-            decorate_command(menu.addMenu(self._build_pack_menu(selected, menu)), "pack")
+            # Pack ▸ is under More (its toolbar button and the Actions menu
+            # keep it at hand): the first level makes room for Open Terminal
+            # Here and Tags ▸ and still fits 1024x600 in one column.
 
         # -- remove: Del moves to the trash where the connection has one,
         # Shift+Del deletes permanently (Del too where there is no trash).
@@ -4421,24 +4783,44 @@ class FilePaneWidget(QWidget):
                 delete.setToolTip(tr("This connection has no trash: Del deletes permanently, "
                                      "after a question"))
 
-        # -- create in this folder
+        # -- create in this folder: New ▸ (F7 is New Folder without the menu)
         group()
-        entry("new-folder", tr("&New Folder"), self._create_folder)
-        entry("new-file", tr("New &File…"), self._create_empty_file)
+        new = submenu(tr("&New"))
+        new_entry = entry_in(new)
+        new_entry("new-folder", tr("&New Folder"), self._create_folder)
+        new_entry("new-file", tr("New &File…"), self._create_empty_file)
+        attach(new, "new-menu")
 
-        # -- about the selection: Properties, then the submenus
-        group()
+        # -- about the selection: Properties, then the submenus - in the
+        # group of New (no separator here and above More: with Tags ▸ at
+        # the top level the longest menu still fits 1024x600 in one column)
         if selected:
             entry("properties", tr("Propert&ies…"), self._show_properties)
         attach(self._build_analyse_menu(submenu(tr("Anal&yse")), entry_in, selected, files,
                                         dirs, single, single_path, hostile), "analyse-menu")
+        # -- a phone's pane: Android ▸ its device window's tabs, Fastboot (ui.android_menu);
+        # APK files: Install on ▸ a phone attached (ui.apk_install)
+        from ui.android_menu import build_menu as _android_menu
+        from ui.apk_install import build_menu as _install_menu
+
+        for extra in (_android_menu(self, submenu),
+                      _install_menu(self, submenu, files) if files and not dirs else None):
+            if extra is not None:
+                attach(extra)
+
+        # -- Tags ▸ of the selection, at the top level: three levels deep
+        # under More it was hard to find (UX audit of 2026-11-26, M7).
+        from ui.tag_ui import add_tags_menu
+
+        tags = add_tags_menu(self, menu, tr("Tag&s"))
+        if tags is not None:
+            decorate_command(tags.menuAction(), "tags-menu")
 
         # -- More ▸ for the rest: this folder (Refresh first), the paths,
-        # links, metadata and tags, terminals, mounts, the agent, Send to
+        # links, metadata, terminals, mounts, the agent, Send to
         # Workspace. The top level stays one column at 1024x600 in English
         # and German, an archive selected and a Paste pending included
         # (review round 6, tests/test_context_menu_one_column.py).
-        group()
         more = submenu(tr("&More"))
         more_entry = entry_in(more)
         # In the background, as Ctrl+R and the toolbar: refresh() lists the
@@ -4459,6 +4841,7 @@ class FilePaneWidget(QWidget):
         # Paste as well), and the links: rarer than the top level's
         # entries, which fit one column at 1024x600 (review round 6).
         if selected:
+            decorate_command(more.addMenu(self._build_pack_menu(selected, more)), "pack")
             more_entry("copy-path", tr("Copy &Path"),
                        lambda _checked=False: self._copy_path_text())
         links = QMenu(tr("&Links"), more)
@@ -4485,12 +4868,8 @@ class FilePaneWidget(QWidget):
             meta_entry(command, tr(label),
                        lambda _checked=False, a=meta_action: self.open_metadata(a))
         attach(metadata, "metadata-menu", target=more)
-        # -- tags of the selection (nothing without one)
-        from ui.tag_ui import add_tags_menu
-
-        add_tags_menu(self, more)
         group(more)
-        self._add_terminal_actions(more)
+        self._add_terminal_actions(more, embedded=False)
         from ui.android_device import is_android
 
         if is_android(self._backend):
@@ -4577,7 +4956,7 @@ class FilePaneWidget(QWidget):
         sub.addSeparator()
         # Acts on the folder you are standing in: offered with nothing selected.
         entry(
-            # One name with View > Duplicate Finder… (the same window).
+            # One name with Tools > Duplicate Finder… (the same window).
             "duplicates", tr("Dup&licate Finder…"), self.open_duplicates_requested.emit
         )
         if self.receivers(self.find_files_requested) > 0:
@@ -4628,23 +5007,26 @@ class FilePaneWidget(QWidget):
             )
 
     def _add_archive_actions(self, entry, item, path: str):
-        """Preview Archive (in Open With ▸) for one local file whose name is
-        a format :mod:`core.archive` extracts; returns *item* when it is
-        one, so the caller offers Extract… at the top level. The safety
-        caps and the zip-slip guard live there; the UI picks a unique
-        target dir and drives a progress dialog."""
+        """Preview Archive (in Open With ▸) for one file whose name is a
+        format :mod:`core.archive` extracts - on every backend (one not on
+        the local disk is fetched first); returns *item* when it is one on
+        the local disk, so the caller offers Extract… (next to it) at the
+        top level. The safety caps and the zip-slip guard live there; the
+        UI picks a unique target dir and drives a progress dialog."""
         from core import archive as _ARCH
-        from core import previews as _PV
-
-        if not (_PV._is_local_backend(self._backend) and _ARCH.is_supported_archive(item.name)):
+        if not _ARCH.is_supported_archive(item.name):
             return None
+        # (core.remote_open's answer, as core.previews gives it - without
+        # importing the image decoder on the GUI thread for a menu)
+        from core.remote_open import is_local_backend
+
         # The non-modal archive dock, nothing extracted to disk.
         entry(
             "preview-archive",
             tr("&Preview Archive"),
-            lambda _checked=False, p=path: self._open_archive_preview(p),
+            lambda _checked=False, p=path, i=item: self._open_archive_preview(p, i),
         )
-        return item
+        return item if is_local_backend(self._backend) else None
 
     def _add_fuse_actions(self, menu: QMenu, entry) -> None:
         """Mount as FUSE read-only / read-write, or Unmount - only when
@@ -4678,27 +5060,41 @@ class FilePaneWidget(QWidget):
             return None
         return open_for(self._backend, self.window())
 
-    def _add_terminal_actions(self, menu: QMenu) -> None:
-        """Open Terminal Here (embedded dock) and, for local folders, Open
-        External Terminal Here. Outside the selection block: on empty space
-        they act on the folder shown."""
+    def _add_terminal_actions(self, menu: QMenu, *, embedded: bool = True,
+                              external: bool = True) -> None:
+        """Open Terminal Here (a Terminal Pane or the dock; *embedded*) and, for local
+        folders, Open External Terminal Here (*external*). Outside the
+        selection block: on empty space they act on the folder shown, on a
+        file on the folder that holds it (terminal_directory)."""
         from core import terminal_here as TH
 
         kind = TH.shell_kind(self._backend)
         menu.setToolTipsVisible(True)
-        embedded = decorate_command(menu.addAction(tr("&Open Terminal Here")), "terminal")
-        embedded.triggered.connect(lambda _checked=False: self.open_terminal_here())
-        if not kind:
-            embedded.setEnabled(False)
-            embedded.setToolTip(TH.no_shell_reason(self._backend))
-        elif self.receivers(self.open_terminal_requested) == 0:
-            embedded.setEnabled(False)
-            embedded.setToolTip(tr("No embedded terminal is available in this window."))
-        elif kind == TH.SSH:
-            embedded.setToolTip(tr("Open a shell on this SSH connection in the folder"))
-        else:
-            embedded.setToolTip(tr("Open a shell in the terminal dock in this folder"))
-        if kind == TH.LOCAL:
+        if embedded:
+            here = decorate_command(menu.addAction(tr("Open Terminal &Here")), "terminal")
+            here.triggered.connect(lambda _checked=False: self.open_terminal_here())
+            if not kind:
+                here.setEnabled(False)
+                here.setToolTip(TH.no_shell_reason(self._backend))
+            elif self.receivers(self.open_terminal_requested) == 0:
+                here.setEnabled(False)
+                here.setToolTip(tr("No embedded terminal is available in this window."))
+            else:
+                pane = TH.open_in() == TH.OPEN_IN_PANE
+                if kind == TH.SSH:
+                    tip = (tr("Open a shell on this SSH connection in the folder, in a new "
+                              "Terminal Pane") if pane else
+                           tr("Open a shell on this SSH connection in the folder, in the "
+                              "Terminal Panel"))
+                else:
+                    tip = (tr("Open a shell in this folder in a new Terminal Pane") if pane
+                           else tr("Open a shell in this folder in the Terminal Panel"))
+                here.setToolTip(tip + "\n" + tr("Settings ▸ Terminal chooses where"))
+            if kind:
+                from ui.shell_history_menu import add_history_menu
+
+                add_history_menu(menu)
+        if kind == TH.LOCAL and external:
             external = decorate_command(
                 menu.addAction(tr("Open External Terminal Here")), "external-terminal"
             )
@@ -4714,7 +5110,10 @@ class FilePaneWidget(QWidget):
         action.setToolTip(tr("Attach the selection (or this folder) to the Agent's current tab"))
         action.triggered.connect(lambda _checked=False: self.send_to_agent())
         if self.receivers(self.new_agent_tab_requested):
-            start = menu.addAction(tr("New Agent Tab Here"))
+            from ui.icon_provider import icon as _icon
+
+            start = menu.addAction(_icon("agent"), tr("New Agent Tab Here"))
+            start.setProperty("axIcon", "agent")
             start.setToolTip(tr("Open the Agent with a new conversation in this folder"))
             start.triggered.connect(lambda _checked=False: self.new_agent_tab_here())
 
@@ -4739,17 +5138,24 @@ class FilePaneWidget(QWidget):
                 return path
         return self._current_path
 
-    def _local_folder_or_warn(self, directory: str) -> str | None:
-        import os
+    def _local_folder_state_or_warn(self, directory: str) -> bool | None:
+        """Whether *directory* is a folder - False with a message when it is
+        gone - asked on a worker for at most ``FOLDER_PROBE_S``: a folder on
+        a hung mount (NFS, sshfs) froze the window here (release review
+        P2-M2). None: no answer in time; whoever uses the folder checks it
+        where waiting is harmless (the shell enters it itself and starts at
+        home with a line saying so when it cannot)."""
+        from core import terminal_here as TH
 
-        if os.path.isdir(directory):
-            return directory
-        QMessageBox.warning(
-            self,
-            tr("Open Terminal Here"),
-            as_written(tr("{path} is no longer a folder (deleted or unmounted?).").format(path=directory)),
-        )
-        return None
+        state = TH.local_folder_state(directory)
+        if state is False:
+            QMessageBox.warning(
+                self,
+                tr("Open Terminal Here"),
+                as_written(tr("{path} is no longer a folder (deleted or unmounted?).").format(
+                    path=directory)),
+            )
+        return state
 
     def open_terminal_here(self) -> None:
         """Ask the main window for an embedded shell in :meth:`terminal_directory`."""
@@ -4758,7 +5164,7 @@ class FilePaneWidget(QWidget):
         directory = self.terminal_directory()
         kind = TH.shell_kind(self._backend)
         if kind == TH.LOCAL:
-            if self._local_folder_or_warn(directory) is None:
+            if self._local_folder_state_or_warn(directory) is False:
                 return
         elif kind == TH.SSH:
             try:
@@ -4777,15 +5183,31 @@ class FilePaneWidget(QWidget):
         """Start the user's terminal emulator in :meth:`terminal_directory`."""
         from core import terminal_here as TH
 
-        directory = self._local_folder_or_warn(self.terminal_directory())
-        if directory is None:
+        directory = self.terminal_directory()
+        state = self._local_folder_state_or_warn(directory)
+        if state is False:
+            return
+
+        def started(argv) -> None:
+            log.info("Started external terminal %s in %s", argv[0], directory)
+
+        def refused(exc: BaseException) -> None:
+            text = str(exc) if isinstance(exc, TH.TerminalLaunchError) else describe(exc, directory)
+            QMessageBox.warning(self, tr("Open External Terminal Here"), text)
+
+        if state is None:
+            # The folder did not answer (a hung mount): the launch - which
+            # looks at the folder and starts the emulator in it, a chdir
+            # that waits as long - goes on in the background.
+            self._in_background(lambda: TH.launch_external_terminal(directory),
+                                tr("Open External Terminal Here"), started, refused)
             return
         try:
             argv = TH.launch_external_terminal(directory)
         except TH.TerminalLaunchError as exc:
-            QMessageBox.warning(self, tr("Open External Terminal Here"), str(exc))
+            refused(exc)
             return
-        log.info("Started external terminal %s in %s", argv[0], directory)
+        started(argv)
 
     def _menu_at_current_row(self) -> None:
         """The context menu from the keyboard (F10, Shift+F10, the Menu
@@ -4835,10 +5257,12 @@ class FilePaneWidget(QWidget):
         """Pack submenu: one click per common format, single-file
         compression when one file is selected, and the options dialog."""
         from core import packer as PK
+        from ui.icon_provider import icon as _icon
 
         menu = QMenu(tr("Pac&k"), parent)
         for fmt_id, label in self._QUICK_PACK:
-            action = menu.addAction(tr(label))
+            action = menu.addAction(_icon("archive"), tr(label))
+            action.setProperty("axIcon", "archive")
             ok, reason = PK.FORMATS[fmt_id].available()
             action.setEnabled(ok)
             action.setToolTip(tr(reason) if reason else "")
@@ -4847,14 +5271,16 @@ class FilePaneWidget(QWidget):
         if len(selected) == 1 and len(files) == 1:
             menu.addSeparator()
             for fmt_id, label in self._QUICK_COMPRESS:
-                action = menu.addAction(tr(label))
+                action = menu.addAction(_icon("pack"), tr(label))
+                action.setProperty("axIcon", "pack")
                 ok, reason = PK.FORMATS[fmt_id].available()
                 action.setEnabled(ok)
                 action.setToolTip(tr(reason) if reason else "")
                 action.triggered.connect(lambda _checked=False, f=fmt_id: self.pack_selection(f))
         menu.setToolTipsVisible(True)
         menu.addSeparator()
-        options = menu.addAction(tr("Pack with Options…"))
+        options = menu.addAction(_icon("settings"), tr("Pack with Options…"))
+        options.setProperty("axIcon", "settings")
         options.triggered.connect(lambda _checked=False: self.pack_selection(None))
         return menu
 
@@ -5102,19 +5528,23 @@ class FilePaneWidget(QWidget):
             )
             return
         link_path = self._backend.join(folder, link_name)
-        try:
-            backend = self._backend
-            self._wait(lambda: backend.symlink(target, link_path),
-                       tr("Creating {name}…").format(name=link_name))
+        backend = self._backend
+
+        def made(_result) -> None:
             log.info("Created symlink: %s → %s", link_path, target)
             self.refresh_after_change()
-        except OSError as e:
+
+        def not_made(e: BaseException) -> None:
             log.error("Failed to create symlink: %s", e)
             QMessageBox.warning(
                 self,
                 tr("New Symlink"),
                 as_written(tr("Could not create symlink:\n{error}").format(error=describe(e))),
             )
+
+        self._in_background(lambda: backend.symlink(target, link_path),
+                            tr("Creating {name}…").format(name=link_name), made, not_made,
+                            write=True)
 
     def _create_hardlink(self) -> None:
         """Prompt for target + link name, then create a hardlink.
@@ -5150,19 +5580,23 @@ class FilePaneWidget(QWidget):
             )
             return
         link_path = self._backend.join(folder, link_name)
-        try:
-            backend = self._backend
-            self._wait(lambda: backend.hardlink(target, link_path),
-                       tr("Creating {name}…").format(name=link_name))
+        backend = self._backend
+
+        def made(_result) -> None:
             log.info("Created hardlink: %s → %s", link_path, target)
             self.refresh_after_change()
-        except OSError as e:
+
+        def not_made(e: BaseException) -> None:
             log.error("Failed to create hardlink: %s", e)
             QMessageBox.warning(
                 self,
                 tr("New Hardlink"),
                 as_written(tr("Could not create hardlink:\n{error}").format(error=describe(e))),
             )
+
+        self._in_background(lambda: backend.hardlink(target, link_path),
+                            tr("Creating {name}…").format(name=link_name), made, not_made,
+                            write=True)
 
     def _rename_selected(self) -> None:
         from PyQt6.QtWidgets import QInputDialog
@@ -6567,7 +7001,6 @@ class FilePaneWidget(QWidget):
         from PyQt6.QtWidgets import QFileDialog
 
         from core import fuse_mount as FM
-        from ui.off_gui import run_off_gui
 
         existing = getattr(self, "_fuse_handle", None)
         if existing is not None and getattr(existing, "is_alive", lambda: True)():
@@ -6593,10 +7026,6 @@ class FilePaneWidget(QWidget):
                 root=self._current_path,
                 writeable=writeable,
             )
-            # mount() returns once its loop thread started; libfuse may
-            # still refuse the mount a moment later (no /dev/fuse, a busy
-            # or non-empty folder). Report "Mounted" only for a real one.
-            mounted = run_off_gui(lambda: handle.wait_until_mounted(FUSE_MOUNT_WAIT_S))
         except Exception as exc:  # noqa: BLE001 — surface to user
             QMessageBox.critical(
                 self,
@@ -6605,23 +7034,38 @@ class FilePaneWidget(QWidget):
                     path=mount_point, reason=describe(exc, mount_point))),
             )
             return
-        if not mounted:
+        # mount() returns once its loop thread started; libfuse may still
+        # refuse the mount a moment later (no /dev/fuse, a busy or non-empty
+        # folder). "Mounted" is said only for a real one - waited for in the
+        # background, the pane off meanwhile.
+        self._fuse_handle = handle  # (Unmount FUSE offered while it comes up)
+
+        def came_up(mounted: bool) -> None:
+            if mounted:
+                mode = tr("read-write") if writeable else tr("read-only")
+                QMessageBox.information(
+                    self,
+                    "FUSE",
+                    as_written(tr("Mounted {path} ({mode}) at {mount_point}.").format(
+                        path=self._current_path, mode=mode, mount_point=mount_point)),
+                )
+                return
             error = getattr(handle, "error", None)
             if handle.is_alive():  # neither up nor failed: give up on it
-                try:
-                    run_off_gui(handle.unmount)
-                except Exception as exc:  # noqa: BLE001 — the report below says enough
-                    log.debug("FUSE: unmount of a mount that never came up: %s", exc)
-                if handle.is_alive():
-                    self._fuse_handle = handle  # still running: keep it unmountable
                 reason = tr("The mount did not come up within {n} seconds.").format(
                     n=FUSE_MOUNT_WAIT_S)
+                self._in_background(handle.unmount, tr("Unmounting {path}…").format(
+                    path=mount_point), lambda _r: self._fuse_gone(handle),
+                    lambda exc: log.debug("FUSE: unmount of a mount that never came up: %s",
+                                          exc), write=True, timeout=FUSE_UNMOUNT_TIMEOUT_S)
             elif error is None or isinstance(error, RuntimeError):
+                self._fuse_gone(handle)
                 # fusepy raises RuntimeError(status) for every refusal.
                 reason = tr("FUSE refused the mount. Check that the fuse kernel module "
                             "is loaded (/dev/fuse), and that the folder is empty and "
                             "not in use.")
             else:
+                self._fuse_gone(handle)
                 reason = describe(error, mount_point)
             QMessageBox.critical(
                 self,
@@ -6629,27 +7073,25 @@ class FilePaneWidget(QWidget):
                 as_written(tr("Could not mount at {path}:\n{reason}").format(
                     path=mount_point, reason=reason)),
             )
-            return
-        self._fuse_handle = handle
-        mode = tr("read-write") if writeable else tr("read-only")
-        QMessageBox.information(
-            self,
-            "FUSE",
-            as_written(tr("Mounted {path} ({mode}) at {mount_point}.").format(
-                path=self._current_path, mode=mode, mount_point=mount_point)),
-        )
+
+        def failed(exc: BaseException) -> None:
+            came_up(False)
+
+        self._in_background(lambda: handle.wait_until_mounted(FUSE_MOUNT_WAIT_S),
+                            tr("Mounting at {path}…").format(path=mount_point), came_up, failed,
+                            on_cancel=lambda: None, timeout=FUSE_MOUNT_WAIT_S + 30)
+
+    def _fuse_gone(self, handle) -> None:
+        """*handle* serves nothing any more: no Unmount FUSE for it."""
+        if getattr(self, "_fuse_handle", None) is handle and not handle.is_alive():
+            self._fuse_handle = None
 
     def _unmount_fuse(self) -> None:
         handle = getattr(self, "_fuse_handle", None)
         if handle is None:
             return
-        from ui.off_gui import run_off_gui
 
-        try:
-            # fusermount -u, umount and the serving thread's end: up to
-            # about 15 s, off the GUI thread.
-            run_off_gui(handle.unmount)
-        except Exception as exc:  # noqa: BLE001
+        def failed(exc: BaseException) -> None:
             # Still mounted (busy) or still served: keep the handle, so
             # Unmount FUSE stays in the menu for another try.
             QMessageBox.warning(
@@ -6658,13 +7100,21 @@ class FilePaneWidget(QWidget):
                 as_written(tr("{path} is still mounted:\n{reason}").format(
                     path=handle.mount_point, reason=describe(exc, handle.mount_point))),
             )
-            return
-        self._fuse_handle = None
-        QMessageBox.information(
-            self,
-            "FUSE",
-            as_written(tr("Unmounted {path}.").format(path=handle.mount_point)),
-        )
+
+        def unmounted(_result) -> None:
+            if getattr(self, "_fuse_handle", None) is handle:
+                self._fuse_handle = None
+            QMessageBox.information(
+                self,
+                "FUSE",
+                as_written(tr("Unmounted {path}.").format(path=handle.mount_point)),
+            )
+
+        # fusermount -u, umount and the serving thread's end: up to about
+        # 15 s - in the background; it cannot be stopped halfway.
+        self._in_background(handle.unmount, tr("Unmounting {path}…").format(
+            path=handle.mount_point), unmounted, failed, write=True,
+            timeout=FUSE_UNMOUNT_TIMEOUT_S)
 
     def _create_xlink(self) -> None:
         """Pop the create-xlink dialog and write a new ``.axlink``
@@ -6688,32 +7138,34 @@ class FilePaneWidget(QWidget):
             return
         target_path = self._backend.join(folder, name)
         leaf = name if XL.is_xlink_path(name) else name + XL.LINK_SUFFIX
-        try:
-            # create_xlink replaces what is there (atomic_write); like New
-            # Folder and New File, an existing name is refused, not overwritten.
-            backend = self._backend
+        # create_xlink replaces what is there (atomic_write); like New
+        # Folder and New File, an existing name is refused, not overwritten.
+        backend = self._backend
 
-            def create() -> str | None:
-                # Off the GUI thread (ui.off_gui): an exists() and an atomic
-                # write are round trips to a server.
-                if backend.exists(backend.join(folder, leaf)):
-                    return None
-                return XL.create_xlink(backend, target_path, url, display_name=display)
+        def create() -> str | None:
+            # In the background: an exists() and an atomic write are round
+            # trips to a server.
+            if backend.exists(backend.join(folder, leaf)):
+                return None
+            return XL.create_xlink(backend, target_path, url, display_name=display)
 
-            final = self._wait(create, tr("Creating {name}…").format(name=leaf))
+        def made(final) -> None:
             if final is None:
                 QMessageBox.warning(self, tr("Create XLink"),
                                     as_written(tr("Path already exists:\n{name}").format(name=leaf)))
                 return
             log.info("Created xlink %s → %s", final, redact_url(url))
-        except (OSError, ValueError) as exc:
+            self.refresh_after_change()
+
+        def not_made(exc: BaseException) -> None:
             QMessageBox.critical(
                 self,
                 tr("Create XLink"),
                 as_written(tr("Could not create xlink:\n{error}").format(error=describe(exc))),
             )
-            return
-        self.refresh_after_change()
+
+        self._in_background(create, tr("Creating {name}…").format(name=leaf), made, not_made,
+                            write=True)
 
     def _show_versions(self, item) -> None:
         """Open the snapshot/versions browser for a single file."""
@@ -6749,43 +7201,42 @@ class FilePaneWidget(QWidget):
         from core import elevated_io as E
         from ui.elevated_viewer import ElevatedViewerDialog
 
-        try:
-            from ui.off_gui import run_off_gui
+        # pkexec waits for the polkit prompt - as long as a human takes: in
+        # the background, the pane off meanwhile (Cancel drops the answer).
+        backend = self._backend
 
-            # pkexec waits for the polkit prompt: off the GUI thread, the
-            # window painting meanwhile.
-            backend = self._backend
-            data = run_off_gui(lambda: E.elevated_read(backend, full_path),
-                               text=tr("Waiting for the administrator password…"),
-                               status=lambda shown: self._status.setText(
-                                   shown or self._items_text()))
-        except E.ElevatedCancelled:
-            log.info("Open-as-root cancelled by user: %s", full_path)
-            return
-        except E.ElevatedNotAvailable as exc:
-            QMessageBox.information(
-                self,
-                tr("Open as root"),
-                as_written(tr("Cannot elevate access:\n{error}").format(error=exc)),
-            )
-            return
-        except E.ElevatedOutputTooLarge as exc:
-            QMessageBox.warning(
-                self,
-                tr("Open as root"),
-                as_written(tr("File is too large to read into memory:\n{error}").format(error=exc)),
-            )
-            return
-        except (E.ElevatedIOError, ValueError) as exc:
-            QMessageBox.critical(
-                self,
-                tr("Open as root"),
-                as_written(tr("Elevated read failed:\n{error}").format(error=exc)),
-            )
-            return
-        from ui import viewer_window as VW
+        def failed(exc: BaseException) -> None:
+            if isinstance(exc, E.ElevatedCancelled):
+                log.info("Open-as-root cancelled by user: %s", full_path)
+            elif isinstance(exc, E.ElevatedNotAvailable):
+                QMessageBox.information(
+                    self,
+                    tr("Open as root"),
+                    as_written(tr("Cannot elevate access:\n{error}").format(error=exc)),
+                )
+            elif isinstance(exc, E.ElevatedOutputTooLarge):
+                QMessageBox.warning(
+                    self,
+                    tr("Open as root"),
+                    as_written(tr("File is too large to read into memory:\n{error}").format(
+                        error=exc)),
+                )
+            else:
+                QMessageBox.critical(
+                    self,
+                    tr("Open as root"),
+                    as_written(tr("Elevated read failed:\n{error}").format(error=exc)),
+                )
 
-        VW.show_independent(ElevatedViewerDialog(full_path, data, parent=VW.owner_window(self)))
+        def read(data) -> None:
+            from ui import viewer_window as VW
+
+            VW.show_independent(ElevatedViewerDialog(full_path, data,
+                                                     parent=VW.owner_window(self)))
+
+        self._in_background(lambda: E.elevated_read(backend, full_path),
+                            tr("Waiting for the administrator password…"), read, failed,
+                            timeout=getattr(E, "ELEVATED_TIMEOUT_SECS", 120) + 30)
 
     def _trash_selected(self) -> None:
         """Move selected items to ``core.trash`` for the current backend.
@@ -6808,7 +7259,7 @@ class FilePaneWidget(QWidget):
         dlg.finished.connect(lambda _code: self.refresh_after_change())
         dlg.open()
 
-    def _open_archive_preview(self, path: str) -> None:
+    def _open_archive_preview(self, path: str, item=None) -> None:
         """Open *path* in the main window's non-modal archive preview
         dock (Task A4).
 
@@ -6817,13 +7268,30 @@ class FilePaneWidget(QWidget):
         (Qt returns the top-level ancestor, the MainWindow). Guard on
         the ``open_archive_pane`` attribute so a pane hosted outside a
         MainWindow (tests, an embedded harness) degrades to a no-op +
-        log line rather than crashing."""
+        log line rather than crashing.
+
+        An archive of a server, a phone or the RAM workspace is fetched
+        into a private copy first (ui.remote_fetch: progress, Cancel, the
+        open size limit); the view owns the copy and removes it when it
+        goes. Before, a double-click on such a ZIP opened the hex editor."""
         win = self.window()
         opener = getattr(win, "open_archive_pane", None)
         if opener is None:
             log.warning("Archive preview unavailable: no main window for %s", path)
             return
-        opener(path)
+        from ui.remote_fetch import fetch_then, is_local
+
+        if is_local(self._backend):
+            opener(path)
+            return
+        name = item.name if item is not None else path.rsplit("/", 1)[-1]
+        size = item.size if item is not None else None
+        backend = self._backend
+
+        def show(local: str, copy) -> None:
+            opener(local, remote=(backend.name, path), copy=copy)
+
+        fetch_then(self, backend, path, name, size, show)
 
     def _extract_archive(self, item, password: str | None = None) -> None:
         """Extract the archive at *item* into a same-named sibling
@@ -7024,54 +7492,79 @@ class FilePaneWidget(QWidget):
             )
             return
 
-        try:
-            # Same question Decrypt asks: an existing ciphertext may be
-            # the only copy of an older version, under another passphrase.
-            existing = E._ensure_enc_suffix(src_path)
-            backend = self._backend
-            if self._wait(lambda: backend.exists(existing), tr("Checking {name}…").format(
-                    name=existing.rsplit('/', 1)[-1])):
-                from ui.plain_text import as_written
+        # Same question Decrypt asks: an existing ciphertext may be the only
+        # copy of an older version, under another passphrase. The check, then
+        # the read, key derivation and write - in the background, the pane
+        # off meanwhile.
+        from ui.plain_text import as_written
 
-                reply = QMessageBox.question(
-                    self,
-                    tr("Overwrite?"),
-                    as_written(tr("'{name}' already exists. Overwrite?").format(
-                        name=existing.rsplit('/', 1)[-1])),
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No,
-                )
-                if reply != QMessageBox.StandardButton.Yes:
-                    return
-            def encrypt() -> str:
-                # Read, key derivation (scrypt: deliberately slow) and write.
-                with backend.open_read(src_path) as fh:
-                    # To its end, across short reads (a network reader's
-                    # read(n) may return less): one read encrypted the first
-                    # part only, and it decrypted "cleanly". More than the
-                    # cap is refused anyway.
-                    data = E.read_capped(fh, E.MAX_ENCRYPTED_SIZE + 1)
-                return E.write_encrypted(backend, src_path, data, pw)
+        existing = E._ensure_enc_suffix(src_path)
+        backend = self._backend
+        existing_name = existing.rsplit('/', 1)[-1]
+        # One Encrypt of a file at a time: two ran their checks before either
+        # wrote, so the second was never asked "Overwrite?", and the file
+        # held whichever passphrase ended last (release review 0.15.186,
+        # N7-L8). Claimed until it has ended, however it ends.
+        claim = (id(backend), existing)
+        if claim in _ENCRYPTING:
+            QMessageBox.information(self, tr("Encrypt File"), as_written(tr(
+                "'{name}' is being written by an Encrypt still under way; encrypt again once "
+                "it has ended.").format(name=existing_name)))
+            return
+        _ENCRYPTING.add(claim)
 
-            dst_path = self._wait(encrypt, tr("Encrypting {name}…").format(name=item.name))
-            log.info("Encrypted %s -> %s", src_path, dst_path)
-        except Exception as exc:  # noqa: BLE001
+        def let_go(*_args) -> None:
+            _ENCRYPTING.discard(claim)
+
+        def encrypt() -> str:
+            # Read, key derivation (scrypt: deliberately slow) and write.
+            with backend.open_read(src_path) as fh:
+                # To its end, across short reads (a network reader's read(n)
+                # may return less): one read encrypted the first part only,
+                # and it decrypted "cleanly". More than the cap is refused.
+                data = E.read_capped(fh, E.MAX_ENCRYPTED_SIZE + 1)
+            return E.write_encrypted(backend, src_path, data, pw)
+
+        def failed(exc: BaseException) -> None:
+            let_go()
             QMessageBox.critical(
                 self,
                 tr("Encrypt Failed"),
                 as_written(tr("Could not encrypt file:\n{error}").format(error=describe(exc))),
             )
-            return
-        from ui.plain_text import as_written
 
-        QMessageBox.information(
-            self,
-            tr("Encrypted"),
-            as_written(f"{item.name} → {dst_path.rsplit('/', 1)[-1]}\n\n"
-                       + tr("Original plaintext is still in place – delete it manually "
-                            "when you've verified the encrypted copy decrypts cleanly.")),
-        )
-        self.refresh_after_change()
+        def encrypted(dst_path: str) -> None:
+            let_go()
+            log.info("Encrypted %s -> %s", src_path, dst_path)
+            QMessageBox.information(
+                self,
+                tr("Encrypted"),
+                as_written(f"{item.name} → {dst_path.rsplit('/', 1)[-1]}\n\n"
+                           + tr("Original plaintext is still in place – delete it manually "
+                                "when you've verified the encrypted copy decrypts cleanly.")),
+            )
+            self.refresh_after_change()
+
+        def checked(there: bool) -> None:
+            if there:
+                reply = QMessageBox.question(
+                    self,
+                    tr("Overwrite?"),
+                    as_written(tr("'{name}' already exists. Overwrite?").format(
+                        name=existing_name)),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if reply != QMessageBox.StandardButton.Yes:
+                    let_go()
+                    return
+            self._in_background(encrypt, tr("Encrypting {name}…").format(name=item.name),
+                                encrypted, failed, write=True)
+
+        # (a cancelled check writes nothing)
+        self._in_background(lambda: backend.exists(existing),
+                            tr("Checking {name}…").format(name=existing_name), checked, failed,
+                            on_cancel=let_go)
 
     def _decrypt_selected_file(self, item) -> None:
         """Decrypt a ``.axenc`` file in place (writes the original
@@ -7097,52 +7590,64 @@ class FilePaneWidget(QWidget):
         if not ok or not pw:
             return
         backend = self._backend
-        try:
-            plain = self._wait(lambda: E.read_encrypted(backend, src_path, pw),
-                               tr("Decrypting {name}…").format(name=item.name))
-        except E.InvalidCiphertext as exc:
-            QMessageBox.warning(
-                self,
-                tr("Decrypt Failed"),
-                as_written(tr("Wrong passphrase or corrupted file:\n{error}").format(error=exc)),
-            )
-            return
-        except Exception as exc:  # noqa: BLE001
+        # The read and decryption, the check, the write - in the background,
+        # one after the other, the pane off meanwhile; a cancel before the
+        # write writes nothing.
+
+        def read_failed(exc: BaseException) -> None:
+            if isinstance(exc, E.InvalidCiphertext):
+                QMessageBox.warning(
+                    self,
+                    tr("Decrypt Failed"),
+                    as_written(tr("Wrong passphrase or corrupted file:\n{error}").format(
+                        error=exc)),
+                )
+                return
             QMessageBox.critical(
                 self,
                 tr("Decrypt Failed"),
                 as_written(tr("Could not decrypt file:\n{error}").format(error=describe(exc))),
             )
-            return
 
-        try:
-            if self._wait(lambda: backend.exists(dst_path),
-                          tr("Checking {name}…").format(name=dst_name)):
-                from ui.plain_text import as_written
-
-                reply = QMessageBox.question(
-                    self,
-                    tr("Overwrite?"),
-                    as_written(tr("'{name}' already exists. Overwrite?").format(name=dst_name)),
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No,
-                )
-                if reply != QMessageBox.StandardButton.Yes:
-                    return
-            from core.atomic_io import atomic_write
-
-            # The clear text is the user's alone (as the MCP decrypt writes it).
-            self._wait(lambda: atomic_write(backend, dst_path, plain, new_mode=0o600),
-                       tr("Writing {name}…").format(name=dst_name))
-        except Exception as exc:  # noqa: BLE001
+        def write_failed(exc: BaseException) -> None:
             QMessageBox.critical(
                 self,
                 tr("Decrypt Failed"),
                 as_written(tr("Could not write plaintext:\n{error}").format(error=describe(exc))),
             )
-            return
-        log.info("Decrypted %s -> %s", src_path, dst_path)
-        self.refresh_after_change()
+
+        def written(_result) -> None:
+            log.info("Decrypted %s -> %s", src_path, dst_path)
+            self.refresh_after_change()
+
+        def decrypted(plain: bytes) -> None:
+            def checked(there: bool) -> None:
+                if there:
+                    reply = QMessageBox.question(
+                        self,
+                        tr("Overwrite?"),
+                        as_written(tr("'{name}' already exists. Overwrite?").format(
+                            name=dst_name)),
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                        QMessageBox.StandardButton.No,
+                    )
+                    if reply != QMessageBox.StandardButton.Yes:
+                        return
+                from core.atomic_io import atomic_write
+
+                # The clear text is the user's alone (as the MCP decrypt writes it).
+                self._in_background(
+                    lambda: atomic_write(backend, dst_path, plain, new_mode=0o600),
+                    tr("Writing {name}…").format(name=dst_name), written, write_failed,
+                    write=True)
+
+            self._in_background(lambda: backend.exists(dst_path),
+                                tr("Checking {name}…").format(name=dst_name), checked,
+                                write_failed)
+
+        self._in_background(lambda: E.read_encrypted(backend, src_path, pw),
+                            tr("Decrypting {name}…").format(name=item.name), decrypted,
+                            read_failed)
 
     def _show_link_target(self) -> None:
         items = self.selected_file_items()
@@ -7165,9 +7670,8 @@ class FilePaneWidget(QWidget):
                     parts.append(f"{item.name} -> (error: {e})")
             return parts
 
-        msg_parts = self._wait(targets, tr("Reading link targets…"))
-
-        QMessageBox.information(self, tr("Symlink Targets"), "\n".join(msg_parts))
+        self._in_background(targets, tr("Reading link targets…"), lambda parts: (
+            QMessageBox.information(self, tr("Symlink Targets"), "\n".join(parts))))
 
     def focusInEvent(self, event) -> None:
         super().focusInEvent(event)

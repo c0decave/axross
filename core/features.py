@@ -18,7 +18,9 @@ this module:
 
 A pip feature is installed with this Python's pip into axross' own
 environment (:func:`pip_command`), never in a frozen build: there the
-answer is the axross-full download of the same release.
+answer is the axross-full download of the same release. Nor in a Linux
+distribution's package of axross, whose package manager owns the Python:
+there the answer is the distribution's packages (core.distro_packages).
 """
 
 from __future__ import annotations
@@ -53,14 +55,14 @@ EXTRAS: dict[str, tuple[str, ...]] = {
     "redis": ("redis>=5.0",),
     "mongo": ("pymongo>=4.18.3",),
     "git": ("dulwich>=1.2.9", "urllib3>=2.8.0"),
-    "dns": ("dnspython>=2.9.0",),
+    "dns": ("dnspython>=2.9.2",),
     "magic": ("puremagic>=1.20",),
     "encoding": ("chardet>=5.2",),
     "snmp": ("pysnmp>=6.2",),
     "ldap": ("ldap3>=2.9",),
     "mac": ("manuf>=1.1",),
     "whois": ("ipwhois>=1.3",),
-    "ntp": ("ntplib>=0.4",),
+    "ntp": ("ntplib>=0.3.3",),
     "metadata": ("pypdf>=6.21.4",),
     "sift": ("sift-summarizer>=0.1.86",),
     "bluetooth-raw": ("bumble>=0.0.236",),
@@ -303,7 +305,7 @@ def how_to_get(feature: Feature, *, family: str | None = None) -> str:
             return tr("Download Model")
         return tr("Download Model ({size} MB)").format(size=f"{model.size / 1e6:.0f}")
     if feature.pip_extra:
-        return f"pip install axross[{feature.pip_extra}]"
+        return extra_hint(feature.pip_extra, family=family)
     tool = feature.tool
     if tool is not None:
         family = system_family() if family is None else family
@@ -320,11 +322,36 @@ def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+def distribution_install() -> bool:
+    """axross was installed by a Linux distribution's package manager (core.self_update's marker): that
+    manager owns the system's Python, so a missing library is installed with it, not with pip."""
+    from core import self_update
+
+    return not is_frozen() and not in_virtualenv() and self_update.packaged_by_distribution()
+
+
+def extra_hint(extra: str, *, family: str | None = None) -> str:
+    """How to get the pip extra *extra*: ``pip install axross[extra]``, or - for a distribution install -
+    the distribution's packages for its libraries (core.distro_packages)."""
+    if distribution_install():
+        from core import distro_packages as DP
+
+        text = DP.how_to_get(EXTRAS.get(extra, ()), system_family() if family is None else family)
+        if text:
+            return text
+    return f"pip install axross[{extra}]"
+
+
 def can_pip_install() -> tuple[bool, str]:
     """Whether Install can run pip here, and why not."""
     if is_frozen():
         return False, ("This is a frozen axross build: pip cannot add to it. The axross-full "
                        "build of the same release has every optional feature.")
+    if distribution_install():
+        return False, ("axross was installed by your distribution's package manager, which owns this "
+                       "Python: pip cannot add to it. Install the packages it names (apt, dnf), or run "
+                       "axross from a virtual environment that sees them "
+                       "(python3 -m venv --system-site-packages).")
     # sys.path only, past the meta path: setuptools' distutils hack answers
     # a lookup of "pip" by switching itself off for the process (so a later
     # "import setuptools" in it fails on the standard library's distutils).

@@ -194,6 +194,7 @@ def test_sad_cancel_leaves_nothing_behind(tree) -> None:
 
 def test_sad_an_unavailable_format_says_why(tree, monkeypatch) -> None:
     monkeypatch.setattr(PK, "_zstd_module", lambda: None)
+    monkeypatch.setattr(PK, "_zstd_installed", lambda: False)  # (looked up, not imported)
     ok, reason = PK.FORMATS["tar.zst"].available()
     assert not ok and "backports.zstd" in reason
     with pytest.raises(PK.PackError, match="backports.zstd"):

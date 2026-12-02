@@ -672,7 +672,16 @@ def choose_device(devices: list[ServerDevice], serial: str, *, usb_only: bool,
     (on USB when *usb_only*). Raises :class:`AdbServerError` naming why
     there is none."""
     if serial:
-        found = next((d for d in devices if d.serial == serial), None)
+        same = [d for d in devices if d.serial == serial]
+        if len(same) > 1:
+            # Cheap phones and emulators share a serial: the server cannot
+            # tell them apart either ("more than one device").
+            error = AdbServerError(
+                "duplicate", f"adb server {address}: {len(same)} phones answer with the serial "
+                             f"{serial}", serial=serial, address=str(address))
+            error.devices = tuple(same)
+            raise error
+        found = same[0] if same else None
         if found is None:
             raise AdbServerError(
                 "not-found", f"adb server {address}: no phone {serial}", serial=serial,
@@ -680,17 +689,58 @@ def choose_device(devices: list[ServerDevice], serial: str, *, usb_only: bool,
         return found
     pool = [d for d in devices if d.on_usb] if usb_only else list(devices)
     ready = [d for d in pool if d.ready]
-    if len(ready) == 1:
-        return ready[0]
-    if len(ready) > 1:
-        raise AdbServerError(
-            "several", f"adb server: {len(ready)} phones are connected; choose one by its serial",
-            detail=", ".join(d.serial for d in ready[:8]), address=str(address))
+    if len(pool) > 1:
+        # Several phones - also when only one of them is ready (another one
+        # waits for "Allow USB debugging?", as libusb then asks too): the
+        # user picks one; never the first found.
+        error = AdbServerError(
+            "several", f"adb server: {len(pool)} phones are connected; choose one by its serial",
+            detail=", ".join(d.label() for d in pool[:8]), address=str(address))
+        #: The phones, for a chooser (ui.adb_device_chooser: one not ready
+        #: is listed greyed out), and the Android versions of the ready ones
+        #: where they answer at once.
+        error.devices = tuple(pool)
+        error.versions = device_versions(address, [d.serial for d in ready[:8]])
+        raise error
     if pool:
-        # None ready: the first one's state says why (unauthorized, ...).
+        # One phone: it, ready or not (its state says why it cannot be used).
         return pool[0]
     raise AdbServerError("not-found", f"adb server {address}: no phone"
                          + (" on USB" if usb_only else ""), address=str(address))
+
+
+def device_versions(address: ServerAddress, serials: list[str], *,
+                    timeout: float = 1.0) -> dict[str, str]:
+    """The Android version (``ro.build.version.release``) of each phone
+    *serials* the server names, for telling phones apart; a phone that does
+    not answer within *timeout* is left out."""
+    out: dict[str, str] = {}
+    for serial in serials:
+        if not valid_serial(serial):
+            continue
+        conn = None
+        try:
+            conn = _open(address, timeout)
+            conn.deadline(timeout)
+            conn.request(b"host:transport:" + serial.encode("ascii"))
+            conn.status()
+            conn.request(b"shell:getprop ro.build.version.release")
+            conn.status()
+            raw = b""
+            while len(raw) < 64:
+                chunk = conn.recv_some(64)
+                if not chunk:
+                    break
+                raw += chunk
+            text = clean_text(raw, 32).strip()
+            if _FIELD_VALUE_RE.fullmatch(text.replace(" ", "_") or "-"):
+                out[serial] = text
+        except (OSError, AdbServerError, ValueError):
+            continue
+        finally:
+            if conn is not None:
+                conn.close()
+    return out
 
 
 # --------------------------------------------------------------------------

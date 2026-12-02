@@ -338,7 +338,7 @@ More screenshots, each with an explanation: **[the slideshow](../slideshow.md)**
     word), encodings and line endings, New / Open… / Save As…,
     auto-indent; large files are lexed off the GUI thread.
 
-30. **Find Files.** **Edit → Find Files…** (Alt+F7) searches folders on
+30. **Find Files.** **Search → Find Files…** (Alt+F7) searches folders on
     any open connection by name, type preset, content, size, date and
     tag, inside archives too. Hits stream in while the window stays
     usable, and a search is kept as a **Smart Folder** in the bookmarks.
@@ -466,7 +466,7 @@ More screenshots, each with an explanation: **[the slideshow](../slideshow.md)**
     PulseAudio) - devices, the programs playing and recording, defaults and
     card profiles.
 
-47. **System Information.** **Tools → System Information…** opens a window
+47. **System Information.** **Tools → Devices → System Information…** opens a window
     with everything about the computer: an overview with live gauges for
     CPU, memory, swap, disks, battery and temperatures, and a page per area
     (CPU, memory, storage, displays, network, audio, USB, PCI, battery,

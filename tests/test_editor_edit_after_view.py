@@ -53,7 +53,9 @@ def test_happy_edit_after_view_is_writable(editor, tmp_path):
     assert edited.read_only is False and not edited.editor.isReadOnly()
     assert "[read-only]" not in editor.tabs.tabText(editor.tabs.indexOf(edited))
     edited.editor.setPlainText("changed\n")
-    assert editor.save_tab(edited) is True
+    from tests.bg_wait import finished
+
+    assert finished(editor.save_tab, edited) is True
     assert path.read_text() == "changed\n"
 
 

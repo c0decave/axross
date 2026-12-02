@@ -256,7 +256,12 @@ def run(name: str, title: str, icon_name: str, build: Callable, argv: list[str] 
     from PyQt6.QtCore import QTimer
     from PyQt6.QtWidgets import QApplication
 
-    app = QApplication(argv)
+    # Qt gets the program's name only: it acts on its own options anywhere in
+    # argv ("-stylesheet", "-platform", "-reverse"), a file named so too; the
+    # tool's own arguments go to build() (main.qt_argv for axross itself).
+    from core.qt_start import qt_argv
+
+    app = QApplication(qt_argv(argv[:1], name))
     app.setApplicationName(name)
     app.setOrganizationName("axross")
     app.setDesktopFileName(name)

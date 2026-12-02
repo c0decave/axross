@@ -1,0 +1,417 @@
+{
+  "name": "send duplicate",
+  "description": "The same client_ref twice (the client did not get the first answer): one send; the second answer is the first's result with duplicate true, and its events are not sent again. sms.status by client_ref; a client_ref the companion never got is not_found; send_id and client_ref together, neither, or a malformed client_ref are bad_request.",
+  "phone": {
+    "token": "5afa13f17c48638a818cf4fd0800db3d4ef51302933a4313d3eac1dbabd6f91f",
+    "hello": {
+      "revision": 2,
+      "app": "axross-android-companion",
+      "app_version": "0.1.3",
+      "app_version_code": 103,
+      "package": "io.github.c0decave.axross.companion",
+      "android": {
+        "sdk_int": 34,
+        "release": "14",
+        "manufacturer": "Google",
+        "model": "sdk_gphone64_x86_64"
+      },
+      "capabilities": [
+        "contacts",
+        "contacts.photo",
+        "threads",
+        "messages",
+        "messages.search",
+        "message.mark_read",
+        "message.delete",
+        "sms.send",
+        "sms.status",
+        "mms.parts",
+        "mms.part_data",
+        "subscribe",
+        "subscriptions",
+        "backup.export",
+        "backup.restore",
+        "sms.refs",
+        "backup.ack",
+        "sms.dropped"
+      ],
+      "limits": {
+        "max_frame": 16777216,
+        "max_request_json": 4194304,
+        "max_blob_in": 8388608,
+        "max_blobs_pending": 33554432,
+        "max_blob_out": 67108864,
+        "max_in_flight": 8,
+        "max_recipients": 10,
+        "max_text_chars": 5000,
+        "max_parts": 30,
+        "sends_per_minute": 20,
+        "sends_per_hour": 100,
+        "max_page": 500
+      },
+      "default_sms_app": false,
+      "permissions": {
+        "READ_SMS": true,
+        "SEND_SMS": true,
+        "RECEIVE_SMS": true,
+        "READ_CONTACTS": true,
+        "READ_PHONE_STATE": true,
+        "POST_NOTIFICATIONS": true
+      },
+      "sends": {
+        "store": "6feebacd6df89e21d7171200838883d5",
+        "keep_ms": 86400000,
+        "next_id": 734120988,
+        "dropped_through": 0
+      }
+    },
+    "sends": {
+      "next_send_id": 734120988
+    },
+    "answers": {
+      "sms.send": [
+        {
+          "result": {
+            "send_id": 734120988,
+            "recipients": [
+              {
+                "index": 0,
+                "address": "+15555215554",
+                "parts": 1
+              }
+            ],
+            "client_ref": "0b6f2c1e-7d4a-4e1b-9c3f-5a8e2d7b6c10",
+            "duplicate": false
+          },
+          "events": [
+            {
+              "event": "sms.sent",
+              "data": {
+                "send_id": 734120988,
+                "index": 0,
+                "address": "+15555215554",
+                "client_ref": "0b6f2c1e-7d4a-4e1b-9c3f-5a8e2d7b6c10"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "client": {
+        "id": 1,
+        "method": "hello",
+        "params": {
+          "protocols": [
+            2
+          ],
+          "client": "axross",
+          "client_version": "0.15.186",
+          "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee",
+          "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 1,
+        "ok": true,
+        "result": {
+          "protocol": 2,
+          "revision": 2,
+          "app": "axross-android-companion",
+          "app_version": "0.1.3",
+          "app_version_code": 103,
+          "package": "io.github.c0decave.axross.companion",
+          "android": {
+            "sdk_int": 34,
+            "release": "14",
+            "manufacturer": "Google",
+            "model": "sdk_gphone64_x86_64"
+          },
+          "capabilities": [
+            "contacts",
+            "contacts.photo",
+            "threads",
+            "messages",
+            "messages.search",
+            "message.mark_read",
+            "message.delete",
+            "sms.send",
+            "sms.status",
+            "mms.parts",
+            "mms.part_data",
+            "subscribe",
+            "subscriptions",
+            "backup.export",
+            "backup.restore",
+            "sms.refs",
+            "backup.ack",
+            "sms.dropped"
+          ],
+          "limits": {
+            "max_frame": 16777216,
+            "max_request_json": 4194304,
+            "max_blob_in": 8388608,
+            "max_blobs_pending": 33554432,
+            "max_blob_out": 67108864,
+            "max_in_flight": 8,
+            "max_recipients": 10,
+            "max_text_chars": 5000,
+            "max_parts": 30,
+            "sends_per_minute": 20,
+            "sends_per_hour": 100,
+            "max_page": 500
+          },
+          "default_sms_app": false,
+          "permissions": {
+            "READ_SMS": true,
+            "SEND_SMS": true,
+            "RECEIVE_SMS": true,
+            "READ_CONTACTS": true,
+            "READ_PHONE_STATE": true,
+            "POST_NOTIFICATIONS": true
+          },
+          "sends": {
+            "store": "6feebacd6df89e21d7171200838883d5",
+            "keep_ms": 86400000,
+            "next_id": 734120988,
+            "dropped_through": 0
+          },
+          "auth": {
+            "companion_nonce": "*",
+            "proof": "*"
+          }
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 2,
+        "method": "auth",
+        "params": {
+          "proof": "*"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 2,
+        "ok": true,
+        "result": {}
+      }
+    },
+    {
+      "client": {
+        "id": 3,
+        "method": "sms.send",
+        "params": {
+          "recipients": [
+            "+15555215554"
+          ],
+          "text": "Are you there?",
+          "client_ref": "0b6f2c1e-7d4a-4e1b-9c3f-5a8e2d7b6c10"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 3,
+        "ok": true,
+        "result": {
+          "send_id": 734120988,
+          "recipients": [
+            {
+              "index": 0,
+              "address": "+15555215554",
+              "parts": 1
+            }
+          ],
+          "client_ref": "0b6f2c1e-7d4a-4e1b-9c3f-5a8e2d7b6c10",
+          "duplicate": false
+        }
+      }
+    },
+    {
+      "companion": {
+        "event": "sms.sent",
+        "data": {
+          "send_id": 734120988,
+          "index": 0,
+          "address": "+15555215554",
+          "client_ref": "0b6f2c1e-7d4a-4e1b-9c3f-5a8e2d7b6c10"
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 4,
+        "method": "sms.send",
+        "params": {
+          "recipients": [
+            "+15555215554"
+          ],
+          "text": "Are you there?",
+          "client_ref": "0b6f2c1e-7d4a-4e1b-9c3f-5a8e2d7b6c10"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 4,
+        "ok": true,
+        "result": {
+          "send_id": 734120988,
+          "recipients": [
+            {
+              "index": 0,
+              "address": "+15555215554",
+              "parts": 1
+            }
+          ],
+          "client_ref": "0b6f2c1e-7d4a-4e1b-9c3f-5a8e2d7b6c10",
+          "duplicate": true
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 5,
+        "method": "sms.status",
+        "params": {
+          "client_ref": "0b6f2c1e-7d4a-4e1b-9c3f-5a8e2d7b6c10"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 5,
+        "ok": true,
+        "result": {
+          "send_id": 734120988,
+          "recipients": [
+            {
+              "index": 0,
+              "address": "+15555215554",
+              "state": "sent",
+              "reason": null
+            }
+          ],
+          "client_ref": "0b6f2c1e-7d4a-4e1b-9c3f-5a8e2d7b6c10",
+          "store": "6feebacd6df89e21d7171200838883d5",
+          "accepted": "*"
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 6,
+        "method": "sms.status",
+        "params": {
+          "client_ref": "c3d9a0f2-1e4b-4a7c-b5d8-6f2e1a9c0b37"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 6,
+        "ok": false,
+        "error": {
+          "code": "not_found",
+          "message": "*",
+          "data": {
+            "store": "6feebacd6df89e21d7171200838883d5",
+            "dropped_through": 0
+          }
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 7,
+        "method": "sms.status",
+        "params": {
+          "send_id": 734120988,
+          "client_ref": "0b6f2c1e-7d4a-4e1b-9c3f-5a8e2d7b6c10"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 7,
+        "ok": false,
+        "error": {
+          "code": "bad_request",
+          "message": "*",
+          "data": {
+            "field": "client_ref"
+          }
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 8,
+        "method": "sms.status",
+        "params": {}
+      }
+    },
+    {
+      "companion": {
+        "id": 8,
+        "ok": false,
+        "error": {
+          "code": "bad_request",
+          "message": "*",
+          "data": {
+            "field": "send_id"
+          }
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 9,
+        "method": "sms.send",
+        "params": {
+          "recipients": [
+            "+15555215554"
+          ],
+          "text": "Hi",
+          "client_ref": "not a ref"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 9,
+        "ok": false,
+        "error": {
+          "code": "bad_request",
+          "message": "*",
+          "data": {
+            "field": "client_ref"
+          }
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 10,
+        "method": "ping",
+        "params": {}
+      }
+    },
+    {
+      "companion": {
+        "id": 10,
+        "ok": true,
+        "result": {
+          "time": "*"
+        }
+      }
+    }
+  ]
+}

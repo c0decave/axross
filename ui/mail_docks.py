@@ -75,6 +75,12 @@ def event_text(event: dict) -> str | None:
     return None
 
 
+
+def _gone(widget) -> bool:
+    from PyQt6 import sip
+
+    return widget is None or sip.isdeleted(widget)
+
 class _Approval:
     def __init__(self, summary: str):
         self.summary = summary
@@ -414,7 +420,16 @@ class MailDockDialog(QDialog):
         self.smtp_user = QLineEdit(dock.smtp_username)
         self.smtp_password = QLineEdit()
         self.smtp_password.setEchoMode(QLineEdit.EchoMode.Password)
-        self.smtp_password.setPlaceholderText(tr("unchanged") if MD.smtp_password(dock) else "")
+        # Whether one is stored: asked of the keyring on its worker (it read
+        # it on the GUI thread as the dialog was built)
+        from ui import background_task
+
+        field = self.smtp_password
+        background_task.keyring_task(
+            self, lambda: bool(MD.smtp_password(dock)),
+            lambda stored: field.setPlaceholderText(tr("unchanged") if stored else ""),
+            text=tr("Reading the SMTP password (the keyring may ask to be unlocked)…"),
+            title=tr("Mail Dock"))
         self.from_address = QLineEdit(dock.from_address)
         self.report_to = QLineEdit(", ".join(dock.report_to))
         self.report_to.setPlaceholderText(", ".join(docks) or tr("names of other mail docks"))
@@ -483,15 +498,28 @@ class MailDockDialog(QDialog):
             # validate() speaks English (core); its sentences are in the catalogue.
             QMessageBox.warning(self, tr("Mail Dock"), tr(str(exc)))
             return
-        if self.smtp_password.text() and not MD.store_smtp_password(dock, self.smtp_password.text()):
-            # Before, the password was dropped without a word when no
-            # keyring was usable, and every send failed at its login.
+        password = self.smtp_password.text()
+        if password:
+            # Written on the keyring worker (in order; never on the GUI
+            # thread, a locked keyring held the window). A failure is said -
+            # before, the password was dropped without a word when no keyring
+            # was usable, and every send failed at its login.
             from core import credentials
+            from ui import background_task
 
-            QMessageBox.warning(self, tr("Mail Dock"), tr(
-                "The SMTP password was not saved: no usable keyring.\n\n{why}\n\nThe other "
-                "settings are saved; enter the password again once the keyring works.").format(
-                    why=credentials.keyring_status_message()))
+            owner = self.parent() or self
+
+            def said(ok: bool) -> None:
+                if not ok:
+                    QMessageBox.warning(owner if not _gone(owner) else None, tr("Mail Dock"), tr(
+                        "The SMTP password was not saved: no usable keyring.\n\n{why}\n\nThe "
+                        "other settings are saved; enter the password again once the keyring "
+                        "works.").format(why=credentials.keyring_status_message()))
+
+            background_task.keyring_task(
+                owner, lambda: MD.store_smtp_password(dock, password), said,
+                failed=lambda exc: said(False), write=True,
+                text=tr("Saving the SMTP password in the keyring…"), title=tr("Mail Dock"))
         self.result_dock = dock
         self.accept()
 
@@ -518,7 +546,8 @@ class MailDocks(QObject):
             from core.profiles import ProfileManager
 
             pm = ProfileManager()
-            mailboxes = [n for n in pm.list_names() if (pm.get(n) and pm.get(n).protocol in ("imap", "pop3", "exchange"))]
+            # (peek: a list reads no secret - the keyring may wait for an unlock)
+            mailboxes = [n for n in pm.list_names() if (pm.peek(n) and pm.peek(n).protocol in ("imap", "pop3", "exchange"))]
         except Exception:  # noqa: BLE001
             mailboxes = []
         try:
@@ -549,7 +578,7 @@ class MailDocks(QObject):
         ext.setObjectName(f"mail-dock-{dock.dock_id}")
         # The built-in panels' title bar, with the dock's own icon.
         ext.setTitleBarWidget(DockTitleBar(ext.windowTitle(), "mail", ext,
-                                           reopen_hint="Tools → Mail Docks…"))
+                                           reopen_hint="Tools → Mail → Mail Docks…"))
         panel = MailDockPanel(dock, runner_factory=self.runner_factory, edit=self.edit_panel,
                               save=self._save_dock)
         ext.setWidget(panel)

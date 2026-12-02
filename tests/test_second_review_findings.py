@@ -153,10 +153,14 @@ def test_sad_a_load_asked_for_during_a_decode_wins(tmp_path):
         dlg._idx = 0
         dlg._load_current()
 
+    from tests.bg_wait import decoded
+
     try:
         with mock.patch.object(P, "decode_image", slow):
+            assert decoded(dlg)  # (the first picture; decoded in the background, N6-M1)
             QTimer.singleShot(100, drop_current)
             dlg._load_current()
+            assert decoded(dlg)
         assert dlg._siblings == [paths[1]]
         assert dlg._original.pixelColor(0, 0) == QColor("blue")
     finally:

@@ -27,9 +27,20 @@ every pin there is checked against OSV - in one batch request - and any
 advisory fails, malicious-package entries (``MAL-*``) included. A floor can
 be clean while the pinned release is not, and the other way round.
 
+Which floors: pyproject.toml declares the advisory floors of
+``core.dep_floors.ADVISORY_FLOORS`` (tests/test_dep_floors.py holds them
+equal), so on this tree the default and ``--declared`` ask the same. They
+differ in a distribution's build, whose patch (axross-packaging's
+upstream-patches/axross-0003) lowers pyproject's floors to the releases the
+distribution ships: by default each declared floor is raised to its advisory
+floor before OSV is asked, so the audit answers "can a pip user get a
+vulnerable release from our metadata and our runtime check?"; ``--declared``
+audits the floors exactly as pyproject declares them (a distribution's
+patched versions are not what OSV knows).
+
 Usage
 -----
-    python -m security.dep_floor_audit [--pyproject PATH] [--json]
+    python -m security.dep_floor_audit [--pyproject PATH] [--declared] [--json]
     python -m security.dep_floor_audit --lock build/requirements-bundle.txt [--json]
 
 Exit codes:
@@ -132,6 +143,36 @@ def declared_requirements(project_metadata: dict) -> list[str]:
     for pkgs in project_metadata.get("optional-dependencies", {}).values():
         reqs.extend(pkgs)
     return list(dict.fromkeys(reqs))
+
+
+def with_advisory_floors(project_metadata: dict, floors: dict[str, str] | None = None) -> dict:
+    """A copy of the project metadata in which every requirement named in *floors* (default:
+    ``core.dep_floors.ADVISORY_FLOORS``) has at least that floor: ``paramiko>=3.5,<6.0`` becomes
+    ``paramiko>=5.0,<6.0``. A requirement without a lower bound gets one; one that already asks
+    for more keeps it."""
+    if floors is None:
+        from core.dep_floors import ADVISORY_FLOORS as floors  # noqa: N811
+
+    def raised(requirement: str) -> str:
+        name, floor = parse_requirement(requirement)
+        want = floors.get(name)
+        if want is None or (floor is not None and _version_key(floor) >= _version_key(want)):
+            return requirement
+        head, sep, marker = requirement.partition(";")
+        match = _LOWER_BOUND_RE.search(head)
+        if match:
+            head = head[:match.start(1)] + want + head[match.end(1):]
+        else:
+            head = head.rstrip() + f">={want}"
+        return head + sep + marker
+
+    out = dict(project_metadata)
+    out["dependencies"] = [raised(r) for r in project_metadata.get("dependencies", [])]
+    out["optional-dependencies"] = {
+        extra: [raised(r) for r in reqs]
+        for extra, reqs in project_metadata.get("optional-dependencies", {}).items()
+    }
+    return out
 
 
 def _version_key(version: str) -> tuple:
@@ -385,6 +426,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     parser.add_argument(
+        "--declared",
+        action="store_true",
+        help="audit the floors exactly as pyproject.toml declares them (the same as the default on "
+        "the published metadata; lower in a distribution's patched build); the default raises each "
+        "to its advisory floor (core.dep_floors.ADVISORY_FLOORS) first",
+    )
+    parser.add_argument(
         "--lock",
         type=Path,
         help="audit the exact pins of this hashed lock (build/requirements-bundle.txt) "
@@ -401,7 +449,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        findings = audit_floors(metadata)
+        # (osv_query looked up at call time, so that a test can replace the network call)
+        findings = audit_floors(metadata if args.declared else with_advisory_floors(metadata),
+                                query=lambda name, version: osv_query(name, version))
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
         print(f"floor audit could not complete: {exc}", file=sys.stderr)
         return 2
@@ -410,9 +460,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps([f.__dict__ for f in findings], indent=2))
     elif not findings:
         total = len(declared_requirements(metadata))
-        print(f"OK — no known advisories against any declared floor ({total} requirements)")
+        what = "declared floor" if args.declared else "floor (declared, or advisory where that is higher)"
+        print(f"OK — no known advisories against any {what} ({total} requirements)")
     else:
-        print(f"{len(findings)} declared floor(s) admit a known-vulnerable release:\n")
+        print(f"{len(findings)} floor(s) admit a known-vulnerable release:\n")
         for finding in findings:
             print(f"  {finding.describe()}")
     return 1 if findings else 0

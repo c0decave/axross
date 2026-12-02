@@ -66,9 +66,15 @@ def _safe_browser_class():
             self.setOpenExternalLinks(False)
             self.anchorClicked.connect(self._clicked)
             self.asked: list[str] = []
+            # (an answer of None made Qt read the file itself: ui.no_resources)
+            from ui.no_resources import shield
+
+            shield(self)
 
         def loadResource(self, kind, url):  # noqa: N802 - Qt API
-            return None
+            from ui.no_resources import blank_resource
+
+            return blank_resource(kind)
 
         def _clicked(self, url) -> None:
             # Percent-encoded (and the host in its ASCII form, on a line of
@@ -351,23 +357,25 @@ class MailProjectDialog(QDialog):
         from core.profiles import ProfileManager
 
         pm = ProfileManager()
-        names = [n for n in pm.list_names() if pm.get(n) and pm.get(n).protocol in ("imap", "pop3", "exchange")]
+        # (peek: a list reads no secret - the keyring may wait for an unlock)
+        names = [n for n in pm.list_names() if pm.peek(n) and pm.peek(n).protocol in ("imap", "pop3", "exchange")]
         if not names:
             QMessageBox.information(self, tr("Mail Project"), tr("There is no saved IMAP, POP3 or Exchange profile."))
             return
         name, ok = QInputDialog.getItem(self, tr("Import from Mailbox"), tr("Mailbox profile:"), names, 0, False)
         if not ok:
             return
-        profile, project = pm.get(name), self.project
+        # (peek here; its secrets are read with the connect, on the import's worker)
+        listed, project = pm.peek(name), self.project
         # POP3 keeps all its mail at "/"; IMAP and Exchange start at the INBOX.
         folder, ok = QInputDialog.getText(self, tr("Import from Mailbox"), tr("Folder (with its sub-folders):"),
-                                          text="/" if profile.protocol == "pop3" else "/INBOX")
+                                          text="/" if listed.protocol == "pop3" else "/INBOX")
         if not ok:
             return
         connect = self._connect
 
         def run(cancel):
-            backend = connect(profile)
+            backend = connect(pm.get(name) or listed)
             try:
                 return project.import_backend(backend, folder, cancel=cancel)
             finally:

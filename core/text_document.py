@@ -15,10 +15,83 @@ import codecs
 import difflib
 import logging
 import re
+import threading
+from contextlib import contextmanager
 
 from core import open_limits
 
 log = logging.getLogger(__name__)
+
+
+# -- one write of a file at a time ---------------------------------------------------------------
+
+#: How often a save waiting for an earlier one of its file looks whether it
+#: was given up meanwhile (s).
+_WAIT_STEP_S = 0.1
+
+
+def _file_key(backend, path: str) -> tuple:
+    """Which file a save writes: every plain LocalFS is the same file system
+    (each local pane has one of its own); any other backend is its own."""
+    from core.local_fs import LocalFS
+
+    return ("local" if type(backend) is LocalFS else id(backend), path)
+
+
+class WriteTicket:
+    """One save of a file, as the editor knows it: *abandon()* (Close
+    Anyway) gives it up - a save that has not begun writing then never
+    does, and one under way is waited for by the next save of the same
+    file, whose change check then sees what it wrote (an abandoned write
+    that ended late replaced a newer save, release review 0.15.186,
+    N7-L1)."""
+
+    def __init__(self, backend, path: str) -> None:
+        self.key = _file_key(backend, path)
+        self.abandoned = threading.Event()
+
+    def abandon(self) -> None:
+        self.abandoned.set()
+
+
+def write_ticket(backend, path: str) -> WriteTicket:
+    return WriteTicket(backend, path)
+
+
+class _Slot:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.users = 0
+
+
+_SLOTS: dict[tuple, _Slot] = {}
+_SLOTS_LOCK = threading.Lock()
+
+
+@contextmanager
+def _one_write_at_a_time(backend, path: str, ticket: WriteTicket | None):
+    """Held while a save checks and writes its file: a second save of the
+    same file waits for the first to end (its own background task's limit
+    holds for the wait). Yields False when *ticket* was given up while it
+    waited - nothing may be written then."""
+    key = ticket.key if ticket is not None else _file_key(backend, path)
+    with _SLOTS_LOCK:
+        slot = _SLOTS.setdefault(key, _Slot())
+        slot.users += 1
+    got = False
+    try:
+        while not got:
+            got = slot.lock.acquire(timeout=_WAIT_STEP_S)
+            if not got and ticket is not None and ticket.abandoned.is_set():
+                break
+        yield got and not (ticket is not None and ticket.abandoned.is_set())
+    finally:
+        if got:
+            slot.lock.release()
+        with _SLOTS_LOCK:
+            slot.users -= 1
+            if slot.users <= 0:
+                _SLOTS.pop(key, None)
 
 
 class EditorReadLimitError(OSError):
@@ -35,11 +108,40 @@ _LINE_BREAK = re.compile("(\r\n|\r|\n|\u2029|\ufdd0|\ufdd1)")
 NEWLINE_NAMES = {"\n": "LF", "\r\n": "CRLF", "\r": "CR"}
 
 
+#: Characters split in one call: one call of ``re`` holds Python's lock
+#: for all of it - 5 MB split at once on the thread that reads a file kept
+#: the window from answering 0.1 s.
+SPLIT_CHARS = 1 << 18
+
+
 def _split_lines(text: str) -> tuple[list[str], list[str]]:
     """*text* as the editor's blocks and the break that ended each one
     (``""`` after the last block)."""
-    parts = _LINE_BREAK.split(text)
-    return parts[0::2], parts[1::2] + [""]
+    size = len(text)
+    if size <= SPLIT_CHARS:
+        parts = _LINE_BREAK.split(text)
+        return parts[0::2], parts[1::2] + [""]
+    lines: list[str] = []
+    endings: list[str] = []
+    open_line: list[str] = []  # (the pieces of a line that goes on in the next part)
+    at = 0
+    while at < size:
+        cut = min(size, at + SPLIT_CHARS)
+        if cut < size and text[cut - 1] == "\r" and text[cut] == "\n":
+            cut += 1  # (CR LF is one break)
+        parts = _LINE_BREAK.split(text[at:cut])
+        if len(parts) == 1:
+            open_line.append(parts[0])
+        else:
+            open_line.append(parts[0])
+            lines.append("".join(open_line))
+            lines.extend(parts[2:-1:2])
+            endings.extend(parts[1::2])
+            open_line = [parts[-1]]
+        at = cut
+    lines.append("".join(open_line))
+    endings.append("")
+    return lines, endings
 
 
 def _common_newline(endings: list[str]) -> str:
@@ -165,6 +267,9 @@ class TextDocument:
         self._endings: list[str] = [""]
         self._force_newline = False
         self.loaded = False
+        #: The file read was neither valid UTF-8 nor UTF-16: shown as Latin-1,
+        #: which reads any byte (and writes each back as it was).
+        self.not_unicode = False
 
     @classmethod
     def untitled(cls) -> "TextDocument":
@@ -191,6 +296,7 @@ class TextDocument:
         if self.encoding == "utf-16":
             self.utf16_codec = "utf-16-be" if raw.startswith(b"\xfe\xff") else "utf-16-le"
         self.original = raw
+        self.not_unicode = self.encoding == "latin-1"  # (decode()'s last resort only)
         self._remember(text)
         self._force_newline = False
         self.loaded = True
@@ -217,6 +323,7 @@ class TextDocument:
             raise ValueError(f"not a line ending: {newline!r}")
         self.newline = newline
         self._force_newline = True
+        self._newline_set = getattr(self, "_newline_set", 0) + 1
 
     def set_encoding(self, encoding: str, *, bom: bool | None = None) -> None:
         """Write with *encoding* from the next save on (LookupError for an
@@ -254,6 +361,7 @@ class TextDocument:
         if self.bom and self.encoding == "utf-8":
             content = _UTF8_BOM + content
         self._pending_text = text
+        self._encoded_newline_set = getattr(self, "_newline_set", 0)
         return content
 
     def changed_on_disk(self) -> bool:
@@ -261,9 +369,22 @@ class TextDocument:
         Raises OSError when it cannot be read back."""
         return self.read_bytes() != self.original
 
-    def save(self, blocks: list[str], *, force: bool = False) -> str:
+    def save(self, blocks: list[str], *, force: bool = False, ask_gone: bool = False,
+             ask_read_only: bool = False, ask_unchecked: bool = False,
+             ticket: WriteTicket | None = None) -> str:
         """Write *blocks*: ``"saved"``, or ``"conflict"`` when the file
         changed since it was read (nothing written; *force* writes anyway).
+        With *ask_gone*: ``"gone"`` when the file is no longer there (it
+        was deleted or moved meanwhile; nothing written - without it the
+        file is made again). With *ask_read_only*: ``"read-only"`` when the
+        file is marked read-only but could be replaced (nothing written;
+        core.atomic_io.read_only_target). With *ask_unchecked*:
+        ``"unchecked"`` when whether it changed could not be checked (an
+        error of the read; nothing written - it was written blind, release
+        review 0.15.186, N6-L6). The editor window asks, then saves without
+        the flag. One save of a file at a time (an earlier one still
+        writing is waited for); ``"abandoned"`` when *ticket* was given up
+        before the write began (nothing written).
         Raises PermissionError for a document that was never read,
         UnicodeEncodeError (nothing written), OSError."""
         if self.backend is None:
@@ -272,28 +393,61 @@ class TextDocument:
             raise PermissionError(
                 "The file was never read, so saving would replace content nobody has seen."
             )
+        with _one_write_at_a_time(self.backend, self.path, ticket) as free:
+            if not free:
+                log.info("A save of %s was given up before it wrote", self.path)
+                return "abandoned"
+            return self._save(blocks, force, ask_gone, ask_read_only, ask_unchecked, ticket)
+
+    def _save(self, blocks: list[str], force: bool, ask_gone: bool, ask_read_only: bool,
+              ask_unchecked: bool, ticket: WriteTicket | None) -> str:
         content = self.encode(blocks)
+        if ask_gone and self._gone():
+            return "gone"
         if not force:
             try:
                 if self.changed_on_disk():
                     return "conflict"
             except EditorReadLimitError:
                 raise  # cannot check: refuse rather than overwrite blind
+            except FileNotFoundError:
+                pass  # (gone - and asked about with ask_gone, or made again as before)
             except OSError as exc:
+                if ask_unchecked:
+                    log.warning("Could not check %s for changes: %s", self.path, exc)
+                    self.unchecked_reason = str(exc)
+                    return "unchecked"
                 log.warning("Could not check %s for changes, saving: %s", self.path, exc)
-        from core.atomic_io import atomic_write
+        from core.atomic_io import atomic_write, read_only_target
+
+        if ask_read_only and read_only_target(self.backend, self.path):
+            return "read-only"
+        if ticket is not None and ticket.abandoned.is_set():
+            log.info("A save of %s was given up before it wrote", self.path)
+            return "abandoned"  # (Close Anyway during its check: the file stays as it was)
 
         atomic_write(self.backend, self.path, content)
         self._after_write(content)
         log.info("Saved file: %s (%d bytes)", self.path, len(content))
         return "saved"
 
-    def save_as(self, backend, path: str, blocks: list[str]) -> None:
+    def _gone(self) -> bool:
+        """Whether the file is certainly no longer there (a dangling link
+        counts as there: its target is made by the save, as before)."""
+        try:
+            return not self.backend.exists(self.path)
+        except Exception:  # noqa: BLE001 - cannot be asked: not "gone"
+            return False
+
+    def save_as(self, backend, path: str, blocks: list[str], *,
+                ticket: WriteTicket | None = None) -> str:
         """Write *blocks* to *path* on *backend* (any file there is
         replaced - the caller asked first) with this document's encoding,
-        BOM and line endings; from then on the document is that file.
-        Raises UnicodeEncodeError (nothing written), OSError (the document
-        stays the file it was)."""
+        BOM and line endings; from then on the document is that file:
+        ``"saved"`` - or ``"abandoned"`` (nothing written) when *ticket* was
+        given up before the write began (one write of a file at a time, as
+        save()). Raises UnicodeEncodeError (nothing written), OSError (the
+        document stays the file it was)."""
         if self.backend is not None and not self.loaded:
             raise PermissionError(
                 "The file was never read, so its encoding and line endings are unknown."
@@ -301,13 +455,23 @@ class TextDocument:
         content = self.encode(blocks)
         from core.atomic_io import atomic_write
 
-        atomic_write(backend, path, content)
+        with _one_write_at_a_time(backend, path, ticket) as free:
+            if not free:
+                log.info("A save of %s was given up before it wrote", path)
+                return "abandoned"
+            atomic_write(backend, path, content)
         self.backend, self.path = backend, path
         self.loaded = True
         self._after_write(content)
         log.info("Saved file as: %s (%d bytes)", path, len(content))
+        return "saved"
 
     def _after_write(self, content: bytes) -> None:
         self.original = content
+        newline = self.newline
         self._remember(self._pending_text)
-        self._force_newline = False
+        if getattr(self, "_newline_set", 0) != getattr(self, "_encoded_newline_set", 0):
+            # (Line Endings changed while it was written: for the next save)
+            self.newline = newline
+        else:
+            self._force_newline = False

@@ -52,6 +52,12 @@ def _no_env_proxy(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_distribution_marker(monkeypatch, tmp_path):
+    """The tests run the same where a distribution package has put its marker in /etc."""
+    monkeypatch.setattr(SU, "DISTRIBUTION_MARKER", str(tmp_path / "no-such-marker"))
+
+
+@pytest.fixture(autouse=True)
 def _trust_the_test_key(monkeypatch):
     """Every fake release is signed with the test key (tests/fake_github.py)."""
     trust_test_key(monkeypatch)
@@ -888,3 +894,61 @@ def test_sad_update_and_download_refuse_a_release_that_is_not_newer(binary, tmp_
         assert binary.read_bytes() == OLD_BYTES and leftovers(tmp_path) == []
     finally:
         server.close()
+
+
+def test_distribution_marker_switches_the_start_check_off(tmp_path):
+    marker = tmp_path / "no-update-check"
+    assert SU.packaged_by_distribution(str(marker)) is False
+    marker.write_text("")
+    assert SU.packaged_by_distribution(str(marker)) is True
+    allowed, why = SU.start_check_allowed({}, marker=str(marker))
+    assert allowed is False and "distribution package" in why
+
+
+def test_distribution_marker_is_read_at_call_time(monkeypatch, tmp_path):
+    """The marker path is the module's constant, looked up when asked (a test, or a packager's
+    patch of the constant, takes effect without passing it everywhere)."""
+    marker = tmp_path / "no-update-check"
+    monkeypatch.setattr(SU, "DISTRIBUTION_MARKER", str(marker))
+    assert SU.packaged_by_distribution() is False
+    assert SU.start_check_allowed({})[0] is True
+    marker.write_text("")
+    assert SU.packaged_by_distribution() is True
+    allowed, why = SU.start_check_allowed({})
+    assert allowed is False and str(marker) in why
+    # An unreadable path (a NUL byte, a too long name) is "no marker", never an exception.
+    assert SU.packaged_by_distribution("bad\0path") is False
+    assert SU.packaged_by_distribution("x" * 5000) is False
+
+
+def test_distribution_marker_keeps_every_other_rule(tmp_path):
+    marker = tmp_path / "no-update-check"
+    assert SU.start_check_allowed({SU.NO_CHECK_ENV: "1"}, marker=str(marker))[1] == f"{SU.NO_CHECK_ENV} is set"
+    marker.write_text("")
+    # the environment's own reason is named first, the marker's when it is the only one
+    assert SU.start_check_allowed({SU.NO_CHECK_ENV: "1"}, marker=str(marker))[1] == f"{SU.NO_CHECK_ENV} is set"
+    assert "distribution package" in SU.start_check_allowed({}, marker=str(marker))[1]
+
+
+def test_a_one_file_build_is_not_the_distributions_whatever_etc_says(monkeypatch, tmp_path):
+    """An AppImage beside a distribution's package of axross keeps its own update check."""
+    marker = tmp_path / "no-update-check"
+    marker.write_text("")
+    assert SU.start_check_allowed({}, marker=str(marker))[0] is False
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert "distribution package" not in SU.start_check_allowed({}, marker=str(marker))[1]
+
+
+def test_a_distribution_install_is_never_replaced_and_says_who_updates_it(tmp_path):
+    marker = tmp_path / "no-update-check"
+    pip = SU.detect_install(frozen=False, marker=str(marker))
+    assert pip.distribution is False and SU.PIP_HINT in pip.why_not()
+    marker.write_text("")
+    distro = SU.detect_install(frozen=False, marker=str(marker))
+    assert distro.distribution is True and not distro.frozen
+    assert not distro.can_download and not distro.can_self_replace
+    assert "package manager" in distro.why_not() and SU.PIP_HINT not in distro.why_not()
+    # a frozen binary is never a "distribution" install, whatever /etc says
+    frozen = SU.detect_install(frozen=True, executable=sys.executable, bundle_dir=None,
+                               platform="linux", machine="x86_64", marker=str(marker))
+    assert frozen.distribution is False

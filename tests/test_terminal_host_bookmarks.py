@@ -297,6 +297,11 @@ def win(_window, monkeypatch):
     yield _window
     for term in list(_window._terminal_panes):
         _window._close_terminal_pane(term)
+    # The test's bookmarks go with it: they stayed in the bookmarks file, and
+    # a later window listed "agent box" in its Bookmarks menu
+    # (test_i18n_coverage then failed on its English text).
+    mgr._root.clear()
+    mgr.save()
     pump()
 
 
@@ -572,8 +577,12 @@ def test_edge_e2e_a_shell_that_does_not_start_gives_the_connection_back(
     _click_sidebar(win, "no shell")
     assert _wait(lambda: len(win._terminal_panes) == before + 1)
     term = win._terminal_panes[-1]
-    assert not term.is_running and not term.holds_session
-    assert fake.released == 1  # nothing uses the session: the connect's reference is back
+    # (the shell opens in the background - N4-H2 - and its failure follows)
+    assert _wait(lambda: not term.is_running)
+    assert not term.holds_session
+    assert _wait(lambda: fake.released == 1)  # nothing uses the session: the reference is back
+    pump(0.2)
+    assert fake.released == 1
 
 
 def test_sad_markup_in_a_host_is_not_shown_as_rich_text(home) -> None:

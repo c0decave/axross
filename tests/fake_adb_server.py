@@ -153,8 +153,42 @@ class FakeAdbServer:
         elif service == b"sync:":
             self._okay(conn)
             self._sync(conn, phone)
+        elif service.startswith(b"localabstract:"):
+            handler = phone.abstract.get(service[14:].decode(errors="replace"))
+            if handler is None:
+                self._fail(conn, "closed")  # as adb: nothing listens there
+                return
+            self._okay(conn)
+            self._abstract(conn, handler)
         else:
             self._fail(conn, "unknown service")
+
+    def _abstract(self, conn: socket.socket, handler) -> None:
+        """Relay a ``localabstract:`` stream: the raw socket to the phone's
+        handler (tests.fake_adbd.AbstractConn), until either side closes."""
+        from tests.fake_adbd import AbstractConn
+
+        def close() -> None:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        pipe = AbstractConn(lambda data: self._send(conn, data), close)
+        worker = threading.Thread(target=handler, args=(pipe,), daemon=True)
+        worker.start()
+        conn.settimeout(None)
+        while not pipe.closed:
+            try:
+                chunk = conn.recv(64 * 1024)
+            except OSError:
+                break
+            if not chunk:
+                break
+            pipe.feed(chunk)
+        pipe.closed = True
+        pipe.feed_eof()
+        worker.join(5)
 
     def _stream_send(self, conn):
         """A FakeAdbd send() that writes the payload of WRTE raw and ends

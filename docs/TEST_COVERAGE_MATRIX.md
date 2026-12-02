@@ -5,9 +5,9 @@ refresh it with the commands under *How to refresh*.
 
 ## Summary
 
-- Main features: **76** (in 10 groups)
-- Features with at least one end-to-end test: **76**; with one that runs on the host (not only in the lab): **72**
-- Features whose tests include happy, sad and edge cases: **76**
+- Main features: **85** (in 10 groups)
+- Features with at least one end-to-end test: **85**; with one that runs on the host (not only in the lab): **82**
+- Features whose tests include happy, sad and edge cases: **85**
 - Measured code (`core/`, `ui/`, `resources/extensions/`, `main.py`): 101911 statements, line coverage **88.8 %**, 30650 branches, branch coverage **81.5 %**
 
 Command that produced the coverage data:
@@ -31,6 +31,8 @@ Test files that failed in that run (their coverage still counts up to the failur
 - `tests/test_watch_local_snapshot.py`
 
 Eight test files failed only under coverage and four parallel runs and passed alone afterwards (timing): downloads_are_spooled, extensions_discover_cost, startup_watchdog_e2e, transfer_parallel, transfer_walk_off_gui_thread, viewer_file_actions, watch_local_snapshot; test_ldap_malformed_ber failed on its own and was corrected (exists() raises on an undecodable answer); test_coverage_matrix_script failed because this matrix was stale.
+
+Measured later, each on the test files that import its modules (2026-11-26, branch coverage, one run per test file, combined): `messages`, `android` and `findability`; the summary's statement and coverage totals are still those of the run above. `tests/test_messages_heartbeat.py` and `tests/test_messages_review.py` missed a GUI-turn budget under coverage (timing) and pass without it.
 
 What the numbers do not include: tests that need the podman lab (`tests/docker`), live LLM servers or extra hardware skip themselves in a host run, so the backend families are measured by their host tests only (scripted servers, mocks). The e2e column still names a lab test where one exists (kind `lab`). Code that runs in a child process (the agent worker in its sandbox, a script run by the Scripts dock or the scheduler) is not measured, and `models/` and `security/` are outside the measured roots.
 
@@ -68,6 +70,8 @@ Lines / branches: coverage of the feature's main modules together. Tests: test f
 | PJL printer FS / SLP discovery (`backend-printer`) | 3 | 82.1 % | 76.8 % | 13 | 35 / 19 / 6 | `fake-server` |
 | WinRM / WMI (`backend-windows`) | 2 | 89.4 % | 81.0 % | 17 | 99 / 62 / 46 | `fake-server` |
 | ADB / MTP (`backend-mobile`) | 2 | 81.5 % | 80.0 % | 14 | 110 / 62 / 78 | `backend` |
+| Messages: SMS, MMS and contacts of a phone over ADB (companion app) and Bluetooth (MAP / PBAP) (`messages`) | 11 | 80.7 % | 65.1 % | 6 | 67 / 65 / 26 | `fake-server`, `ui` |
+| Android: the Android Devices window, fastboot (flash, unlock), Install on, the pane's phone switch, fast ADB over a USB cable (`android`) | 11 | 84.8 % | 72.2 % | 10 | 126 / 29 / 2 | `backend`, `ui` |
 | RamFS volatile workspace (`backend-ramfs`) | 3 | 91.4 % | 81.9 % | 58 | 453 / 352 / 363 | `ui` |
 
 ### Panes & layout
@@ -123,6 +127,8 @@ Lines / branches: coverage of the feature's main modules together. Tests: test f
 |---|---:|---:|---:|---:|---|---|
 | Tabbed text editor (`text-editor`) | 6 | 93.5 % | 85.1 % | 37 | 300 / 243 / 215 | `ui` |
 | Hex editor (`hex-editor`) | 1 | 97.1 % | 85.3 % | 10 | 49 / 33 / 32 | `ui` |
+| SQLite browser (tables, rows, schema, SQL editor; read and write) (`sqlite-browser`) | 9 | 92.3 % | 81.8 % | 12 | 110 / 62 / 40 | `backend`, `process`, `ui` |
+| Every file type opens alike on every backend (one dispatch, private copies, the font preview, safe HTML, dragging a remote file out) (`open-dispatch`) | 6 | 90.5 % | 78.2 % | 4 | 31 / 10 / 8 | `ui` |
 | Image / PDF / video viewer (`media-viewer`) | 5 | 93.5 % | 82.8 % | 23 | 144 / 107 / 107 | `ui` |
 | Markdown viewer and the editor's Markdown preview (`markdown-viewer`) | 2 | 88.5 % | 72.4 % | 1 | 7 / 3 / 2 | `ui` |
 | Media Player extension (`media-player`) | 3 | 94.5 % | 87.4 % | 40 | 295 / 153 / 217 | `ui` |
@@ -173,6 +179,7 @@ Lines / branches: coverage of the feature's main modules together. Tests: test f
 | Logging per area: Settings > Logging, repeat collapse, Log dock area filter (`logging`) | 3 | 97.9 % | 94.4 % | 6 | 39 / 20 / 28 | `ui` |
 | Settings dialog, themes, toolbar, icon colours, language, shortcuts (`settings-appearance`) | 7 | 97.2 % | 90.4 % | 59 | 434 / 227 / 261 | `ui` |
 | Features and Third-Party Software (`help`) | 4 | 93.4 % | 87.4 % | 12 | 90 / 77 / 56 | `ui` |
+| Every feature easy to find: the command palette (Ctrl+K), menus in sections with tooltips, switched-off extensions offered, What's New (`findability`) | 7 | 90.5 % | 76.1 % | 1 | 22 / 4 / 2 | `ui` |
 
 ## End-to-end tests per feature
 
@@ -241,6 +248,20 @@ Lines / branches: coverage of the feature's main modules together. Tests: test f
 - `backend-mobile`:
   - `tests/test_mtp_confined.py::test_happy_the_device_is_read_and_written` (backend)
   - `tests/test_remove_matrix.py::test_happy_e2e_a_symlink_to_a_folder_is_deleted_as_the_pane_deletes_it` (backend)
+- `messages`:
+  - `tests/test_messages_core.py::test_happy_two_phones_at_once_over_tcp_share_nothing` (fake-server)
+  - `tests/test_messages_protocol_fixtures.py::test_happy_the_client_takes_part_in_the_fixture_sessions` (fake-server)
+  - `tests/test_messages_window.py::test_happy_one_window_per_phone_two_phones_at_once` (ui)
+  - `tests/test_messages_heartbeat.py::test_edge_a_conversation_of_100000_messages_is_read_as_far_as_it_is_scrolled` (ui)
+  - `tests/test_messages_bluetooth.py::test_happy_two_phones_at_once_share_nothing` (fake-server)
+  - `tests/test_messages_review.py::test_happy_h2_the_window_asks_the_phone_after_a_lost_answer` (ui)
+  - `tests/test_messages_heartbeat.py::test_edge_camera_photos_and_mms_pictures_are_decoded_off_the_gui_thread` (ui)
+- `android`:
+  - `tests/test_fastboot_window.py::test_the_window_lists_every_phone_and_reads_the_one_chosen` (ui)
+  - `tests/test_fastboot_window.py::test_flash_a_boot_image_into_the_chosen_slot` (ui)
+  - `tests/test_apk_install.py::test_install_reaches_pm_install_on_the_chosen_phone_only` (ui)
+  - `tests/test_adb_pane_switch.py::test_happy_choosing_a_phone_switches_the_pane_and_gives_the_old_one_back` (ui)
+  - `tests/test_adb_round_trips.py::test_happy_a_folder_of_small_files_goes_in_batches` (backend)
 - `backend-ramfs`:
   - `tests/test_pane_cut_paste.py::test_happy_e2e_cut_and_paste_across_backends_into_ramfs` (ui)
 - `file-pane`:
@@ -318,6 +339,19 @@ Lines / branches: coverage of the feature's main modules together. Tests: test f
 - `hex-editor`:
   - `tests/test_hex_paint_static_text.py::test_e2e_the_hex_dialog_scrolls_and_edits_and_looks_as_before` (ui)
   - `tests/test_hex_editor_matrix.py::test_happy_e2e_type_hex_and_ascii_then_save_writes_the_file` (ui)
+- `sqlite-browser`:
+  - `tests/test_sqlite_browser_window.py::test_happy_edits_wait_are_listed_and_commit_writes_them_with_a_backup` (ui)
+  - `tests/test_sqlite_browser_window.py::test_happy_commit_writes_the_copy_back` (ui)
+  - `tests/test_sqlite_browser_window.py::test_happy_a_double_click_opens_what_starts_with_the_sqlite_header` (ui)
+  - `tests/test_sqlite_browser_heartbeat.py::test_the_window_answers_while_a_2_gb_view_is_opened_counted_sorted_and_stopped` (ui)
+  - `tests/test_sqlite_browser_hostile.py::test_sad_a_chain_of_views_long_enough_to_crash_sqlite_is_not_opened` (process)
+  - `tests/test_sqlite_transfer.py::test_happy_the_dump_rebuilds_the_database` (backend)
+- `open-dispatch`:
+  - `tests/test_open_matrix.py::test_happy_every_type_opens_alike_on_every_backend` (ui)
+  - `tests/test_remote_open.py::test_happy_a_remote_png_opens_in_the_image_viewer_from_a_private_copy` (ui)
+  - `tests/test_remote_open_viewers.py::test_happy_a_remote_font_opens_in_the_font_preview_and_its_copy_goes` (ui)
+  - `tests/test_remote_open_viewers.py::test_happy_html_opens_as_text_and_open_with_renders_it_loading_nothing` (ui)
+  - `tests/test_remote_open_viewers.py::test_happy_a_remote_drag_hands_over_the_local_copy_once_it_is_there` (ui)
 - `media-viewer`:
   - `tests/test_media_viewer_e2e.py::test_e2e_view_media_recursive_overview_viewer_slideshow_escape` (ui)
 - `markdown-viewer`:
@@ -388,6 +422,10 @@ Lines / branches: coverage of the feature's main modules together. Tests: test f
 - `help`:
   - `tests/test_features_overview.py::test_e2e_help_menu_opens_features` (ui)
   - `tests/test_third_party_dialog.py::test_happy_e2e_from_the_help_menu_filter_and_click_a_link` (ui)
+- `findability`:
+  - `tests/test_findability.py::test_happy_ctrl_k_opens_the_palette_and_the_keyboard_runs_a_command` (ui)
+  - `tests/test_findability.py::test_happy_off_extensions_are_offered_and_choosing_one_asks` (ui)
+  - `tests/test_findability.py::test_happy_show_me_highlights_the_entry` (ui)
 
 ## Gaps: main modules under 60 % branch coverage
 
@@ -395,15 +433,20 @@ Sorted by uncovered branches - the order in which closing them helps most.
 
 | Module | Feature | Statements | Lines | Branches | Uncovered branches |
 |---|---|---:|---:|---:|---:|
+| `ui/messages_window.py` | `messages` | 1759 | 70.9 % | 50.2 % | 266 |
+| `ui/messages_views.py` | `messages` | 728 | 80.6 % | 59.0 % | 87 |
 | `core/inspect.py` | `multi-system` | 225 | 74.2 % | 50.9 % | 53 |
 | `core/dashboard.py` | `multi-system` | 230 | 67.0 % | 42.1 % | 44 |
 | `core/telnet_cisco.py` | `backend-legacy` | 200 | 38.0 % | 17.3 % | 43 |
 | `core/agent_worker.py` | `agent` | 166 | 17.5 % | 2.6 % | 37 |
 | `core/redis_fs_client.py` | `backend-db` | 196 | 56.6 % | 43.1 % | 33 |
+| `core/exif_thumbnail.py` | `android` | 126 | 69.0 % | 54.2 % | 33 |
 | `core/conn_health.py` | `connections` | 219 | 81.3 % | 55.7 % | 31 |
 | `core/ui_helpers.py` | `scripting` | 200 | 38.5 % | 44.4 % | 30 |
 | `core/mongo_fs_client.py` | `backend-db` | 163 | 70.6 % | 58.9 % | 23 |
+| `ui/extension_offers.py` | `findability` | 120 | 79.2 % | 59.1 % | 18 |
 | `core/postgres_fs_client.py` | `backend-db` | 166 | 75.3 % | 59.5 % | 17 |
+| `core/messages_transport.py` | `messages` | 106 | 66.0 % | 27.3 % | 16 |
 | `core/snmp_helpers.py` | `multi-system` | 87 | 72.4 % | 53.6 % | 13 |
 | `resources/scripts/profile_audit.py` | `bundled-scripts` | 19 | 21.1 % | 0.0 % | 12 |
 | `resources/scripts/bookmark_audit.py` | `bundled-scripts` | 34 | 14.7 % | 0.0 % | 10 |
@@ -422,6 +465,7 @@ Sorted by uncovered branches - the order in which closing them helps most.
 | `resources/scripts/lab_smoke.py` | `bundled-scripts` | 22 | 9.1 % | 0.0 % | 2 |
 | `resources/scripts/encrypted_stream.py` | `bundled-scripts` | 14 | 85.7 % | 50.0 % | 2 |
 | `resources/scripts/bookmarks_export.py` | `bundled-scripts` | 26 | 69.2 % | 50.0 % | 2 |
+| `core/messages_settings.py` | `messages` | 22 | 90.9 % | 50.0 % | 2 |
 | `resources/scripts/ramfs_decrypt.py` | `bundled-scripts` | 11 | 100.0 % | 50.0 % | 1 |
 | `resources/scripts/atomic_replace.py` | `bundled-scripts` | 8 | 87.5 % | 50.0 % | 1 |
 
@@ -495,6 +539,28 @@ Sorted by uncovered branches - the order in which closing them helps most.
 | `core/wmi_client.py` | `backend-windows` | 292 | 83.9 % | 77.3 % |
 | `core/adb_client.py` | `backend-mobile` | 433 | 77.4 % | 77.8 % |
 | `core/mtp_client.py` | `backend-mobile` | 205 | 90.2 % | 84.6 % |
+| `core/messages_model.py` | `messages` | 591 | 88.8 % | 78.4 % |
+| `core/messages_transport.py` | `messages` | 106 | 66.0 % | 27.3 % |
+| `core/messages_protocol.py` | `messages` | 450 | 86.7 % | 74.2 % |
+| `core/messages_adb.py` | `messages` | 646 | 85.1 % | 68.3 % |
+| `core/messages_companion.py` | `messages` | 348 | 82.8 % | 70.2 % |
+| `core/messages_bluetooth.py` | `messages` | 1197 | 86.3 % | 78.0 % |
+| `core/messages_settings.py` | `messages` | 22 | 90.9 % | 50.0 % |
+| `core/adb_stream.py` | `messages` | 242 | 81.4 % | 62.2 % |
+| `ui/messages_window.py` | `messages` | 1759 | 70.9 % | 50.2 % |
+| `ui/messages_views.py` | `messages` | 728 | 80.6 % | 59.0 % |
+| `ui/messages_compose.py` | `messages` | 149 | 84.6 % | 60.0 % |
+| `core/adb_wire.py` | `android` | 883 | 77.6 % | 65.8 % |
+| `core/exif_thumbnail.py` | `android` | 126 | 69.0 % | 54.2 % |
+| `core/fastboot.py` | `android` | 578 | 89.1 % | 84.6 % |
+| `ui/adb_device_chooser.py` | `android` | 60 | 93.3 % | 80.0 % |
+| `ui/adb_pane_switch.py` | `android` | 234 | 82.5 % | 71.7 % |
+| `ui/android_boot.py` | `android` | 103 | 95.1 % | 71.9 % |
+| `ui/android_hub.py` | `android` | 410 | 86.3 % | 75.9 % |
+| `ui/android_menu.py` | `android` | 69 | 73.9 % | 75.0 % |
+| `ui/apk_install.py` | `android` | 381 | 86.6 % | 73.8 % |
+| `ui/fastboot_panel.py` | `android` | 742 | 89.6 % | 72.6 % |
+| `ui/logcat_search.py` | `android` | 111 | 90.1 % | 66.7 % |
 | `core/ram_fs.py` | `backend-ramfs` | 339 | 94.4 % | 85.6 % |
 | `core/ramfs_settings.py` | `backend-ramfs` | 57 | 91.2 % | 92.9 % |
 | `core/tmpfs_detect.py` | `backend-ramfs` | 82 | 79.3 % | 64.7 % |
@@ -594,6 +660,21 @@ Sorted by uncovered branches - the order in which closing them helps most.
 | `core/open_limits.py` | `text-editor` | 58 | 89.7 % | 100.0 % |
 | `ui/viewer_file_actions.py` | `text-editor` | 115 | 93.9 % | 83.3 % |
 | `ui/hex_editor.py` | `hex-editor` | 581 | 97.1 % | 85.3 % |
+| `core/sqlite_browser.py` | `sqlite-browser` | 1452 | 92.6 % | 88.9 % |
+| `core/sqlite_worker.py` | `sqlite-browser` | 174 | 98.3 % | 93.5 % |
+| `core/sqlite_remote.py` | `sqlite-browser` | 266 | 88.0 % | 84.7 % |
+| `core/sqlite_transfer.py` | `sqlite-browser` | 478 | 96.0 % | 92.5 % |
+| `core/sqlite_settings.py` | `sqlite-browser` | 32 | 100.0 % | 100.0 % |
+| `ui/sqlite_browser.py` | `sqlite-browser` | 1313 | 88.3 % | 73.4 % |
+| `ui/sqlite_grid.py` | `sqlite-browser` | 829 | 90.6 % | 65.2 % |
+| `ui/sqlite_dialogs.py` | `sqlite-browser` | 757 | 96.4 % | 84.8 % |
+| `ui/sqlite_sql.py` | `sqlite-browser` | 343 | 95.0 % | 90.9 % |
+| `core/open_dispatch.py` | `open-dispatch` | 107 | 98.1 % | 97.2 % |
+| `core/remote_open.py` | `open-dispatch` | 97 | 94.8 % | 90.9 % |
+| `ui/remote_fetch.py` | `open-dispatch` | 130 | 83.1 % | 56.7 % |
+| `ui/remote_drag.py` | `open-dispatch` | 86 | 86.0 % | 69.2 % |
+| `ui/font_viewer.py` | `open-dispatch` | 135 | 93.3 % | 82.4 % |
+| `ui/html_safe_view.py` | `open-dispatch` | 68 | 86.8 % | 50.0 % |
 | `ui/image_viewer.py` | `media-viewer` | 202 | 95.5 % | 71.9 % |
 | `ui/media_viewer.py` | `media-viewer` | 1145 | 92.9 % | 81.8 % |
 | `ui/viewer_window.py` | `media-viewer` | 229 | 96.9 % | 87.2 % |
@@ -753,6 +834,13 @@ Sorted by uncovered branches - the order in which closing them helps most.
 | `ui/features_dialog.py` | `help` | 273 | 92.3 % | 82.7 % |
 | `core/third_party.py` | `help` | 376 | 92.0 % | 89.0 % |
 | `ui/third_party_dialog.py` | `help` | 139 | 98.6 % | 85.0 % |
+| `core/whats_new.py` | `findability` | 44 | 95.5 % | 75.0 % |
+| `ui/command_palette.py` | `findability` | 363 | 91.7 % | 80.6 % |
+| `ui/extension_offers.py` | `findability` | 120 | 79.2 % | 59.1 % |
+| `ui/menu_layout.py` | `findability` | 69 | 95.7 % | 78.1 % |
+| `ui/menu_tips.py` | `findability` | 39 | 97.4 % | 93.8 % |
+| `ui/pane_hints.py` | `findability` | 146 | 92.5 % | 81.2 % |
+| `ui/whats_new.py` | `findability` | 129 | 89.1 % | 68.8 % |
 | `core/__init__.py` | infrastructure: package marker | 0 | 100.0 % | 100.0 % |
 | `ui/__init__.py` | infrastructure: package marker | 2 | 100.0 % | 100.0 % |
 | `resources/extensions/__init__.py` | infrastructure: package marker | 0 | 100.0 % | 100.0 % |

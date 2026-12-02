@@ -345,6 +345,7 @@ def test_happy_ticked_box_saves_without_a_question(window, connect_dialog, monke
 
     stored: dict[str, str] = {}
     monkeypatch.setattr(credentials, "is_keyring_available", lambda: True)
+    monkeypatch.setattr(credentials, "keyring_known_unusable", lambda: False)
     monkeypatch.setattr(credentials, "get_password", lambda name: stored.get(name))
     monkeypatch.setattr(credentials, "store_password",
                         lambda name, pw: stored.__setitem__(name, pw) or True)

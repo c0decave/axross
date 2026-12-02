@@ -47,6 +47,7 @@ def test_example_modules_compile(tmp_path: Path) -> None:
 
 
 def test_local_scripting_examples_run(tmp_path: Path) -> None:
+    pytest.importorskip("requests")      # network_diagnostics asks for the webdav extra's requests
     results = {
         "local_file_workflows": local_file_workflows.run(tmp_path / "files"),
         "script_store": script_store.run(tmp_path / "store"),

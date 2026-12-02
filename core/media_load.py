@@ -43,6 +43,7 @@ from __future__ import annotations
 import os
 import stat
 import threading
+import time
 from dataclasses import dataclass
 
 from core import file_analysis as FA
@@ -293,6 +294,10 @@ def thumbnail(backend, item: MediaItem, *, cancel: threading.Event, edge: int = 
     _require_allowed()
     if item.kind == IMAGE:
         local = FA.is_local_backend(backend)
+        if not local:
+            embedded = _embedded_thumbnail(backend, item, cancel=cancel, edge=edge)
+            if embedded is not None:
+                return embedded
         f = fetch(backend, item, cancel=cancel, limit=None if local else _image_limit())
         try:
             result = P.thumbnail(
@@ -321,6 +326,75 @@ def thumbnail(backend, item: MediaItem, *, cancel: threading.Event, edge: int = 
     if item.kind == VIDEO:
         return _video_frame(backend, item, cancel=cancel, edge=edge)
     raise MediaUnavailable("no preview for this file")
+
+
+#: Seconds the head of a remote picture may take (its EXIF thumbnail).
+HEAD_TIMEOUT = 30.0
+_JPEG_NAMES = (".jpg", ".jpeg", ".jpe", ".jfif")
+
+
+def _embedded_thumbnail(backend, item: MediaItem, *, cancel: threading.Event, edge: int):
+    """The thumbnail of a remote JPEG from the one its camera embedded in
+    the EXIF block (core.exif_thumbnail): the first 68 KiB of the file
+    through the backend's ``read_head`` instead of the whole picture - a
+    grid of 200 phone pictures moved 700 MB over ADB. None (the caller
+    fetches the picture) where the backend reads no heads, the picture has
+    no embedded thumbnail or one smaller than *edge*, or anything fails;
+    MediaUnavailable when Cancel was pressed or the read timed out (the
+    whole picture would wait as long). The embedded JPEG is decoded as
+    every picture is (core.previews), turned as the picture."""
+    import shutil
+    import tempfile
+
+    from core import exif_thumbnail as X
+
+    read_head = getattr(backend, "read_head", None)
+    if not callable(read_head) or not item.name.lower().endswith(_JPEG_NAMES):
+        return None
+    box: dict = {}
+
+    def work() -> None:
+        try:
+            box["data"] = read_head(item.path, X.HEAD_BYTES)
+        except BaseException as exc:  # noqa: BLE001 - told below
+            box["error"] = exc
+
+    reader = threading.Thread(target=work, name="axross-exif-head", daemon=True)
+    reader.start()
+    deadline = time.monotonic() + HEAD_TIMEOUT
+    while reader.is_alive():
+        reader.join(0.1)
+        if cancel.is_set():
+            raise MediaUnavailable("cancelled")
+        if time.monotonic() >= deadline and reader.is_alive():
+            raise MediaUnavailable(f"timed out reading after {HEAD_TIMEOUT:.0f} s")
+    data = box.get("data")
+    if not isinstance(data, (bytes, bytearray)):
+        return None  # an error: the full read says what it is
+    found = X.embedded_jpeg(bytes(data))
+    if found is None:
+        return None
+    jpeg, orientation, (width, height) = found
+    if max(width, height) < min(edge, 2048):
+        return None  # too small for this grid: the picture itself
+    folder = tempfile.mkdtemp(prefix="axross-media-")
+    try:
+        path = os.path.join(folder, "embedded.jpg")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as out:
+            out.write(X.with_orientation(jpeg, orientation))
+        from core.local_fs import LocalFS
+
+        try:
+            result = P.thumbnail(LocalFS(), path, edge=edge, use_cache=False)
+        except (P.PreviewError, OSError):
+            return None
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    from PyQt6.QtGui import QImage
+
+    image = QImage.fromData(result.data, "PNG")
+    return None if image.isNull() else image
 
 
 def _video_frame(backend, item: MediaItem, *, cancel: threading.Event, edge: int):
@@ -382,9 +456,14 @@ def _video_frame(backend, item: MediaItem, *, cancel: threading.Event, edge: int
 
 
 def prepare(
-    backend, item: MediaItem, *, cancel: threading.Event, max_edge: int = VIEWER_EDGE
+    backend, item: MediaItem, *, cancel: threading.Event, max_edge: int = VIEWER_EDGE,
+    local_path: str | None = None,
 ) -> Prepared:
-    """Everything the viewer needs to show *item* without further I/O."""
+    """Everything the viewer needs to show *item* without further I/O.
+    *local_path*: a copy of a remote video fetched already (the pane's,
+    with progress, Cancel and a question past a size instead of the open
+    size limit: core.remote_open) - played from there, not copied again;
+    its owner removes it."""
     _require_allowed()
     if item.kind == IMAGE:
         local = FA.is_local_backend(backend)
@@ -427,7 +506,10 @@ def prepare(
         # A local video is streamed by the player, never read whole.
         local = FA.is_local_backend(backend)
         limit = None if local else open_limits.max_open_bytes()
-        f = fetch(backend, item, cancel=cancel, limit=limit)
+        if local_path:
+            f = LocalFile(local_path)  # (not ours to remove)
+        else:
+            f = fetch(backend, item, cancel=cancel, limit=limit)
         # Qt Multimedia's FFmpeg opens the file inside axross: a file that
         # crashes or hangs a probe in a child first is not handed to it.
         from core import media_gate

@@ -119,6 +119,46 @@ ENGINE_LABELS = {
 }
 log = logging.getLogger(__name__)
 
+
+@dataclasses.dataclass(frozen=True, order=True)
+class _FromKeyring:
+    """A token or secret still in the keyring under *name* (a renamed
+    server's): read when it is written or used - on the keyring worker or a
+    test's thread, never on the GUI thread."""
+
+    name: str
+
+    def __bool__(self) -> bool:
+        return True
+
+
+def _keyring(fn):
+    """*fn()* on the keyring worker (in order with the queued writes) when
+    called on a worker thread - the MCP test's; as it is elsewhere."""
+    import threading
+
+    if threading.current_thread() is threading.main_thread():
+        return fn()
+    from ui import background_task
+
+    return background_task.keyring_call(fn)
+
+
+def _token_value(value, bearer: bool = True) -> str:
+    """*value* as the token it stands for (read from the keyring if need be)."""
+    if isinstance(value, _FromKeyring):
+        return (_keyring(lambda: MC.get_token(value.name)) or "") if bearer else ""
+    return value or ""
+
+
+def _secret_value(var: str, value) -> str:
+    if isinstance(value, _FromKeyring):
+        return _keyring(lambda: MC.get_secret(value.name, var)) or ""
+    return value or ""
+
+#: The removal of one MCP server's image, at most (s).
+IMAGE_REMOVAL_TIMEOUT_S = 150.0
+
 CONFIRM_LABELS = {
     "always": "Every call asks (also in Auto)",
     "writes": "Tools the server marks read-only run without asking",
@@ -1824,7 +1864,10 @@ class _AgentSettingsForm:
             self.server_url_edit.setText(server.url)
             self.server_bearer_check.setChecked(server.bearer)
             self.server_trusted_check.setChecked(server.trusted)
-            self.server_token_edit.setText(self._tokens.get(server.name, ""))
+            typed_token = self._tokens.get(server.name, "")
+            # (a renamed server's token still in the keyring: not shown, kept)
+            self.server_token_edit.setText("" if isinstance(typed_token, _FromKeyring)
+                                           else typed_token)
             self.server_confirm_combo.setCurrentIndex(
                 max(0, self.server_confirm_combo.findData(server.confirm))
             )
@@ -1931,10 +1974,8 @@ class _AgentSettingsForm:
             return
         name = server.name
         env = dict(server.env)
-        secrets = {var: self._secrets.get((name, var)) or MC.get_secret(name, var)
-                   for var in server.secret_env}
-        secrets = {k: v for k, v in secrets.items() if v}
-        missing = tuple(v for v in server.secret_env if v not in secrets)
+        typed = {var: self._secrets.get((name, var)) for var in server.secret_env}
+        secret_env = tuple(server.secret_env)
         taken = {s.name for s in self.settings.mcp_servers if s is not server}
         opener, inbox = self._mcp_opener, self._inbox
         self._containing = True
@@ -1945,6 +1986,11 @@ class _AgentSettingsForm:
         def run() -> None:
             from core import mcp_install as I
 
+            # (the stored secrets read here, on this worker - not the GUI thread)
+            secrets = {var: typed.get(var) or _keyring(lambda var=var: MC.get_secret(name, var))
+                       for var in secret_env}
+            secrets = {k: v for k, v in secrets.items() if v}
+            missing = tuple(v for v in secret_env if v not in secrets)
             try:
                 config = I.install_plan(
                     plan, name=name, env=env, secrets=secrets, missing=missing,
@@ -2001,7 +2047,7 @@ class _AgentSettingsForm:
             # The token lives under the name: it moves along, nothing stays behind.
             token = self._tokens.pop(old_name, None)
             if token is None and server.bearer:
-                token = MC.get_token(old_name)
+                token = _FromKeyring(old_name)  # (read when it is written: not here)
             if token:
                 self._tokens[server.name] = token
             held = any(
@@ -2013,7 +2059,7 @@ class _AgentSettingsForm:
             for var in server.secret_env:
                 value = self._secrets.pop((old_name, var), None)
                 if value is None:
-                    value = MC.get_secret(old_name, var)
+                    value = _FromKeyring(old_name)  # (read when it is written: not here)
                 if value:
                     self._secrets[(server.name, var)] = value
                 if not held:
@@ -2108,10 +2154,10 @@ class _AgentSettingsForm:
                 tr("Test failed: needs {what}").format(what=", ".join(problems))
             )
             return
-        token = self._tokens.get(server.name) or (
-            MC.get_token(server.name) if server.bearer else ""
-        )
-        secrets = self._secret_values(server)
+        # (the stored token and secrets read on the test's thread, not here)
+        typed_token = self._tokens.get(server.name) or _FromKeyring(server.name)
+        typed_secrets = {var: self._secrets.get((server.name, var)) or _FromKeyring(server.name)
+                         for var in server.secret_env}
         self.server_test_label.setText(tr("Connecting…"))
 
         settings = self.settings
@@ -2121,6 +2167,9 @@ class _AgentSettingsForm:
 
         def run() -> None:
             try:
+                token = _token_value(typed_token, server.bearer)
+                secrets = {var: v for var, v in ((var, _secret_value(var, value))
+                                                 for var, value in typed_secrets.items()) if v}
                 # The same sandbox the tabs start it in - a test is a real start.
                 extra = {"secrets": secrets} if server.secret_env else {}
                 client = MC.McpClient(server, token=token, wrap=settings.mcp_wrap(server),
@@ -2143,12 +2192,12 @@ class _AgentSettingsForm:
             self.server_test_label.setToolTip(tools)
 
     def _secret_values(self, server: MC.McpServerConfig) -> dict:
-        """The secrets of *server*: typed here (not yet saved) or the keyring's."""
+        """The secrets of *server*: typed here (not yet saved) or the
+        keyring's. Reads the keyring: call it off the GUI thread."""
         out = {}
         for var in server.secret_env:
-            value = self._secrets.get((server.name, var))
-            if value is None:
-                value = MC.get_secret(server.name, var)
+            value = _secret_value(var, self._secrets.get((server.name, var))
+                                  or _FromKeyring(server.name))
             if value:
                 out[var] = value
         return out
@@ -2497,24 +2546,49 @@ class _AgentSettingsForm:
         return list(dict.fromkeys(out))
 
     def _remove_uninstalled_images(self) -> None:
-        """The images of the servers uninstalled here (now saved), by ID."""
+        """The images of the servers uninstalled here (now saved), by ID -
+        in the background: podman image rm takes up to 120 s a server, and
+        the wait held every key and click (release review 0.15.186, N5-H1).
+        The settings are saved already; what was not removed is said when
+        it is known, also after this window has closed."""
+        from PyQt6 import sip
+
         from core.mcp_install import uninstall
-        from ui.off_gui import run_off_gui
+        from ui import background_task
 
         servers, others = list(self._uninstalls), self.settings.mcp_servers
+        self._uninstalls = []
+        if not servers:
+            self.uninstall_messages = []
+            return
 
         def remove_all() -> list:
-            # podman image rm per server (up to 120 s each): off the GUI thread.
             return [(server, *uninstall(server, others=others)) for server in servers]
 
-        done, kept = [], []
-        for server, ok, message in run_off_gui(remove_all, text=tr("Removing images…")):
-            (done if ok else kept).append(f"{server.name}: {message}" if message else server.name)
-        self._uninstalls = []
-        self.uninstall_messages = done + kept
-        if kept:
-            QMessageBox.warning(self, tr("Agent Settings"),
-                                tr("Not every image was removed:") + "\n" + "\n".join(kept))
+        def owner():
+            return None if sip.isdeleted(self) else self
+
+        def removed(results) -> None:
+            done, kept = [], []
+            for server, ok, message in results:
+                (done if ok else kept).append(f"{server.name}: {message}" if message
+                                              else server.name)
+            if owner() is not None:
+                self.uninstall_messages = done + kept
+            if kept:
+                QMessageBox.warning(owner(), tr("Agent Settings"),
+                                    tr("Not every image was removed:") + "\n" + "\n".join(kept))
+
+        def failed(exc: BaseException) -> None:
+            QMessageBox.warning(owner(), tr("Agent Settings"),
+                                tr("The images could not be removed: {error}").format(error=exc))
+
+        # (no owner: it ends and is said even when this window has closed; a
+        # removal under way is not taken back - its Cancel hides the note)
+        background_task.start(
+            None, remove_all, removed, failed=failed, write=True,
+            timeout=IMAGE_REMOVAL_TIMEOUT_S * len(servers), text=tr("Removing images…"),
+            title=tr("Agent Settings"))
 
     def _general_values(self) -> dict:
         """The General / Access / default-sandbox choices as the tabs show them."""
@@ -2552,26 +2626,42 @@ class _AgentSettingsForm:
                 self, tr("Agent Settings"), tr("The settings could not be saved:") + f"\n{exc}"
             )
             return False
-        for name, token in self._tokens.items():
-            try:
-                MC.set_token(name, token)
-            except Exception as exc:  # noqa: BLE001 - no keyring: say so, the rest is saved
-                QMessageBox.warning(
-                    self,
-                    tr("Agent Settings"),
-                    tr("The token of {name} could not be stored in the keyring:").format(name=name)
-                    + f"\n{exc}",
-                )
+        # The tokens and secrets go to the keyring on its worker, in order
+        # (never on the GUI thread: a locked keyring held the window); what
+        # could not be stored is said - the settings themselves are saved.
+        tokens, secrets = dict(self._tokens), dict(self._secrets)
+        bearers = {srv.name: srv.bearer for srv in s.mcp_servers}
         self._tokens.clear()
-        for (name, var), value in self._secrets.items():
-            try:
-                MC.set_secret(name, var, value)
-            except Exception as exc:  # noqa: BLE001 - no keyring: say so, the rest is saved
-                QMessageBox.warning(
-                    self, tr("Agent Settings"),
-                    tr("The secret {var} of {name} could not be stored in the keyring:").format(
-                        var=var, name=name) + f"\n{exc}")
         self._secrets.clear()
+
+        def write() -> list[str]:
+            problems: list[str] = []
+            for name, token in tokens.items():
+                try:
+                    MC.set_token(name, _token_value(token, bearers.get(name, True)))
+                except Exception as exc:  # noqa: BLE001 - no keyring: say so, the rest is saved
+                    problems.append(tr("The token of {name} could not be stored in the "
+                                       "keyring:").format(name=name) + f"\n{exc}")
+            for (name, var), value in secrets.items():
+                try:
+                    MC.set_secret(name, var, _secret_value(var, value))
+                except Exception as exc:  # noqa: BLE001 - no keyring: say so, the rest is saved
+                    problems.append(tr("The secret {var} of {name} could not be stored in the "
+                                       "keyring:").format(var=var, name=name) + f"\n{exc}")
+            return problems
+
+        def said(problems: list[str]) -> None:
+            for text in problems:
+                QMessageBox.warning(self, tr("Agent Settings"), text)
+
+        if tokens or secrets:
+            from ui import background_task
+
+            background_task.keyring_task(
+                self, write, said, write=True,
+                failed=lambda exc: said([str(exc)]),
+                text=tr("Saving the MCP servers' secrets in the keyring…"),
+                title=tr("Agent Settings"))
         self._remove_uninstalled_images()
         self._save_sessions()
         self.saved.emit()

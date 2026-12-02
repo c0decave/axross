@@ -69,6 +69,11 @@ class EncryptExistingCiphertextTest(unittest.TestCase):
             "ui.file_pane.QMessageBox.critical"
         ) as critical:
             self.pane._encrypt_selected_file(self.item("notes.txt"))
+            # (the check, then the read, the key derivation and the write run in
+            # the background since N5-H1: waited for inside the mocks)
+            from tests.bg_wait import wait_background
+
+            assert wait_background(30)
         critical.assert_not_called()
         return question
 

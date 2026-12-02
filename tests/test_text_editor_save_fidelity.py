@@ -28,6 +28,18 @@ from core.local_fs import LocalFS  # noqa: E402
 APP = QApplication.instance() or QApplication([])
 
 
+def _until_saved(dlg, seconds: float = 10.0) -> None:
+    """The dialog's Save has ended (it runs in the background, N5-H1)."""
+    import time
+
+    end = time.monotonic() + seconds
+    while dlg._saving and time.monotonic() < end:
+        APP.processEvents()
+        time.sleep(0.005)
+    assert not dlg._saving, "the save did not end"
+    APP.processEvents()
+
+
 def _edit_and_save(path: Path, typed: str = "Z", click: bool = True) -> bytes:
     """Open *path*, type *typed* at the very end, click Save.
 
@@ -46,6 +58,8 @@ def _edit_and_save(path: Path, typed: str = "Z", click: bool = True) -> bytes:
             dlg._btn_save.click()
         else:
             dlg._save_file()
+        # (the check and the write run in the background: waited for here)
+        _until_saved(dlg)
         return path.read_bytes()
     finally:
         dlg._modified = False
@@ -135,6 +149,7 @@ def test_sad_declining_a_changed_file_still_writes_nothing(tmp_path):
             "ui.text_editor.QMessageBox.question", return_value=QMessageBox.StandardButton.No
         ):
             dlg._btn_save.click()
+            _until_saved(dlg)  # (the question comes after the check, in the background)
         assert path.read_bytes() == b"changed elsewhere\r\n"
     finally:
         dlg._modified = False

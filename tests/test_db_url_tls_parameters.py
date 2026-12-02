@@ -113,9 +113,11 @@ def test_happy_mongo_tls_options_reach_the_driver(mongo):
             host="",
             port=0,
         )
-    kw = captured["kw"]
+    # (pymongo before 4.11 - Debian 13 has 4.10 - lower-cases the option names of parse_uri; MongoClient
+    # takes them in any case)
+    kw = {key.lower(): value for key, value in captured["kw"].items()}
     assert kw["tls"] is True
-    assert kw["authSource"] == "admin"
+    assert kw["authsource"] == "admin"
     assert kw["host"] == "db.example.invalid" and kw["username"] == "alice"
 
 

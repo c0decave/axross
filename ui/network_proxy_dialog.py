@@ -342,29 +342,45 @@ class _ProxyForm:
         # The field reads "(unchanged)": left empty, the password stays what
         # it was - typed for this session, or in the keyring.
         typed = self._typed_password()
-        if defaults.store_password:
-            # Moving to the keyring takes a password typed for this session along.
-            password = typed or proxy_settings.session_password()
-            proxy_settings.set_session_password("")
-            if password and not proxy_settings.set_password(password):
+        from ui import background_task
+
+        def keyring_said(ok: bool) -> None:
+            if not ok:
                 QMessageBox.warning(
                     self,
                     tr("Keyring Error"),
                     tr("Could not save the proxy password to the keyring."),
                 )
-                return False
+
+        if defaults.store_password:
+            # Moving to the keyring takes a password typed for this session along.
+            password = typed or proxy_settings.session_password()
+            proxy_settings.set_session_password("")
+            if password:
+                # (written on the keyring worker, in order: a connect after
+                # it reads the new one; a failure is said, also when late)
+                background_task.keyring_task(
+                    self, lambda: proxy_settings.set_password(password), keyring_said,
+                    failed=lambda exc: keyring_said(False), write=True,
+                    text=tr("Saving the proxy password in the keyring…"), title=tr("Keyring"))
         else:
             # Without the keyring the typed password lives for this session, so
             # real connections use what "Test proxy" used.
             if typed:
                 proxy_settings.set_session_password(typed)
-            proxy_settings.set_password("")
+            background_task.keyring_task(
+                self, lambda: proxy_settings.set_password(""), write=True,
+                failed=lambda exc: log.warning("proxy password not removed: %s", exc),
+                text=tr("Removing the proxy password from the keyring…"), title=tr("Keyring"))
         return True
 
     def _adopt_for_all(self) -> None:
         if self._profile_manager is None:
             return
-        profiles = self._profile_manager.all_profiles()
+        # (peek: switching the proxy reads no secret - all_profiles() read
+        # every profile's from the keyring on the GUI thread)
+        manager = self._profile_manager
+        profiles = [p for p in (manager.peek(n) for n in manager.list_names()) if p is not None]
         reply = QMessageBox.question(
             self,
             tr("Use for all profiles"),

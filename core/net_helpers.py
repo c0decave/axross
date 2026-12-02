@@ -1332,6 +1332,26 @@ def magic_type(data: bytes, *, default: str = "application/octet-stream") -> str
     return getattr(best, "mime_type", "") or default
 
 
+def chardet_detect(data: bytes) -> dict:
+    """``chardet.detect(data)`` over every code page chardet knows.
+
+    chardet 6.0 (Fedora 44 and 45 ship 6.0.0) looks only at the "modern
+    web" encodings unless asked for more: the DOS code pages a ZIP or an
+    old text file is written in (cp866, cp850, ...) were never guessed,
+    and Russian names read as cp437 mojibake. chardet 5 had no such
+    filter, and chardet 7 looks at every era by default; so ask for all
+    eras wherever chardet has them. ImportError when chardet is missing."""
+    import chardet  # type: ignore
+
+    era = getattr(getattr(chardet, "EncodingEra", None), "ALL", None)
+    if era is not None:
+        try:
+            return chardet.detect(data, encoding_era=era) or {}
+        except TypeError:  # an EncodingEra without the keyword
+            pass
+    return chardet.detect(data) or {}
+
+
 def text_encoding(data: bytes, *, sample_bytes: int = 65536) -> dict:
     """Guess the text encoding of ``data``. Returns a dict::
 
@@ -1342,13 +1362,12 @@ def text_encoding(data: bytes, *, sample_bytes: int = 65536) -> dict:
     ``{"encoding": None, "confidence": 0.0, ...}``.
     """
     try:
-        import chardet  # type: ignore
+        out = chardet_detect(data[: int(sample_bytes)] or b"")
     except ImportError as exc:
         raise OSError(
             "text_encoding requires chardet — install with "
             "`pip install chardet` (or via the axross[encoding] extra)"
         ) from exc
-    out = chardet.detect(data[: int(sample_bytes)] or b"")
     return {
         "encoding": out.get("encoding"),
         "confidence": float(out.get("confidence") or 0.0),

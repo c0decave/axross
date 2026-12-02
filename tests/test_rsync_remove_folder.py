@@ -11,6 +11,7 @@ Driven end to end against a real ``rsync --daemon`` on 127.0.0.1.
 
 from __future__ import annotations
 
+import os
 import shutil
 import socket
 import subprocess
@@ -25,6 +26,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 RSYNC = shutil.which("rsync")
 pytestmark = pytest.mark.skipif(not RSYNC, reason="rsync binary not installed")
+
+
+def _as_the_test_user() -> str:
+    """rsyncd's module lines that keep it the user who wrote the files. As
+    root it serves a module as "nobody" (its default uid), and nobody may
+    not delete what root wrote: every removal ended in code 23,
+    "Permission denied" (the distro CI ran its tests as root)."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return ""
+    return f"uid = {os.geteuid()}\ngid = {os.getegid()}\n"
 
 
 def _free_port() -> int:
@@ -51,7 +62,7 @@ def rsyncd():
     conf.write_text(
         f"pid file = {tmp}/pid\nuse chroot = no\nmunge symlinks = no\n"
         f"address = 127.0.0.1\nport = {port}\n"
-        f"[mod]\npath = {data}\nread only = no\n"
+        f"[mod]\npath = {data}\nread only = no\n" + _as_the_test_user()
     )
     daemon = subprocess.Popen(
         [RSYNC, "--daemon", "--no-detach", f"--config={conf}"],
@@ -109,7 +120,23 @@ def test_edge_a_name_with_pattern_characters_removes_only_itself(rsyncd):
     assert (data / "glob1x").exists() and (data / "keep.txt").exists()
 
 
-def test_edge_emptying_the_module_root_keeps_the_root(rsyncd):
+def test_edge_the_module_root_is_refused_and_kept_whole(rsyncd):
+    """The module root is not removed, nor emptied: remove("/") is refused
+    for every backend (core.backend_guard - remove(root, recursive=True)
+    had emptied a whole NFS export). When this test was written, before
+    that guard, it held the opposite: that "/" was emptied."""
     s, data = rsyncd
-    s.remove("/", recursive=True)
-    assert data.is_dir() and list(data.iterdir()) == []
+    before = sorted(p.name for p in data.iterdir())
+    with pytest.raises(PermissionError, match="refusing to remove the root"):
+        s.remove("/", recursive=True)
+    assert sorted(p.name for p in data.iterdir()) == before
+
+
+def test_happy_an_entry_right_below_the_module_root_is_removed(rsyncd):
+    """The refusal is for "/" alone: what lies directly in the module root
+    goes, a file and a folder."""
+    s, data = rsyncd
+    s.remove("/keep.txt")
+    s.remove("/empty")
+    assert not (data / "keep.txt").exists() and not (data / "empty").exists()
+    assert (data / "tree").is_dir()

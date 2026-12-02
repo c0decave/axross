@@ -621,7 +621,7 @@ class CasDuplicatesDialog(QDialog):
         from ui.off_gui import run_off_gui
 
         try:
-            scans = run_off_gui(lambda: CAS.list_scans(None))
+            scans = run_off_gui(lambda: CAS.list_scans(None), parent=self)
         except Exception as exc:  # noqa: BLE001 — a broken index must not hide the dialog
             log.warning("CAS.list_scans failed: %s", exc)
             scans = []
@@ -691,7 +691,7 @@ class CasDuplicatesDialog(QDialog):
         kind, value = self._scope
         inside = value if kind == "folder" else None
         try:
-            groups = run_off_gui(lambda: CF.identical_folders(None, folder=inside))
+            groups = run_off_gui(lambda: CF.identical_folders(None, folder=inside), parent=self)
         except Exception as exc:  # noqa: BLE001
             log.warning("identical folders failed: %s", exc)
             groups = []
@@ -768,7 +768,7 @@ class CasDuplicatesDialog(QDialog):
         try:
             groups = run_off_gui(
                 lambda: [_Group(g) for g in self._query_groups(scope) if g],
-                status=self._status.setText, text=tr("Reading the duplicate index…"))
+                status=self._status.setText, text=tr("Reading the duplicate index…"), parent=self)
         except Exception as exc:  # noqa: BLE001
             log.warning("CAS.duplicates failed: %s", exc)
             groups = []
@@ -1520,7 +1520,9 @@ class CasDuplicatesDialog(QDialog):
 
         keys = [(e.backend_id, e.path) for e in self.selected_entries()]
         try:
-            forgotten = run_off_gui(lambda: CAS.remove_many(None, keys))
+            # (a write: its note cannot cancel it - a cancel would say 0 rows)
+            forgotten = run_off_gui(lambda: CAS.remove_many(None, keys), parent=self,
+                                    cancellable=False)
         except Exception as exc:  # noqa: BLE001 — report, keep the dialog
             log.warning("CAS index removal failed: %s", exc)
             forgotten = 0

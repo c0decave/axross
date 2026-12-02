@@ -73,7 +73,9 @@ def test_happy_the_project_window_shows_the_message_safely_and_asks_before_a_lin
         time.sleep(0.01)
     html_out = dlg.message_view.toHtml()
     assert "203.0.113.9" in dlg.message_view.toPlainText()          # the real target is shown
-    assert dlg.message_view.loadResource(2, QUrl("http://track.example/x.png")) is None
+    # a blank 1x1 picture, never None: for None Qt read the name itself
+    blank = dlg.message_view.loadResource(2, QUrl("http://track.example/x.png"))
+    assert (blank.width(), blank.height()) == (1, 1) and blank.pixel(0, 0) == 0
     opened = []
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
     monkeypatch.setattr("PyQt6.QtGui.QDesktopServices.openUrl", lambda url: opened.append(url))

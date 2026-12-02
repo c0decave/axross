@@ -304,6 +304,35 @@ def _without_credentials(url: str) -> str:
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
+_CONFIG_URL = re.compile(r"^(\s*url\s*=\s*)(.*?)(\s*)\Z", re.IGNORECASE)
+
+
+def _scrub_config_text(config_file: Path) -> bool:
+    """Take the credentials out of every ``url =`` line of the ``[remote ...]`` sections of a git config
+    file, as text. True when a line changed."""
+    with open(config_file, encoding="utf-8", errors="surrogateescape", newline="") as fh:
+        text = fh.read()                  # (newline="": a CRLF file stays a CRLF file)
+    out: list[str] = []
+    in_remote = changed = False
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_remote = stripped.lower().startswith("[remote")
+        elif in_remote:
+            body = line.rstrip("\r\n")
+            match = _CONFIG_URL.match(body)
+            if match:
+                clean = _without_credentials(match.group(2))
+                if clean != match.group(2):
+                    line = match.group(1) + clean + match.group(3) + line[len(body):]
+                    changed = True
+        out.append(line)
+    if changed:
+        with open(config_file, "w", encoding="utf-8", errors="surrogateescape", newline="") as fh:
+            fh.write("".join(out))
+    return changed
+
+
 def _make_cache_private(cache_dir: Path, repo=None) -> None:
     """The cache folders 0700, and no credentials in the cache's config.
 
@@ -337,6 +366,10 @@ def _make_cache_private(cache_dir: Path, repo=None) -> None:
             config.write_to_path()
             log.info("Git-FS: removed the credentials of a remote URL from %s", cache_dir)
         config_file = cache_dir / "config"
+        # dulwich before 1.0 (Debian 13 has 0.22) adds a second "url" to a section that already has one
+        # instead of replacing it: whatever dulwich did, what stands in the file is checked.
+        if config_file.exists() and _scrub_config_text(config_file):
+            log.info("Git-FS: removed the credentials of a remote URL from %s (by text)", cache_dir)
         if config_file.exists():
             config_file.chmod(0o600)
     except Exception as exc:  # noqa: BLE001 - a config dulwich cannot read stays as it is

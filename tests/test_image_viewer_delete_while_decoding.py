@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from core import previews as P  # noqa: E402
 from core.local_fs import LocalFS  # noqa: E402
+from tests.bg_wait import decoded  # noqa: E402
 from tests.media_testkit import write_image  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -45,13 +46,17 @@ def test_sad_del_during_the_next_decode_deletes_the_shown_picture(tmp_path, monk
     monkeypatch.setattr(P, "decode_image", slow_decode)
     deleted = []
 
-    def delete_file(_parent, _backend, path, _pane, permanent=False):
+    def delete_file(_parent, _backend, path, _pane, permanent=False, then=None):
+        # (as the real one: started, in the background since N5-H1, then(gone))
         deleted.append(path)
-        return True
+        if then is not None:
+            then(True)
+        return None
 
     monkeypatch.setattr(VFA, "delete_file", delete_file)
     dlg = ImageViewerDialog(LocalFS(), first, siblings=[first, second, third])
     try:
+        assert decoded(dlg)  # (decoded in the background: N6-M1)
         assert dlg.loaded and dlg.current_path() == first
         dragged = []
 
@@ -61,7 +66,8 @@ def test_sad_del_during_the_next_decode_deletes_the_shown_picture(tmp_path, monk
             gate.set()
 
         QTimer.singleShot(200, during_decode)
-        dlg._next()  # waits for the decode of b.png, the window live
+        dlg._next()  # the decode of b.png runs in the background, the window live
+        assert decoded(dlg, 15)
         assert dragged == [first]
         assert deleted == [first]
         assert dlg._siblings == [second, third]

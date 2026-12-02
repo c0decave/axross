@@ -44,6 +44,7 @@ TOOLS = (
     "media-player",
     "treemap",
     "drives",
+    "android",
     "settings",
     "features",
 )

@@ -6272,6 +6272,10 @@
           "annotation": "bool"
         },
         {
+          "name": "shell_history",
+          "annotation": "str"
+        },
+        {
           "name": "terminal_theme",
           "annotation": "str"
         },
@@ -6301,15 +6305,15 @@
         },
         {
           "name": "set_password",
-          "signature": "set_password(password: str) -> None",
-          "returns": "None",
-          "summary": "Store password in keyring."
+          "signature": "set_password(password: str) -> bool",
+          "returns": "bool",
+          "summary": "Store password in keyring; False when the keyring refused it (it said nothing: \"Profile saved.\" was shown with the password lost, N4-M4)."
         },
         {
           "name": "set_proxy_password",
-          "signature": "set_proxy_password(password: str) -> None",
-          "returns": "None",
-          "summary": "Store proxy password in keyring."
+          "signature": "set_proxy_password(password: str) -> bool",
+          "returns": "bool",
+          "summary": "Store proxy password in keyring; False when the keyring refused it."
         },
         {
           "name": "tls_mode",

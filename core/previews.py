@@ -58,7 +58,6 @@ import hashlib
 import io
 import logging
 import os
-import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -198,26 +197,22 @@ class PreviewDecodeFailed(PreviewError):
 
 
 def _is_local_backend(backend) -> bool:
-    """True iff the backend is flagged ``is_local`` by the registry
-    or is the well-known ``LocalFS`` class. Anything we can't
-    positively identify is treated as remote — safe default."""
-    # Registered backend?
+    """True iff the backend's class is flagged ``is_local`` by the registry
+    (its own or a base class's capabilities) or, unregistered, is a
+    ``LocalFS``. Anything we can't positively identify is treated as
+    remote — safe default. (core.remote_open.is_local_backend: one answer
+    for the decoders and for whether a viewer gets a copy.) A standalone
+    tool exported without the backends (axross-markdown) knows the local
+    disk only."""
     try:
-        from core import backend_registry
-
-        cls = type(backend).__name__
-        for info in backend_registry.all_backends():
-            if info.class_name == cls:
-                return bool(getattr(info.capabilities, "is_local", False))
-    except Exception as exc:  # registry shouldn't fail, but be defensive
-        log.debug("previews: registry lookup failed: %s", exc)
-    # Fall back to class identity — LocalFS and its subclasses.
-    try:
-        from core.local_fs import LocalFS
-
+        from core.remote_open import is_local_backend
+    except ImportError:
+        try:
+            from core.local_fs import LocalFS
+        except ImportError:
+            return False
         return isinstance(backend, LocalFS)
-    except Exception:
-        return False
+    return is_local_backend(backend)
 
 
 def _require_local(backend) -> None:
@@ -701,10 +696,27 @@ _QT_SVG_FORMATS: frozenset[str] = frozenset({"svg", "svgz"})
 _QT_REFUSED_FORMATS: frozenset[str] = frozenset({"pdf"})
 
 
+def _starts_as_pdf(abs_path: str) -> bool:
+    """Whether *abs_path* begins as a PDF does (``%PDF``, what Qt's own pdf
+    image plugin looks for)."""
+    try:
+        with open(abs_path, "rb") as fh:
+            return fh.read(4) == b"%PDF"
+    except OSError:
+        return False
+
+
 def _content_format(abs_path: str) -> str:
     """The image format Qt reads from the first bytes of *abs_path*
     (``"png"``, ``"svg"``, ``"pdf"``... or ``""``): the plugins' cheap
-    content checks only, nothing is decoded."""
+    content checks only, nothing is decoded.
+
+    A PDF is found by its first bytes here too: Qt knows one only through
+    its pdf image plugin, which Debian ships apart from QtPdf
+    (qt6-image-formats-plugin-pdf) - without it a PDF named x.png went
+    to Pillow and ended as "cannot identify image file"."""
+    if _starts_as_pdf(abs_path):
+        return "pdf"
     try:
         from PyQt6.QtGui import QImageReader
     except ImportError as exc:  # pragma: no cover

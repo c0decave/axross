@@ -79,3 +79,25 @@ def test_edge_strip_userinfo() -> None:
     assert G._without_credentials("ssh://git@h/r") == "ssh://git@h/r"
     assert G._without_credentials("ssh://git" + ":pw@h/r") == "ssh://git@h/r"
     assert G._without_credentials("/local/path") == "/local/path"
+
+
+def test_sad_the_config_text_is_scrubbed_whatever_dulwich_did(tmp_path) -> None:
+    """dulwich before 1.0 (Debian 13 ships 0.22) answers set() for a section that has a "url" by adding a
+    second one: the token stayed in the file. What stands in the file is what counts."""
+    config = tmp_path / "config"
+    secret = "https://alice" + ":" + "S3CRET" + "@example.org/r.git"
+    config.write_text(
+        "[core]\n\tbare = true\n"
+        f'[remote "origin"]\n\turl = {secret}\n\turl = https://example.org/r.git\n\tfetch = +refs/*:refs/*\n'
+        '[remote "mirror"]\r\n\turl = https://ghp_TOKEN@example.org/m.git\r\n'
+        f'[url "{secret}"]\n\tinsteadOf = x\n'
+        '[branch "main"]\n\turl = https://keep:me@example.org/not-a-remote\n',
+        encoding="utf-8")
+    assert G._scrub_config_text(config) is True
+    after = config.read_text(encoding="utf-8")
+    assert "S3CRET" not in after.split("[url", 1)[0] and "ghp_TOKEN" not in after
+    assert after.count("url = https://example.org/r.git") == 2
+    assert b"url = https://example.org/m.git\r\n" in config.read_bytes()     # the line ending stays
+    assert "fetch = +refs/*:refs/*" in after and "bare = true" in after      # nothing else is touched
+    assert "keep:me@example.org/not-a-remote" in after                       # only remotes' urls
+    assert G._scrub_config_text(config) is False                              # and it is done

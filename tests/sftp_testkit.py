@@ -296,6 +296,20 @@ class _Auth(paramiko.ServerInterface):
             except Exception:  # noqa: BLE001 - a test server: the client sees EOF
                 channel.send_exit_status(255)
             finally:
+                # The close waits for the client's: this thread runs beside
+                # the transport thread that answers the exec request, and a
+                # quick command closed the channel before that answer went
+                # out - paramiko's exec_command then raised "Channel closed"
+                # and the client took it for a server that runs no commands
+                # (only under load, a few runs in a hundred). A real server
+                # answers the request before it starts the command.
+                try:
+                    channel.shutdown_write()
+                except Exception:  # noqa: BLE001 - the client is gone
+                    pass
+                end = time.monotonic() + 10.0
+                while not channel.closed and time.monotonic() < end:
+                    time.sleep(0.005)
                 channel.close()
 
         threading.Thread(target=run, daemon=True).start()

@@ -13,7 +13,7 @@ and running anything but the text on screen would be the surprise. "Run
 in Console" hands the script to the REPL instead, where it shares the
 live namespace and runs on the GUI thread.
 
-Scripts a scheduled job runs (View > Scheduled Jobs) are marked; renaming
+Scripts a scheduled job runs (Tools > Scheduled Jobs) are marked; renaming
 or deleting one warns first, because the job refers to it by name.
 
 Paranoid security mode disables Run and Run in Console (with a tooltip

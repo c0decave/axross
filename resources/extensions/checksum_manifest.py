@@ -13,7 +13,7 @@ EXTENSION = {
     "name": "Checksum Manifest",
     "version": "1.0",
     "description": "Right-click: write a SHA256SUMS file for the selected files (or the "
-    "folder), and verify one - in sha256sum format, on local and remote folders.",
+    "folder), and verify one – in sha256sum format, on local and remote folders.",
     "author": "axross",
 }
 

@@ -487,6 +487,9 @@ class LiteralNamesTest(_Base):
         missing = Bookmark(NASTY, "/x", backend_name="h", profile_name="p's")
         window = mock.MagicMock()
         window._profile_manager.get.return_value = None
+        # (asked without the keyring first: is the connection there at all?)
+        window._profile_manager.peek.return_value = None
+        window._profile_off_gui = lambda name, then: MainWindow._profile_off_gui(window, name, then)
         with mock.patch("ui.main_window.QMessageBox.warning") as warn:
             MainWindow._connect_then_transfer(window, mock.MagicMock(), ["/a"], missing, True)
         shown = _shown(warn.call_args.args[2])

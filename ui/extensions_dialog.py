@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QTimer, QUrl
+from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, QUrl
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -30,6 +30,80 @@ from ui.icon_provider import set_window_icon
 from ui.plain_text import plain_tooltip
 
 _COLUMNS = ("On", "Name", "Version", "Source", "Description", "Status")
+
+#: The extension's id on its row's first item: rows can be sorted, so a row
+#: number says nothing about which extension it shows.
+_ID_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+class _OnItem(QTableWidgetItem):
+    """The On column's tick, sorted by its state: ascending puts the
+    extensions that are on first; equal states go by name."""
+
+    def __lt__(self, other) -> bool:
+        if not isinstance(other, _OnItem):
+            return super().__lt__(other)
+        mine = self.checkState() == Qt.CheckState.Checked
+        theirs = other.checkState() == Qt.CheckState.Checked
+        if mine != theirs:
+            return mine and not theirs
+        return (self.data(Qt.ItemDataRole.UserRole) or "").lower() < (
+            other.data(Qt.ItemDataRole.UserRole) or ""
+        ).lower()
+
+
+class _VersionItem(QTableWidgetItem):
+    """A version sorted as numbers: 1.10 after 1.9."""
+
+    @staticmethod
+    def _key(text: str):
+        parts = []
+        for piece in text.replace("-", ".").split("."):
+            parts.append((0, int(piece), "") if piece.isdigit() else (1, 0, piece.lower()))
+        return parts
+
+    def __lt__(self, other) -> bool:
+        if not isinstance(other, _VersionItem):
+            return super().__lt__(other)
+        return self._key(self.text()) < self._key(other.text())
+
+
+class _TextItem(QTableWidgetItem):
+    """Text sorted without regard to case."""
+
+    def __lt__(self, other) -> bool:
+        return self.text().casefold() < other.text().casefold()
+
+#: Below this width of the table, Version and Source give their room to
+#: the description (the details under the table show them): at the
+#: Settings page's default size the description was squeezed to "ri".
+NARROW_TABLE = 680
+#: The columns that make way in a narrow table.
+_NARROW_HIDDEN = (2, 3)
+
+
+class _NarrowColumns(QObject):
+    """Version and Source hidden while the table is narrow, shown again
+    when it is wide enough; the description gets the room."""
+
+    def __init__(self, table: QTableWidget) -> None:
+        super().__init__(table)
+        self._table = table
+        table.installEventFilter(self)
+        self.apply()
+
+    def apply(self) -> None:
+        narrow = 0 < self._table.width() < NARROW_TABLE
+        header = self._table.horizontalHeader()
+        for column in _NARROW_HIDDEN:
+            if header.isSectionHidden(column) != narrow:
+                header.setSectionHidden(column, narrow)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt
+        if obj is self._table and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self.apply()
+        return False
+
 
 WARNING = (
     "An extension is Python code that runs inside axross with your rights – "
@@ -69,14 +143,30 @@ class _ExtensionsForm:
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        # A click on a column's header sorts by it, a second one the other
+        # way round; by name at first.
+        self.table.setSortingEnabled(True)
+        self.table.horizontalHeader().setSortIndicatorShown(True)
+        self.table.sortByColumn(1, Qt.SortOrder.AscendingOrder)
         from ui.column_fit import ColumnFitter
 
         # The description takes the free width; name, version and source
         # keep their content (a long description and status squeezed the
         # name to "…"); every divider stays draggable.
         self._columns = ColumnFitter(self.table, fill=4, keep=(1, 2, 3))
+        self._narrow = _NarrowColumns(self.table)
         self.table.itemChanged.connect(self._on_item_changed)
         layout.addWidget(self.table, 1)
+        # The chosen row in full: the description wraps here, with what the
+        # extension adds and where (read from its source, never run).
+        self._details = QLabel()
+        self._details.setObjectName("axExtensionDetails")
+        self._details.setWordWrap(True)
+        self._details.setTextFormat(Qt.TextFormat.PlainText)
+        self._details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._infos: dict[str, EX.ExtensionInfo] = {}
+        self.table.currentCellChanged.connect(lambda *_args: self._show_details())
+        layout.addWidget(self._details)
 
         buttons = QHBoxLayout()
         folder_btn = QPushButton(tr("Open Extensions Folder"))
@@ -96,9 +186,24 @@ class _ExtensionsForm:
     def refresh(self) -> None:
         allowed = EX.extensions_allowed()
         self._blocked.setVisible(not allowed)
+        from ui.extension_offers import shown
+
         enabled = EX.enabled_ids()
         infos = EX.discover()
+        self._infos = {info.ext_id: info for info in infos}
+        # The chosen extension and column stay chosen: the rows are built
+        # anew after every tick, and the current row fell back to the first
+        # (UX release review, M5).
+        current = self.table.item(self.table.currentRow(), 0) \
+            if self.table.currentRow() >= 0 else None
+        keep_id = current.data(_ID_ROLE) if current is not None else None
+        keep_column = max(0, self.table.currentColumn())
         self._filling = True
+        # (rows filled unsorted, then sorted once by the column chosen -
+        # sorting while filling moved rows under the items being set)
+        header = self.table.horizontalHeader()
+        sort_column, sort_order = header.sortIndicatorSection(), header.sortIndicatorOrder()
+        self.table.setSortingEnabled(False)
         try:
             self.table.setRowCount(0)
             self._ids = []
@@ -106,7 +211,9 @@ class _ExtensionsForm:
                 row = self.table.rowCount()
                 self.table.insertRow(row)
                 self._ids.append(info.ext_id)
-                check = QTableWidgetItem()
+                check = _OnItem()
+                check.setData(_ID_ROLE, info.ext_id)
+                check.setData(Qt.ItemDataRole.UserRole, shown(info.name))
                 flags = Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsSelectable
                 if allowed and not info.error:
                     flags |= Qt.ItemFlag.ItemIsEnabled
@@ -121,20 +228,59 @@ class _ExtensionsForm:
                     )
                 if info.ext_id in self._pending:
                     status = tr("switched on when saved") if on else tr("switched off when saved")
-                cells = (info.name, info.version, info.source, info.description, status)
+                # In the interface language where the catalogue has the
+                # manifest's text (the bundled ones; UX release review, L4).
+                cells = (shown(info.name), info.version, tr(info.source),
+                         shown(info.description), status)
                 for col, text in enumerate(cells, start=1):
-                    item = QTableWidgetItem(text)
+                    item = _VersionItem(text) if col == 2 else _TextItem(text)
                     # Manifest text is the extension author's: shown as
                     # written, never as markup (ui.plain_text).
                     item.setToolTip(plain_tooltip(f"{info.path}\n{text}" if col == 1 else text))
                     self.table.setItem(row, col, item)
         finally:
+            self.table.setSortingEnabled(True)
+            self.table.sortByColumn(sort_column, sort_order)
             self._filling = False
+        row = self.row_of(keep_id) if keep_id else -1
+        if row >= 0:
+            self.table.setCurrentCell(row, keep_column)
+        elif self.table.rowCount():
+            self.table.setCurrentCell(0, 1)
+        self._show_details()
+
+    def details_text(self) -> str:
+        """What the details under the table say about the chosen row."""
+        row = self.table.currentRow()
+        item = self.table.item(row, 0) if row >= 0 else None
+        info = self._infos.get(item.data(_ID_ROLE)) if item is not None else None
+        if info is None:
+            return tr("Choose an extension to read what it does.")
+        from ui.extension_offers import shown
+
+        status = self.table.item(row, 5).text() if self.table.item(row, 5) else ""
+        lines = [" – ".join(p for p in (f"{shown(info.name)} {info.version}".strip(),
+                                         tr(info.source), status) if p)]
+        if info.description:
+            lines.append(shown(info.description))
+        where = {"dock": tr("a panel"), "menu": tr("an entry in the Extensions menu"),
+                 "context": tr("a right-click entry")}
+        tools = [f"{tr(t.label)} ({where.get(t.kind, t.kind)})" for t in info.tools]
+        if tools:
+            lines.append(tr("Adds: {tools}").format(tools=", ".join(tools)))
+        return "\n".join(lines)
+
+    def _show_details(self) -> None:
+        details = getattr(self, "_details", None)
+        if details is not None:
+            details.setText(self.details_text())
 
     def _on_item_changed(self, item: QTableWidgetItem) -> None:
         if self._filling or item.column() != 0:
             return
-        ext_id = self._ids[item.row()]
+        ext_id = item.data(_ID_ROLE)
+        if not ext_id:
+            return
         on = item.checkState() == Qt.CheckState.Checked
         if self._immediate:
             self._host.set_enabled(ext_id, on)
@@ -151,7 +297,12 @@ class _ExtensionsForm:
 
     # -- for tests ----------------------------------------------------------------
     def row_of(self, ext_id: str) -> int:
-        return self._ids.index(ext_id) if ext_id in self._ids else -1
+        """The row showing *ext_id* as the table is sorted now, or -1."""
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if item is not None and item.data(_ID_ROLE) == ext_id:
+                return row
+        return -1
 
     def is_checked(self, row: int) -> bool:
         return self.table.item(row, 0).checkState() == Qt.CheckState.Checked

@@ -161,7 +161,12 @@ def test_perf_the_tabbed_editor_wraps_an_unbreakable_line_anywhere(tmp_path):
         started = time.monotonic()
         tab = win.open_file(LocalFS(), str(path))
         APP.processEvents()
+        # (a line that long is folded into one mark; shown all the same it is wrapped anywhere)
+        assert tab.editor.document().characterCount() < 100
+        tab.show_anyway_button.click()
+        APP.processEvents()
         assert tab.editor.wordWrapMode() == QTextOption.WrapMode.WrapAnywhere
+        assert tab.editor.document().characterCount() > EW.READ_ONLY_LINE_CHARS
         assert time.monotonic() - started < 40
     finally:
         with mock.patch("ui.editor_window.QMessageBox.question",
@@ -191,7 +196,14 @@ def test_sad_a_slow_save_keeps_the_windows_live_and_the_text_still(tmp_path):
             fs.gate.set()
 
         QTimer.singleShot(100, during_save)
+        import time as _time
+
+        began = _time.monotonic()
         dlg._save_file()
+        assert _time.monotonic() - began < 0.5  # (returns at once: it runs in the background)
+        from tests.bg_wait import wait_background
+
+        assert wait_background(10)
         assert seen == [True]
         assert not dlg._editor.isReadOnly() and not dlg._modified
         assert path.read_text().split() == ["hello", "more"]

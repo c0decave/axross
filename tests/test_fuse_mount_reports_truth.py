@@ -34,6 +34,7 @@ from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402
 
 from core import fuse_mount as FM  # noqa: E402
 from core.local_fs import LocalFS  # noqa: E402
+from tests.bg_wait import wait_background  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 
@@ -92,6 +93,9 @@ def _mount_with(pane, mount_point: Path, fuse) -> None:
             mock.patch.object(QFileDialog, "getExistingDirectory",
                               staticmethod(lambda *a, **k: str(mount_point))):
         pane._mount_as_fuse()
+        # (the wait for the kernel runs in the background since N5-H1: waited
+        # for inside the patches)
+        assert wait_background(20)
 
 
 def _handle(mount_point: str, thread: threading.Thread) -> FM.MountHandle:
@@ -188,6 +192,7 @@ def test_sad_a_busy_unmount_keeps_the_handle_for_another_try(pane, boxes, tmp_pa
                 1, b"fusermount: failed to unmount: Device or resource busy")), \
                 mock.patch.object(FM.os.path, "ismount", lambda p: True):
             pane._unmount_fuse()
+            assert wait_background(20)  # (in the background since N5-H1)
         assert boxes.kinds() == ["warning"], boxes.shown
         assert "still mounted" in boxes.shown[0][1]
         assert "in use" in boxes.shown[0][1]  # the next step: close what uses it
@@ -200,6 +205,7 @@ def test_sad_a_busy_unmount_keeps_the_handle_for_another_try(pane, boxes, tmp_pa
     with mock.patch.object(subprocess, "run", _completed(0)), \
             mock.patch.object(FM.os.path, "ismount", lambda p: False):
         pane._unmount_fuse()
+        assert wait_background(20)  # (in the background since N5-H1)
     assert boxes.kinds() == ["information"], boxes.shown
     assert "Unmounted" in boxes.shown[0][1]
     assert pane._fuse_handle is None

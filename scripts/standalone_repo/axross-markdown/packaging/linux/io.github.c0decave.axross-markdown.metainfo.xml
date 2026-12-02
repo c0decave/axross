@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 c0decave -->
+<component type="desktop-application">
+  <id>io.github.c0decave.axross-markdown</id>
+  <name>axross Markdown</name>
+  <summary>A Markdown viewer with an outline and themes - shown, never run</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <developer id="io.github.c0decave">
+    <name>c0decave</name>
+  </developer>
+  <description>
+    <p>
+      Axross Markdown shows GitHub-flavoured Markdown in a window of its own: CommonMark, tables,
+      task lists, footnotes, alerts, front matter and math drawn as text. An outline sits beside
+      the text, code is coloured by Pygments, and there are twelve themes.
+    </p>
+    <p>
+      Documents are shown, never run: no scripts, styles, frames or forms, and nothing is loaded
+      from the network. A web link opens only after a question that shows its real address.
+      The page can be exported as HTML or PDF, and axross-mdcat prints it in the terminal.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.c0decave.axross-markdown.desktop</launchable>
+  <url type="homepage">https://github.com/c0decave/axross-markdown</url>
+  <url type="bugtracker">https://github.com/c0decave/axross-markdown/issues</url>
+  <url type="vcs-browser">https://github.com/c0decave/axross-markdown</url>
+  <provides>
+    <binary>axross-markdown</binary>
+    <binary>axross-mdcat</binary>
+    <mediatype>text/markdown</mediatype>
+  </provides>
+  <categories>
+    <category>Utility</category>
+    <category>Viewer</category>
+  </categories>
+  <keywords>
+    <keyword>markdown</keyword>
+    <keyword>viewer</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/c0decave/axross-markdown/v0.17.5/docs/screenshots/viewer-light.png</image>
+      <caption>Outline, alerts, tables, task lists</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/c0decave/axross-markdown/v0.17.5/docs/screenshots/viewer-dark.png</image>
+      <caption>Dark theme with highlighted code</caption>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.17.5" date="2026-11-25">
+      <description>
+        <p>Fixes from an independent review: the reading place at a zoom out, texts that held the window, and the editor.</p>
+      </description>
+      <url type="details">https://github.com/c0decave/axross-markdown/releases/tag/v0.17.5</url>
+    </release>
+  </releases>
+</component>

@@ -23,6 +23,7 @@ pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from core.local_fs import LocalFS  # noqa: E402
+from tests.bg_wait import searched  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 
@@ -54,7 +55,7 @@ def _bar(window, tmp_path, text: str):
 def test_sad_a_line_start_anchor_finds_a_later_line(window, tmp_path):
     tab, bar = _bar(window, tmp_path, "int a;\n#include <x.h>\n")
     bar.find_edit.setText("^#include")
-    assert bar.find_next(), bar.message.text()
+    assert searched(bar, bar.find_next()), bar.message.text()
     assert tab.editor.textCursor().selectedText() == "#include"
 
 
@@ -62,7 +63,7 @@ def test_sad_replace_all_trailing_whitespace_cleans_every_line(window, tmp_path)
     tab, bar = _bar(window, tmp_path, "foo  \nbar\t\nbaz\n")
     bar.find_edit.setText("[ \\t]+$")
     bar.replace_edit.setText("")
-    assert bar.replace_all() == 2
+    assert searched(bar, bar.replace_all()) == 2
     assert tab.editor.toPlainText() == "foo\nbar\nbaz\n"
 
 
@@ -70,7 +71,7 @@ def test_edge_a_whole_line_anchor_and_replace_one(window, tmp_path):
     """``^bar$`` is the middle line only; Replace takes the match found."""
     tab, bar = _bar(window, tmp_path, "foobar\nbar\nbarbaz\n")
     bar.find_edit.setText("^bar$")
-    assert bar.find_next()
+    assert searched(bar, bar.find_next())
     bar.replace_edit.setText("BAR")
-    bar.replace_one()
+    searched(bar, bar.replace_one())
     assert tab.editor.toPlainText() == "foobar\nBAR\nbarbaz\n"

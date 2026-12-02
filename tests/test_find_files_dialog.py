@@ -375,7 +375,9 @@ def window(tmp_path, monkeypatch, folder):
 
 
 def _edit_menu_action(win, text: str):
-    menu = next(a.menu() for a in win.menuBar().actions() if a.text() == "&Edit")
+    # The Search menu since the findability work (UX audit of 2026-11-26):
+    # Find Files and Index Active Folder were in Edit.
+    menu = next(a.menu() for a in win.menuBar().actions() if a.text() == "&Search")
     return next(a for a in menu.actions() if a.text() == text)
 
 

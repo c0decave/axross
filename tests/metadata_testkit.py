@@ -389,22 +389,27 @@ def odt_bytes() -> bytes:
 # ---------------------------------------------------------------------------
 
 
-def pdf_bytes(*, xmp: bool = True, incremental: bool = False) -> bytes:
+def pdf_bytes(*, xmp: bool = True, incremental: bool = False, indirect_info: bool = False) -> bytes:
     """A one-page PDF with an Info dict (incl. a custom key) and an XMP
     stream. ``incremental=True`` appends an update that changes the title,
-    so the old value only survives in the earlier revision."""
+    so the old value only survives in the earlier revision.
+    ``indirect_info=True``: the Info's /Keywords is an object of its own
+    (``7 0 R``), referenced by nothing else."""
+    keywords = b"/Keywords 7 0 R " if indirect_info else b""
     objs = [
         b"<< /Type /Catalog /Pages 2 0 R" + (b" /Metadata 5 0 R" if xmp else b"") + b" >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 6 0 R >>",
-        b"<< /Author (SECRETAUTHOR) /Title (SECRETTITLE) /Creator (SECRETCREATOR) "
-        b"/Producer (SECRETPRODUCER) /CreationDate (D:20260102030405Z) /Custom (SECRETCUSTOM) >>",
+        b"<< /Author (SECRETAUTHOR) /Title (SECRETTITLE) /Creator (SECRETCREATOR) " + keywords
+        + b"/Producer (SECRETPRODUCER) /CreationDate (D:20260102030405Z) /Custom (SECRETCUSTOM) >>",
         b"<< /Type /Metadata /Subtype /XML /Length %d >>\nstream\n" % len(XMP)
         + XMP
         + b"\nendstream",
     ]
     content = b"0 0 1 rg 10 10 100 100 re f"
     objs.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
+    if indirect_info:
+        objs.append(b"(SECRETKEYWORDS)")
     out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     offsets = []
     for i, body in enumerate(objs, 1):
@@ -567,3 +572,15 @@ def ffmpeg_make(path: Path, kind: str) -> Path:
     if cover.exists():
         cover.unlink()
     return path
+
+
+def need_pypdf_cleaning() -> None:
+    """Skip a test that rewrites a PDF: it needs pypdf 5.0 or newer (Fedora 44 has 4.2, which reads PDFs only)."""
+    import pytest
+
+    pytest.importorskip("pypdf")
+    from core import metadata_formats as MF
+
+    problem = MF.pypdf_cleaning_problem()
+    if problem:
+        pytest.skip(problem)

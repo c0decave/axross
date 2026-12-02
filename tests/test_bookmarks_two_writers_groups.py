@@ -125,7 +125,7 @@ def test_edge_a_move_here_beats_a_move_there(home):
     a = B.BookmarkManager()
     x = B.Bookmark(name="x", path="/x")
     a.add(x)
-    one, two = a.add_group("One"), a.add_group("Two")
+    one, _two = a.add_group("One"), a.add_group("Two")
     b = B.BookmarkManager()
     a.move(x, one)
     b.move(next(m for m in b.all() if m.name == "x"), _group(b, "Two"))

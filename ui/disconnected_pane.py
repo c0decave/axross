@@ -93,9 +93,16 @@ class DisconnectedPanePlaceholder(QWidget):
         self.reconnect_button.setToolTip(
             tr("Connect '{name}' and open it here").format(name=profile_name))
         self.reconnect_button.clicked.connect(self.reconnect_requested.emit)
+        # While it connects in the background (a restored session): Cancel.
+        self.cancel_button = QPushButton(tr("Cancel"))
+        self.cancel_button.setToolTip(tr("Stop connecting '{name}'").format(name=profile_name))
+        self.cancel_button.clicked.connect(self._cancel)
+        self.cancel_button.hide()
+        self._on_cancel = None
         row = QHBoxLayout()
         row.addStretch()
         row.addWidget(self.reconnect_button)
+        row.addWidget(self.cancel_button)
         row.addStretch()
         layout.addStretch()
         layout.addLayout(row)
@@ -114,11 +121,36 @@ class DisconnectedPanePlaceholder(QWidget):
     def set_note(self, text: str) -> None:
         self._note.setText(text)
 
+    def set_connecting(self, connecting: bool, on_cancel=None) -> None:
+        """Connecting in the background: Cancel instead of Reconnect
+        (*on_cancel()* on a click)."""
+        self._on_cancel = on_cancel if connecting else None
+        self.cancel_button.setVisible(connecting)
+        self.reconnect_button.setVisible(not connecting)
+
+    def connecting(self) -> bool:
+        return self.cancel_button.isVisibleTo(self)
+
+    def _cancel(self) -> None:
+        cancel, self._on_cancel = self._on_cancel, None
+        if cancel is not None:
+            cancel()
+
+    def deleteLater(self) -> None:  # noqa: N802 - Qt override
+        """Its Python side kept until Qt has deleted it (ui.qt_lifetime)."""
+        from ui.qt_lifetime import keep_until_destroyed
+
+        keep_until_destroyed(self)
+        super().deleteLater()
+
     def serialize(self) -> dict:
         """The session entry of the pane this placeholder stands for, so a
         layout saved before reconnecting still holds it."""
         if self.kind == KIND_TERMINAL:
-            return {"type": "terminal", "profile": self.profile_name}
+            entry = {"type": "terminal", "profile": self.profile_name}
+            if self.path:
+                entry["cwd"] = self.path  # the folder its shell is sent to
+            return entry
         return {"type": "pane", "profile": self.profile_name, "path": self.path or "/"}
 
 

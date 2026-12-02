@@ -39,7 +39,7 @@ que permite a un agente LLM escribir y ejecutar sus propios scripts.
 | **Dock Console** (REPL) | Exploración interactiva en la GUI | Dock inferior, pestaña *Console* |
 | **`axross --script <fichero> [argumentos…]`** | Headless / cron / CI | `axross --script myscript.py` |
 | **Comandos slash del REPL** | Guardar / cargar / ejecutar scripts desde el prompt | `.save name`, `.run name` |
-| **Scheduled Jobs** | Ejecutar un script guardado a intervalos | *View > Scheduled Jobs…* |
+| **Scheduled Jobs** | Ejecutar un script guardado a intervalos | *Tools > Scheduled Jobs…* |
 | **Herramientas MCP `script_*`** | Un agente LLM controla axross | Arrancar con `--mcp-allow-scripts` |
 
 Todas usan por debajo el mismo módulo `core.scripting`: lo que se
@@ -245,8 +245,8 @@ axross.security_mode("paranoid")  # bloquea vistas previas, scripts y protocolos
 
 ### Índice de duplicados
 
-El índice del Duplicate Finder (*View > Duplicate Finder…*,
-Ctrl+Shift+D) y su historial de escaneos (*View > Duplicate Index &
+El índice del Duplicate Finder (*Tools > Duplicate Finder…*,
+Ctrl+Shift+D) y su historial de escaneos (*Tools > Duplicate Index &
 History…*). Cada grupo lista sus copias en orden de conservación: la
 más antigua por fecha de modificación primero, en empate la ruta más
 corta y después la primera alfabéticamente; las copias sin fecha van al

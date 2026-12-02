@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import QApplication, QInputDialog, QMessageBox  # noqa: E40
 
 from core.profiles import ConnectionProfile, ProfileManager  # noqa: E402
 
+from tests.bg_wait import wait_background  # noqa: E402
 APP = QApplication.instance() or QApplication([])
 
 # TICKS_NOTE: a timer that ticked at all ran during the wait - a GUI thread
@@ -123,6 +124,7 @@ def test_happy_the_deploy_runs_off_the_gui_thread_and_asks_here(dialog):
     timer.start()
     with mock.patch.object(QMessageBox, "information") as info:
         dialog._deploy_ssh_key()
+        wait_background()  # (it runs in the background since N5-H1)
     timer.stop()
     assert "Successfully deployed id_ed25519.pub" in info.call_args.args[2]
     assert dialog.written == {"/home/u/.ssh/authorized_keys": b"ssh-ed25519 AAAAtest me@host\n"}
@@ -136,6 +138,7 @@ def test_sad_a_rejected_host_key_is_reported(dialog):
     dialog._confirm_unknown_host = lambda _error: False
     with mock.patch.object(QMessageBox, "critical") as critical:
         dialog._deploy_ssh_key()
+        wait_background()  # (it runs in the background since N5-H1)
     assert "host key rejected" in critical.call_args.args[2]
     assert dialog.written == {}
     assert dialog._btn_deploy_key.isEnabled()
@@ -146,6 +149,7 @@ def test_edge_a_key_already_there_is_said_and_not_written_again(dialog):
     FakeSession.files["/home/u/.ssh/authorized_keys"] = b"ssh-ed25519 AAAAtest me@host\n"
     with mock.patch.object(QMessageBox, "information") as info:
         dialog._deploy_ssh_key()
+        wait_background()  # (it runs in the background since N5-H1)
     assert "already deployed" in info.call_args.args[2]
     assert dialog.written == {}
 
@@ -161,5 +165,6 @@ def test_sad_an_authorized_keys_without_end_is_not_read_whole(dialog, monkeypatc
     FakeSession.files["/home/u/.ssh/authorized_keys"] = b"ssh-rsa AAAA x\n" * 1000
     with mock.patch.object(QMessageBox, "critical") as critical:
         dialog._deploy_ssh_key()
+        wait_background()  # (it runs in the background since N5-H1)
     assert critical.called and "authorized_keys" in critical.call_args.args[2]
     assert dialog.written == {}

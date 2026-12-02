@@ -396,6 +396,9 @@ class AgentTab(QWidget):
         self._agent = None
         self._agent_key: tuple | None = None
         self._thread: threading.Thread | None = None
+        #: The API key is being read for a task sent (ui.api_keys): busy - a
+        #: second Send then was dropped, and its text with it (N4-L7).
+        self._key_wait = False
         self._cancel = threading.Event()
         #: The questions waiting for the user: each its own slot (a dialog's
         #: nested event loop can bring a second one while the first is open).
@@ -1244,7 +1247,7 @@ class AgentTab(QWidget):
             self.session_access(), self.session.extra_folders))
 
     def busy(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
+        return self._key_wait or (self._thread is not None and self._thread.is_alive())
 
     def _update_buttons(self) -> None:
         busy = self.busy()
@@ -1297,7 +1300,7 @@ class AgentTab(QWidget):
             self.root_edit.setText(folder)
             self._store()
 
-    def _config(self, profile: LP.LLMProfile, *, mode: str) -> A.AgentConfig:
+    def _config(self, profile: LP.LLMProfile, *, mode: str, key: str | None = None) -> A.AgentConfig:
         settings = self.dock.agent_settings
         chosen = set(self.selected_groups())
         servers = sorted(g[len(MCP_PREFIX):] for g in chosen if g.startswith(MCP_PREFIX))
@@ -1318,11 +1321,14 @@ class AgentTab(QWidget):
         allow_write = (
             self.allow_write.isEnabled() and self.allow_write.isChecked() and mode != "plan"
         )
-        try:
-            key = self.dock.key_lookup(profile.name) or ""
-        except Exception:
-            log.exception("API key lookup failed for %s", profile.name)
-            key = ""
+        if key is None:
+            # (only where no key was read on the keyring worker beforehand:
+            # _send reads it there - ui.api_keys)
+            try:
+                key = self.dock.key_lookup(profile.name) or ""
+            except Exception:
+                log.exception("API key lookup failed for %s", profile.name)
+                key = ""
         # The tab's prompt profile (its agent profile's, else Agent Settings >
         # Prompts'); Default is A.SYSTEM_PROMPT.
         prompt = self.prompts().system_prompt + (
@@ -1939,6 +1945,34 @@ class AgentTab(QWidget):
             if not self.dock.confirm_remote(profile, host):
                 return
             profile.consent()  # for this conversation; the profile dialog stores it for good
+        # The API key read on the keyring worker (kept after the first read:
+        # ui.api_keys) - it was read on the GUI thread at every send, and a
+        # locked keyring held the window. The task starts when it is there.
+        from ui import api_keys
+
+        lookup = self.dock.key_lookup
+        self._key_wait = True
+        self._update_buttons()  # (Send off until the key is there: Enter keeps the text)
+
+        def got(key: str) -> None:
+            self._key_wait = False
+            try:
+                self._send_with_key(task, profile, key)
+            finally:
+                self._update_buttons()
+
+        def cancelled() -> None:
+            self._key_wait = False
+            self._update_buttons()
+
+        api_keys.with_key(self, profile.name, got,
+                          lookup=None if lookup is LP.get_api_key else lookup,
+                          on_cancel=cancelled)
+
+    def _send_with_key(self, task: str, profile, api_key: str) -> None:
+        if self.busy():
+            self._update_buttons()
+            return
         mode = self.session.mode
         sandbox = self.sandbox_profile()
         if self.session.sandbox and sandbox is None:
@@ -1951,7 +1985,7 @@ class AgentTab(QWidget):
                 muted=True,
             )
             return
-        config = self._config(profile, mode=mode)
+        config = self._config(profile, mode=mode, key=api_key)
         key = (
             profile.name,
             profile.consent_key(),
@@ -2005,7 +2039,10 @@ class AgentTab(QWidget):
         self._refusals_said = set()
         self._hints_said = set()
         self.setup_hint.hide()
-        self.input.clear()
+        # (only the task sent: a text typed while its key was read stays - it
+        # was cleared with the task, N4-L7)
+        if self.input.toPlainText().strip() == task.strip():
+            self.input.clear()
         context = self._context_text()
         self.clear_attachments()
         self._append(tr("You:"), task)
@@ -2598,7 +2635,10 @@ class AgentDock(ExtensionDock):
         return dialog
 
     def _catalog_installed(self, tab, config, secrets, token: str) -> None:
-        stored = self.store_server(config, secrets or {}, token, parent=self)
+        self.store_server(config, secrets or {}, token, parent=self,
+                          then=lambda stored: self._catalog_stored(tab, stored))
+
+    def _catalog_stored(self, tab, stored) -> None:
         if stored is None:
             return
         self.reload_settings()
@@ -2971,11 +3011,25 @@ class AgentDock(ExtensionDock):
         profile = tab.profile() if tab is not None else None
         if profile is None:
             return None, ""
-        try:
-            key = self.key_lookup(profile.name) or ""
-        except Exception:  # noqa: BLE001 - no keyring: recognition without a key
-            log.exception("API key lookup failed for %s", profile.name)
-            key = ""
+        lookup = self.key_lookup
+
+        def key() -> str:
+            # (called on the recognition's own thread, never the GUI thread:
+            # ui.voice resolves a callable key there)
+            from ui import api_keys
+
+            known = api_keys.cached(profile.name) if lookup is LP.get_api_key else None
+            if known is not None:
+                return known
+            try:
+                # (on the keyring worker, in order with a save queued before)
+                from ui import background_task
+
+                return background_task.keyring_call(lambda: lookup(profile.name)) or ""
+            except Exception:  # noqa: BLE001 - no keyring: recognition without a key
+                log.exception("API key lookup failed for %s", profile.name)
+                return ""
+
         return profile, key
 
     def update_voice_look(self) -> None:
@@ -3205,10 +3259,10 @@ class AgentDock(ExtensionDock):
             return False
         if not confirm_detected_secrets(parent, detected):
             return False
-        config = self._store_detected(detected, detected.config(name=name, sandbox=sandbox),
-                                      parent)
-        on_done(config)
-        return config is not None
+        # (its secrets written on the keyring worker; on_done hears the result)
+        self._store_detected(detected, detected.config(name=name, sandbox=sandbox), parent,
+                             then=on_done)
+        return True
 
     def _install_detected(self, detected, name: str, on_done) -> None:
         taken = {s.name for s in self.agent_settings.mcp_servers}
@@ -3235,51 +3289,69 @@ class AgentDock(ExtensionDock):
 
     def _on_installed(self, on_done, detected, config, error: str) -> None:
         if config is not None:
-            config = self._store_detected(detected, config, self)
-        else:
-            QMessageBox.warning(self, tr("Detected MCP server"),
-                                tr("It was not installed: {why}").format(why=error))
-        on_done(config)
+            self._store_detected(detected, config, self, then=on_done)
+            return
+        QMessageBox.warning(self, tr("Detected MCP server"),
+                            tr("It was not installed: {why}").format(why=error))
+        on_done(None)
 
-    def _store_detected(self, detected, config, parent):
-        """Keep *config* (and *detected*'s secrets in the keyring); the
-        config, or None when that failed."""
+    def _store_detected(self, detected, config, parent, *, then=None):
+        """Keep *config* (and *detected*'s secrets in the keyring);
+        *then(config)* - None when that failed."""
         return self.store_server(config, detected.secrets, detected.token, parent=parent,
-                                 heading=tr("Detected MCP server"))
+                                 heading=tr("Detected MCP server"), then=then)
 
     def store_server(self, config, secrets: dict, token: str, *, parent=None,
-                     heading: str | None = None):
+                     heading: str | None = None, then=None) -> None:
         """Add *config* to Agent Settings and save them, its *secrets* and
-        *token* to the keyring first; the config, or None when a server of
-        that name exists or storing failed (said in a message)."""
+        *token* to the keyring first - on the keyring worker, in order (never
+        on the GUI thread: a locked keyring held the window). *then(config)*
+        - None when a server of that name exists or storing failed (said in
+        a message)."""
         from core import mcp_client as MC
+        from ui import background_task
 
         heading = heading or tr("MCP server")
         parent = parent or self
+        then = then or (lambda _config: None)
         settings = self.agent_settings
         if config.name in {s.name for s in settings.mcp_servers}:
-            return None
-        try:
+            then(None)
+            return
+
+        def write() -> None:
             for var, value in secrets.items():
                 if var in config.secret_env:
                     MC.set_secret(config.name, var, value)
             if token:
                 MC.set_token(config.name, token)
-        except Exception as exc:  # noqa: BLE001 - no keyring: say so, add nothing
+
+        def failed(exc: BaseException) -> None:  # no keyring: say so, add nothing
             QMessageBox.warning(parent, heading, tr(
                 "The secrets of {name} could not be stored in the keyring – it is not "
                 "added:").format(name=config.name) + f"\n{type(exc).__name__}")
-            return None
-        settings.mcp_servers.append(config)
-        settings.pin_servers()  # the user added it: its files as they are now
-        try:
-            self._save_agent_settings(settings)
-        except OSError as exc:
-            settings.mcp_servers.remove(config)
-            QMessageBox.warning(parent, heading,
-                                tr("The settings could not be saved:") + f"\n{exc}")
-            return None
-        return config
+            then(None)
+
+        def stored(_result) -> None:
+            if config.name in {s.name for s in settings.mcp_servers}:
+                then(None)
+                return
+            settings.mcp_servers.append(config)
+            settings.pin_servers()  # the user added it: its files as they are now
+            try:
+                self._save_agent_settings(settings)
+            except OSError as exc:
+                settings.mcp_servers.remove(config)
+                QMessageBox.warning(parent, heading,
+                                    tr("The settings could not be saved:") + f"\n{exc}")
+                then(None)
+                return
+            then(config)
+
+        background_task.keyring_task(
+            parent, write, stored, failed=failed, write=True,
+            text=tr("Saving the secrets of {name} in the keyring…").format(name=config.name),
+            title=heading)
 
     def emit_event(self, tab: AgentTab, event: dict) -> None:
         self.agent_event.emit(tab.session.id, event)

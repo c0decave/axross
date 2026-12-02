@@ -38,6 +38,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+#: A batch of renames, at most: this, and RENAME_SECONDS_EACH a file (s).
+RENAME_TIMEOUT_S = 60.0
+RENAME_SECONDS_EACH = 5.0
+
 
 def _validate_leaf_name(name: str, backend=None) -> None:
     """One safe name, by *backend*'s own rules as a transfer checks it
@@ -279,13 +283,16 @@ class BatchRenameDialog(QDialog):
                 )
                 return
 
-        # The server's part on a worker (ui.off_gui): five or so round trips
-        # a file held the window - a thousand remote files for minutes. The
-        # dialog says how far it is; clicks wait until it is done, so the
-        # batch is never left half staged under its temporary names.
+        # The server's part in the background (ui.background_task): five or
+        # so round trips a file - a thousand remote files take minutes, and a
+        # wait held every key and click meanwhile (release review 0.15.186,
+        # N5-H1). The dialog is off and says how far it is; the rest of
+        # axross takes input. It cannot be cancelled halfway - the batch is
+        # never left half staged under its temporary names: the note's
+        # Cancel says so, and its end is said either way.
         from PyQt6.QtCore import QTimer
 
-        from ui.off_gui import run_off_gui
+        from ui import background_task
 
         progress = {"done": 0, "total": len(to_rename), "phase": "Checking"}
         ticker = QTimer(self)
@@ -294,10 +301,45 @@ class BatchRenameDialog(QDialog):
             tr("{phase} {done} of {total}…").format(
                 phase=tr(progress["phase"]), done=progress["done"], total=progress["total"])))
         ticker.start()
-        try:
-            outcome = run_off_gui(lambda: self._rename_all(to_rename, selected_old_names, progress))
-        finally:
+        self._running = True
+        keeper = background_task.FocusKeeper(self)  # (the focus back afterwards: N6-H1)
+        for child in self.findChildren(QWidget):
+            if child is not self._status and child.parentWidget() is self:
+                child.setEnabled(False)
+        keeper.disabled()
+
+        def over() -> None:
             ticker.stop()
+            self._running = False
+            for child in self.findChildren(QWidget):
+                if child.parentWidget() is self:
+                    child.setEnabled(True)
+            keeper.restore()
+
+        def ended(outcome) -> None:
+            over()
+            self._renamed(outcome)
+
+        def failed(exc: BaseException) -> None:
+            over()
+            if isinstance(exc, TimeoutError):
+                text = tr("The renames did not end within {seconds} s; they go on in the "
+                          "background and their end is said when it comes.").format(
+                    seconds=f"{timeout:g}")
+            else:
+                text = tr("The renames stopped: {error}").format(error=exc)
+            QMessageBox.warning(self, tr("Rename Errors"), as_written(text))
+            self._update_preview()
+
+        timeout = RENAME_TIMEOUT_S + RENAME_SECONDS_EACH * len(to_rename)
+        task = background_task.start(
+            self, lambda: self._rename_all(to_rename, selected_old_names, progress), ended,
+            failed=failed, write=True, cancellable=False, timeout=timeout,
+            text=tr("Renaming {n} entries…").format(n=len(to_rename)), title=tr("Batch Rename"))
+        if task is None:
+            over()
+
+    def _renamed(self, outcome) -> None:
         if outcome[0] == "conflict":
             QMessageBox.warning(
                 self,
@@ -317,6 +359,17 @@ class BatchRenameDialog(QDialog):
                     renamed=renamed, n=len(errors)) + "\n".join(errors[:10])),
             )
         self.accept()
+
+    def reject(self) -> None:
+        if getattr(self, "_running", False):
+            return  # (the renames run: the dialog closes once they have ended)
+        super().reject()
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt
+        if getattr(self, "_running", False):
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def _tags_follow(self, moves: list[tuple[str, str, str]]) -> None:
         """The tags of each renamed entry (and of everything below a

@@ -229,7 +229,7 @@ COPY_SAFELY = Tour(
         ),
         TourStep(
             "Compare before you sync",
-            "View → Compare Panes… compares the active pane's folder with the target pane's. "
+            "Tools → Compare Panes… (Ctrl+Alt+C) compares the active pane's folder with the target pane's. "
             "Identical files are hidden; a file on one side only can be copied over. Sync… "
             "shows exactly what it would do before it does anything, and On conflict starts "
             "at Ask me (nothing is overwritten).",
@@ -260,7 +260,7 @@ FIND_ORGANIZE = Tour(
     (
         TourStep(
             "Find Files",
-            "Edit → Find Files… (Alt+F7) searches folders on every open connection at once – "
+            "Search → Find Files… (Alt+F7) searches folders on every open connection at once – "
             "by name, type, content, size and date, also inside archives. Results stream in "
             "while it runs; Save as Smart Folder… keeps the search in the bookmarks.",
             "axFindFilesAction",
@@ -274,7 +274,7 @@ FIND_ORGANIZE = Tour(
         TourStep(
             "Tags",
             "Right click → Tags marks files on any connection with a coloured tag (Important, "
-            "Review later, or a new one). View → Tagged Files… lists the files of every tag "
+            "Review later, or a new one). Search → Tagged Files… lists the files of every tag "
             "and goes to them. Tags follow files you move in axross.",
             "axTaggedFilesAction",
         ),
@@ -328,7 +328,7 @@ AUTOMATE = Tour(
             "Scripts",
             "Write Python against axross.* and save it here; Run starts the script in its "
             "own process and Stop ends it. Help → Scripting Guide has the API; axross "
-            "--script FILE runs a script without the window, View → Scheduled Jobs… on an "
+            "--script FILE runs a script without the window, Tools → Scheduled Jobs… on an "
             "interval.",
             "axScriptsDock",
             reveal=True,
@@ -344,7 +344,7 @@ AUTOMATE = Tour(
             "MCP",
             "axross --mcp-server lets an LLM client such as Claude Desktop or Cline use your "
             "connections as MCP tools – read-only, unless --mcp-write adds the write tools, "
-            "kept to one folder. Tools → MCP Servers… is the other direction: MCP servers "
+            "kept to one folder. Tools → Agent → MCP Servers… is the other direction: MCP servers "
             "whose tools the Agent may use.",
             "axMcpServersAction",
         ),

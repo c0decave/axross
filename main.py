@@ -380,12 +380,206 @@ def build_parser() -> argparse.ArgumentParser:
         "Manage Extensions… can still switch one on). For a start that hangs or "
         "crashes in an extension",
     )
+    parser.add_argument(
+        "--profile",
+        metavar="NAME",
+        default=None,
+        help="Open the PATH on this saved connection (Connection Manager) instead of "
+        "the local disk: axross --profile=NAME -- /remote/path. Connects as Quick "
+        "Connect does (it asks for a password that is not stored).",
+    )
+    parser.add_argument(
+        "--connection-manager",
+        metavar="NAME",
+        nargs="?",
+        const="",
+        default=None,
+        help="Open the Connection Manager at the start, with the saved connection NAME "
+        "loaded when one is given (to store a password for it; a key's passphrase is "
+        "never stored).",
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help="Show these files or folders in panes, each selected in the folder "
+        "holding it. Taken literally (no ~ or wildcards); put -- before paths that "
+        "start with '-'.",
+    )
     _add_mode_arguments(parser)
     return parser
 
 
+#: The most PATHs one start takes (``axross -- *`` in a large folder): more
+#: is refused with exit code 2 - 5,000 on a hung mount ended in a traceback,
+#: 20,000 took 13 s to look at.
+MAX_COMMAND_LINE_PATHS = 1000
+#: The threads that look at the PATHs at most (one per path could not be
+#: started for thousands), and the time all of them get together.
+PATH_CHECK_THREADS = 16
+PATH_CHECK_SECONDS = 1.0
+
+
+def command_line_targets_problem(args, environ=None) -> str | None:
+    """Why the paths / --profile of *args* cannot be used (None: they can).
+    They open panes in the window: not with --script or an MCP mode."""
+    wants = (
+        bool(getattr(args, "paths", None))
+        or getattr(args, "profile", None) is not None
+        or getattr(args, "connection_manager", None) is not None
+    )
+    if not wants:
+        return None
+    if getattr(args, "script", None):
+        return (
+            "--script runs a script and exits; PATH, --profile and --connection-manager "
+            "open the window."
+        )
+    env = os.environ if environ is None else environ
+    if env.get("AXROSS_MCP", "").strip().lower() in _TRUTHY and not getattr(args, "script", None):
+        return (
+            "AXROSS_MCP is set, which serves MCP tools and opens no window; PATH, --profile "
+            "and --connection-manager need the window (unset AXROSS_MCP)."
+        )
+    if args.mcp_server or args.mcp_http or args.mcp_list_tools:
+        return (
+            "an MCP mode serves tools and opens no window; PATH, --profile and "
+            "--connection-manager need the window."
+        )
+    if getattr(args, "profile", None) is not None and not args.profile.strip():
+        return "--profile needs the name of a saved connection."
+    paths = getattr(args, "paths", None) or []
+    if len(paths) > MAX_COMMAND_LINE_PATHS:
+        return (f"{len(paths)} paths are more than the {MAX_COMMAND_LINE_PATHS} the command "
+                "line takes: name their folder instead.")
+    return None
+
+
+def command_line_targets_missing(args) -> str | None:
+    """What the command line names that is not there (None: all is): a
+    saved connection of --profile or --connection-manager that does not
+    exist, a local PATH that does not exist. Said, with exit code 2 - the
+    caller (axross-files-matrix's "Open in axross") learns it failed.
+    Remote paths are checked once connected, in the window."""
+    names = [n for n in (getattr(args, "profile", None), getattr(args, "connection_manager", None)) if n]
+    if names:
+        from core.profiles import ProfileManager
+
+        try:
+            known = set(ProfileManager().list_names())
+        except Exception:  # noqa: BLE001 - an unreadable file: the window says it
+            known = None
+        for name in names:
+            if known is not None and name not in known:
+                return f"no saved connection named {name!r} (Connection Manager)."
+    if getattr(args, "profile", None) is None:
+        paths = list(getattr(args, "paths", None) or [])
+        # (all looked at together, within one second: paths on mounts that
+        # do not answer never hold the start - the window says it then)
+        for path, there in zip(paths, _lexists_within(paths, PATH_CHECK_SECONDS)):
+            if there is False:
+                return f"no such file or folder: {_printable(path)}"
+    return None
+
+
+def _lexists_within(paths: list[str], seconds: float,
+                    threads: int | None = None) -> list[bool | None]:
+    """os.path.lexists of each of *paths*, looked at by at most *threads*
+    workers (PATH_CHECK_THREADS) taking the next path in turn, all within
+    *seconds* from the call; None for one not answered in time (a path on
+    a mount that does not answer holds one worker, the others go on). A
+    worker that cannot be started is done without: the paths it would have
+    looked at stay unknown."""
+    import threading
+    import time
+
+    deadline = time.monotonic() + seconds
+    results: list[bool | None] = [None] * len(paths)
+    lock = threading.Lock()
+    turn = [0]
+    # Taken folder by folder in turn - the first path of every folder, then
+    # the second ...: the paths of a mount that does not answer usually share
+    # their folder, and 16 of them first held every worker, so a missing path
+    # after them was never said (review N-L6).
+    order = _round_robin_by_folder(paths)
+
+    def work() -> None:
+        while time.monotonic() < deadline:
+            with lock:
+                if turn[0] >= len(order):
+                    return
+                k = order[turn[0]]
+                turn[0] += 1
+            try:
+                there = os.path.lexists(paths[k])
+            except (OSError, ValueError):  # (a NUL in it)
+                there = False
+            with lock:
+                results[k] = there
+
+    workers = []
+    for _ in range(min(threads or PATH_CHECK_THREADS, len(paths))):
+        worker = threading.Thread(target=work, name="path-check", daemon=True)
+        try:
+            worker.start()
+        except RuntimeError:  # can't start new thread
+            break
+        workers.append(worker)
+    for worker in workers:
+        worker.join(max(0.0, deadline - time.monotonic()))
+    with lock:
+        return list(results)
+
+
+def _round_robin_by_folder(paths: list[str]) -> list[int]:
+    """The indexes of *paths*, in turn by the top folder they are under
+    (``/mnt``, ``/home`` ...: where a mount usually hangs below), then by
+    their own folder - the groups in the order they first come. Paths of a
+    hung mount, each in a folder of its own, all came first before
+    (review 3, N3-L5)."""
+    by_top: dict[str, dict[str, list[int]]] = {}
+    for k, path in enumerate(paths):
+        full = os.path.abspath(path)
+        parts = [p for p in full.split(os.sep) if p]
+        top = parts[0] if len(parts) > 1 else ""
+        by_top.setdefault(top, {}).setdefault(os.path.dirname(full), []).append(k)
+    columns = []
+    for folders in by_top.values():
+        inner = list(folders.values())
+        ordered: list[int] = []
+        for depth in range(max(len(c) for c in inner)):
+            ordered.extend(c[depth] for c in inner if depth < len(c))
+        columns.append(ordered)
+    order: list[int] = []
+    for depth in range(max((len(c) for c in columns), default=0)):
+        order.extend(c[depth] for c in columns if depth < len(c))
+    return order
+
+
+def qt_argv(argv: list[str]) -> list[str]:
+    """What QApplication is given of *argv*: the program's name only. axross
+    takes no Qt option ("-platform", "-stylesheet", "-reverse",
+    "-platformpluginpath" ...) - the environment's QT_* variables still
+    work - so none can come in as a PATH. Also sets the environment Qt
+    starts with (core.qt_start: no "@2x" lookups of pictures)."""
+    from core.qt_start import qt_argv as _qt_argv
+
+    return _qt_argv(argv)
+
+
+def _printable(text: str) -> str:
+    """*text* with its control characters escaped (no escape sequence of
+    a path reaches the terminal)."""
+    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in str(text))
+
+
 def main() -> int:
     global _NOTIFY_FD
+    # The secrets of the environment hidden from /proc/<pid>/environ - now,
+    # on this thread, before any other runs (core.env_scrub).
+    from core import env_scrub
+
+    env_scrub.scrub()
     # First of all: a one-file bundle keeps reading its modules from the file
     # it started from, even after an update renamed a new version over it
     # (core.frozen_archive; before, the next late import failed in zlib).
@@ -460,6 +654,18 @@ def main() -> int:
         from core.svg_worker import _child_main as svg_worker_main
 
         return svg_worker_main()
+    if sys.argv[1:2] == ["--font-worker"]:
+        # A font's preview drawn (core.font_worker starts it): stdin/stdout
+        # are its channel. The frozen build's "python -c".
+        from core.font_worker import _child_main as font_worker_main
+
+        return font_worker_main()
+    if sys.argv[1:2] == ["--rich-worker"]:
+        # A page of untrusted HTML or Markdown laid out and painted
+        # (core.rich_render starts it): stdin/stdout are its channel.
+        from core.rich_render import _child_main as rich_worker_main
+
+        return rich_worker_main()
     if sys.argv[1:2] == ["--pdf-worker"]:
         # PDF pages drawn for the media viewer and the thumbnails
         # (core.pdf_worker starts it): stdin/stdout are its channel.
@@ -491,6 +697,10 @@ def main() -> int:
 
         return multimedia_probe_main()
     args = build_parser().parse_args()
+    problem = command_line_targets_problem(args) or command_line_targets_missing(args)
+    if problem:
+        print(f"axross: {problem}", file=sys.stderr)
+        return 2
     detach = should_detach(args, os.environ, (sys.stdout, sys.stderr))
     consume_detached_marker(os.environ)
     # The detached parent's pipe (in its child only): out of the environment
@@ -538,6 +748,12 @@ def _add_mode_arguments(parser: argparse.ArgumentParser) -> None:
 def _run(args) -> int:
     setup_logging(args.debug, args.verbose)
     log = logging.getLogger("axross")
+    # A library older than the first release free of its known advisories (pyproject.toml's floors:
+    # pip installs none for axross; one installed without them, --no-deps or brought by something
+    # else): the log says so. Nothing for a distribution's own libraries, nor for a one-file build.
+    from core import dep_floors
+
+    dep_findings = dep_floors.log_findings(logging.getLogger("core.dep_floors"))
     crash_log = enable_crash_traces()
     if crash_log is not None:
         log.info("Crash traces go to %s", crash_log)
@@ -706,7 +922,11 @@ def _run(args) -> int:
 
     from ui.main_window import MainWindow
 
-    app = QApplication(sys.argv)
+    # Qt gets the program's name only: it acts on its own options anywhere in
+    # argv, after "--" too - "axross -- -reverse -stylesheet=x.qss" turned the
+    # window right to left with x.qss its style sheet, "-platform" switched
+    # the platform plugin. argparse took all of them as PATHs already.
+    app = QApplication(qt_argv(sys.argv))
     app.setApplicationName("Axross")
     app.setOrganizationName("axross")
     # Qt's own button texts (OK, Cancel, Apply...) in the interface language.
@@ -740,7 +960,19 @@ def _run(args) -> int:
     # Disarmed on the first event-loop pass: the window is up then.
     from PyQt6.QtCore import QTimer
 
+    # axross PATH ... / axross --profile=NAME -- PATH: after the window is up
+    # (the restored layout first; nothing here touches a file system).
+    if args.paths or args.profile is not None:
+        QTimer.singleShot(0, lambda: window.open_from_command_line(list(args.paths), args.profile))
+    if args.connection_manager is not None:
+        QTimer.singleShot(0, lambda: window.open_connection_manager(args.connection_manager))
+
     QTimer.singleShot(0, watchdog.window_shown)
+    # What the first right-click and double-click need, imported on a worker
+    # meanwhile: the first menu imported it on the GUI thread (ui.import_warmup).
+    from ui.import_warmup import schedule as _warm_up_imports
+
+    _warm_up_imports()
 
     log.info("Application ready")
     if smoke_ms is not None:
@@ -751,10 +983,37 @@ def _run(args) -> int:
         from ui.update_ui import schedule_start_check
 
         schedule_start_check(window)
+        QTimer.singleShot(0, window.offer_whats_new)  # once after an update, before the tour
         # Once: a notice in the status bar offers the Getting Started tour
         # (never a dialog - nothing at the start may wait for an answer).
         QTimer.singleShot(0, window.offer_getting_started_tour)
+        # A pip install with libraries older than their advisory floors: said
+        # in the status bar too (the log alone was read by nobody).
+        if dep_findings:
+            QTimer.singleShot(0, lambda: window.show_dependency_advisories(dep_findings))
     status = app.exec()
+    # No worker may still be doing Qt work while Qt is taken down: the
+    # import warm-up parses the Handbook into a QTextDocument, and one still
+    # in setMarkdown crashed the exit (SIGSEGV after "Cleanup complete",
+    # under load). Waited for here; one that does not end in time is not
+    # raced: the process ends now, its log flushed.
+    from ui import import_warmup
+
+    if not import_warmup.finish():
+        log.warning("A background worker is still running Qt code at the end; "
+                    "ending the process without Qt's clean-up")
+        # (os._exit skips atexit: a local shell that ignored the hangup of
+        # its closed terminal would outlive axross)
+        terminals = sys.modules.get("ui.terminal_widget")
+        if terminals is not None:
+            terminals.end_unreaped_shells()
+        logging.shutdown()
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except (OSError, ValueError, AttributeError):
+                pass
+        os._exit(status)
     # The window and every other Qt object Python owns go now: when this
     # frame ends, releasing ``app`` deletes them from inside PyQt's walk of
     # sip's object map, and a destructor that calls back into Python there

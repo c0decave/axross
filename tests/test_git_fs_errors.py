@@ -46,7 +46,11 @@ def test_the_editor_only_catches_oserror():
     is what decides whether the user sees a dialog or a traceback."""
     source = (Path(__file__).resolve().parent.parent / "ui/text_editor.py").read_text()
     body = source[source.index("def _save_file"):source.index("def _save_atomic")]
-    assert "except OSError" in body
+    # (the save runs in the background since release review 0.15.186, N5-H1:
+    # every failure of its check and its write reaches a failed() callback
+    # that says it in a box - none is a traceback)
+    assert "def check_failed(exc: BaseException)" in body
+    assert "def not_written(e: BaseException)" in body
     assert "except zlib" not in body, (
         "the editor must not need to know about zlib — the backend normalises"
     )

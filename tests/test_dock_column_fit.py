@@ -228,8 +228,12 @@ def test_happy_room_back_stacks_the_auto_tabbed_docks_in_their_order(plain):
     fit.fit_now()
     pump()
     assert len(shown(win, RIGHT)) < 4
+    assert fit.auto_tabbed() != []
     hold(win, 900, 1200)
-    assert fit.fit_now() is True
+    # The fit's own settle timer (SETTLE_MS) may have stacked them already:
+    # under load hold()'s pump of 0.1 s outlasted it. Then nothing is left
+    # to change; else fit_now() does it and says so.
+    assert fit.fit_now() is True or fit.auto_tabbed() == []
     pump()
     assert all(not tabbed(win, d) for d in docks)
     assert column_order(win) == before

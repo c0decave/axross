@@ -9,6 +9,7 @@ Each test here failed before.
 
 from __future__ import annotations
 
+import base64
 import gzip
 import io
 import os
@@ -28,6 +29,7 @@ sys.path.insert(0, str(PACKAGING))
 sys.dont_write_bytecode, _WROTE = True, sys.dont_write_bytecode  # (no __pycache__ in the exported repo's files)
 
 import reproducible_sdist as RS  # noqa: E402
+import reproducible_wheel as RW  # noqa: E402
 import system_libraries as SL  # noqa: E402
 
 sys.dont_write_bytecode = _WROTE
@@ -424,3 +426,352 @@ def test_sad_the_windows_and_macos_programs_leave_the_minimal_platform_out():
                  "PyQt6/Qt6/plugins/platforms/libqcocoa.dylib", "PyQt6/Qt6/plugins/platforms/libqoffscreen.dylib",
                  "PyQt6/Qt6/plugins/platforms/libqxcb.so", "PyQt6/Qt6/plugins/platforms/libqoffscreen.so"):
         assert not dropped(kept), kept
+
+
+# -- sign_release.py: the passphrase stays with it, and only the pinned repository's release is signed --------
+
+def test_sad_the_key_s_passphrase_reaches_no_gh_child(monkeypatch):
+    """Before: every gh child inherited AXROSS_MARKDOWN_KEY_PASSPHRASE with the rest of the environment."""
+    sign = _sign_release()
+    monkeypatch.setenv(sign.PASSPHRASE_ENV, "a passphrase")
+    monkeypatch.setenv("GH_TOKEN", "kept")
+    seen = {}
+
+    def fake(command, **more):
+        seen.update(env=more.get("env"), command=command)
+        return type("Done", (), {"stdout": "ok"})()
+
+    monkeypatch.setattr(sign.subprocess, "run", fake)
+    assert sign.gh("release", "view", "v1", capture=True) == "ok"
+    assert seen["command"][:1] == ["gh"] and seen["env"] is not None
+    assert sign.PASSPHRASE_ENV not in seen["env"] and seen["env"].get("GH_TOKEN") == "kept"
+
+    def missing(*_args, **_more):
+        raise FileNotFoundError("gh")
+
+    monkeypatch.setattr(sign.subprocess, "run", missing)
+    with pytest.raises(SystemExit) as stopped:  # (no gh: said - it was a traceback; nothing signed either way)
+        sign.gh("release", "view", "v1")
+    assert "gh" in str(stopped.value) and "not installed" in str(stopped.value)
+
+
+def test_sad_a_release_of_another_repository_is_not_signed_with_the_pinned_key(tmp_path, monkeypatch, capsys):
+    """Before: "--repo evil/fork" checked the fork's files against the fork's own workflow and would then
+    have signed them with the pinned key. Refused - before the key is opened - unless the long option that
+    names a test is given, which says so loudly."""
+    sign = _sign_release()
+    key, pinned, _raw = _key(tmp_path)
+    called = []
+    monkeypatch.setattr(sign, "release", lambda *args, **more: called.append(args))
+    monkeypatch.setattr(sign, "load_key", lambda *args, **more: called.append("key") or object())
+    monkeypatch.setattr(sign, "pinned_keys", lambda *args, **more: [])
+    with pytest.raises(SystemExit) as stopped:
+        sign.main(["release", "v1.0.0", "--key", str(key), "--repo", "evil/fork", "--pinned-from", str(pinned)])
+    assert "evil/fork" in str(stopped.value) and sign.REPO in str(stopped.value) and called == []
+    assert sign.main(["release", "v1.0.0", "--key", str(key), "--pinned-from", str(pinned)]) == 0
+    assert called[-1][-2] == sign.REPO
+    called.clear()
+    assert sign.main(["release", "v1.0.0", "--key", str(key), "--repo", "mine/test", "--pinned-from", str(pinned),
+                      "--sign-for-a-repo-that-is-not-the-pinned-one"]) == 0
+    assert called[-1][-2] == "mine/test" and "WARNING" in capsys.readouterr().err
+
+    def no_terminal(*_args, **_more):
+        raise EOFError
+
+    monkeypatch.setattr(sign, "load_key", no_terminal)
+    with pytest.raises(SystemExit) as stopped:  # (no terminal to ask the passphrase on: said)
+        sign.main(["pubkey", "--key", str(key)])
+    assert sign.PASSPHRASE_ENV in str(stopped.value)
+
+
+def test_sad_the_release_workflow_names_its_runners_and_checks_the_package_s_version():
+    """By the workflow's text: the tag was checked against pyproject.toml, not against the package's own
+    version; started by hand on a tag it left a second set of attestations; every checkout drops its
+    credentials. (The runners' names stay axross's own build's - tests/test_export_standalone.py holds the
+    two workflows to one list.)"""
+    text = (ROOT / "scripts" / "standalone_repo" / "axross-markdown" / ".github" / "workflows"
+            / "release.yml").read_text(encoding="utf-8")
+    assert "src/axross_markdown/__init__.py" in text and "the package $own" in text
+    attest = text[text.index("- name: Build provenance of every asset"):]
+    assert attest.split("uses:")[0].strip().endswith("if: github.event_name == 'push'")
+    checkouts = text.count("actions/checkout@")
+    assert checkouts and text.count("persist-credentials: false") == checkouts
+
+
+# -- the wheel, the same bytes for the same commit ------------------------------------------------------
+
+
+def _wheel(files: dict[str, bytes], order: list[str], mode: int, when: tuple, folders: bool = False) -> bytes:
+    """A wheel as a build writes it: *files* in *order* with the builder's *mode* and time."""
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as packed:
+        if folders:
+            packed.writestr(zipfile.ZipInfo("axross_markdown/", date_time=when), b"")
+        for name in order:
+            info = zipfile.ZipInfo(name, date_time=when)
+            info.external_attr = (0o100000 | mode | (0o111 if name.endswith(".sh") else 0)) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            packed.writestr(info, files[name])
+    return out.getvalue()
+
+
+def _wheel_files() -> dict[str, bytes]:
+    import hashlib
+
+    files = {"axross_markdown/__init__.py": b'__version__ = "1.0"\n', "axross_markdown/_ax/core/a.py": b"A = 1\n",
+             "axross_markdown/run.sh": b"#!/bin/sh\n", "axross_markdown-1.0.dist-info/METADATA": b"Name: x\n",
+             "axross_markdown-1.0.dist-info/WHEEL": b"Wheel-Version: 1.0\n"}
+    record = "".join(
+        f"{name},sha256={base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=').decode()},{len(data)}\n"
+        for name, data in files.items()) + "axross_markdown-1.0.dist-info/RECORD,,\n"
+    files["axross_markdown-1.0.dist-info/RECORD"] = record.encode()
+    return files
+
+
+def test_sad_the_wheel_is_the_same_bytes_whatever_the_builder_s_umask_and_order(tmp_path):
+    """release.yml said "the wheel is reproducible already": its entries' modes were the build's own files'
+    (0644, 0600, 0664 - the builder's umask and checkout), so two builds of one commit and the released
+    wheel were three different files of the same contents. packaging/reproducible_wheel.py writes it
+    again: modes 0644 / 0755, the commit's time, a fixed order, RECORD the last."""
+    import zipfile
+
+    files = _wheel_files()
+    names = list(files)
+    first = _wheel(files, names, 0o644, (2026, 11, 20, 10, 0, 0))
+    second = _wheel(files, list(reversed(names)), 0o600, (2026, 11, 21, 23, 59, 58), folders=True)
+    third = _wheel(files, sorted(names), 0o664, (2026, 11, 20, 10, 0, 0))
+    assert len({first, second, third}) == 3
+    one, two, three = (RW.rewritten(data, 1700000000) for data in (first, second, third))
+    assert one == two == three
+    assert RW.rewritten(one, 1700000000) == one  # (written again: the same)
+    with zipfile.ZipFile(io.BytesIO(one)) as packed:
+        infos = packed.infolist()
+        assert [info.filename for info in infos][-1] == "axross_markdown-1.0.dist-info/RECORD"
+        assert [info.filename for info in infos][:3] == ["axross_markdown/__init__.py",
+                                                         "axross_markdown/_ax/core/a.py", "axross_markdown/run.sh"]
+        assert {info.filename: oct(info.external_attr >> 16) for info in infos}["axross_markdown/run.sh"] == "0o100755"
+        assert {oct(info.external_attr >> 16) for info in infos} == {"0o100644", "0o100755"}
+        assert {info.date_time for info in infos} == {(2023, 11, 14, 22, 13, 20)}
+        assert {info.filename: packed.read(info) for info in infos} == files  # (no content touched)
+    assert RW.problems(one) == []
+    assert any("modes" in problem for problem in RW.problems(second))
+    assert any("order" in problem for problem in RW.problems(second))
+    assert RW.rewritten(first, 0) == RW.rewritten(first, 315532800)  # (no time before a zip's 1980)
+
+
+def test_sad_a_wheel_whose_file_is_not_the_one_record_names_is_refused(tmp_path):
+    """--check (the release runs it): a file changed after RECORD was written, one RECORD does not name,
+    one it names that is missing."""
+    files = _wheel_files()
+    changed = {**files, "axross_markdown/_ax/core/a.py": b"A = 2\n"}
+    extra = {**files, "axross_markdown/planted.py": b"import os\n"}
+    fewer = {name: data for name, data in files.items() if not name.endswith("/a.py")}
+    when = (2026, 1, 1, 0, 0, 0)
+    assert any("a.py is not the file RECORD names" in p for p in RW.problems(RW.rewritten(
+        _wheel(changed, list(changed), 0o644, when), 1700000000)))
+    assert any("planted.py is not in RECORD" in p for p in RW.problems(RW.rewritten(
+        _wheel(extra, list(extra), 0o644, when), 1700000000)))
+    assert any("a.py of RECORD is missing" in p for p in RW.problems(RW.rewritten(
+        _wheel(fewer, list(fewer), 0o644, when), 1700000000)))
+    good, bad = tmp_path / "good.whl", tmp_path / "bad.whl"
+    good.write_bytes(_wheel(files, list(files), 0o600, when))
+    bad.write_bytes(_wheel(changed, list(changed), 0o644, when))
+    script = str(PACKAGING / "reproducible_wheel.py")
+    env = dict(os.environ, SOURCE_DATE_EPOCH="1700000000")
+    assert subprocess.run([sys.executable, script, "--check", str(good)], capture_output=True, timeout=60,
+                          env=env).returncode == 1  # (not written again yet: the build's modes)
+    assert subprocess.run([sys.executable, script, str(good), str(bad)], capture_output=True, timeout=60,
+                          env=env).returncode == 0
+    assert subprocess.run([sys.executable, script, "--check", str(good)], capture_output=True, timeout=60,
+                          env=env).returncode == 0
+    out = subprocess.run([sys.executable, script, "--check", str(bad)], capture_output=True, text=True, timeout=60,
+                         env=env)
+    assert out.returncode == 1 and "::error::bad.whl" in out.stdout
+
+
+def test_sad_the_release_writes_the_wheel_again_and_checks_it():
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    assert "the wheel is reproducible already" not in workflow
+    build = workflow.index("python -m build --no-isolation --outdir release/")
+    again = workflow.index("python packaging/reproducible_wheel.py release/*.whl")
+    check = workflow.index("python packaging/reproducible_wheel.py --check release/*.whl")
+    tested = workflow.index("pip install --no-deps release/*.whl")
+    assert build < again < check < tested  # (the wheel tested and released is the one written again)
+    assert "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) python packaging/reproducible_wheel.py" in workflow
+    assert workflow.index("umask 022") < build
+
+
+@pytest.mark.skipif(os.name != "posix", reason="umask, TZ")
+def test_sad_two_builds_of_the_export_under_other_umasks_give_one_wheel(tmp_path):
+    """The real thing: the export built twice with ``python -m build --no-isolation`` as the release
+    builds it - under umask 022, and under umask 077 with another time zone, locale and its files' times
+    and modes changed - then written again: one SHA-256 (the builds themselves differ)."""
+    import hashlib
+
+    pytest.importorskip("build")
+    setuptools = pytest.importorskip("setuptools")
+    if int(setuptools.__version__.split(".")[0]) < 77:
+        pytest.skip("the export's build needs setuptools 77")
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import export_standalone as ES
+
+    first = ES.export("markdown", tmp_path / "one")
+    second = tmp_path / "two"
+    shutil.copytree(first, second)
+    for path in second.rglob("*"):
+        if path.is_file():
+            path.chmod(0o600)
+            os.utime(path, (1577836800, 1577836800))
+    wheels = []
+    for folder, mask, extra in ((first, 0o022, {}), (second, 0o077, {"TZ": "Asia/Tokyo", "LC_ALL": "C"})):
+        env = {**os.environ, "SOURCE_DATE_EPOCH": "1700000000", **extra}
+        env.pop("PYTHONPATH", None)
+        out = subprocess.run([sys.executable, "-m", "build", "--no-isolation", "--wheel", "--outdir",
+                              str(folder / "dist"), str(folder)], capture_output=True, text=True, timeout=600,
+                             env=env, cwd=str(folder), preexec_fn=lambda mask=mask: os.umask(mask))
+        if out.returncode and "No module named" in out.stderr:
+            pytest.skip("no build backend here")
+        assert out.returncode == 0, out.stderr[-2000:]
+        (wheel,) = (folder / "dist").glob("*.whl")
+        wheels.append(wheel)
+    built = [hashlib.sha256(wheel.read_bytes()).hexdigest() for wheel in wheels]
+    assert built[0] != built[1], "the two builds were the same already: the test no longer shows the defect"
+    script = str(first / "packaging" / "reproducible_wheel.py")
+    env = dict(os.environ, SOURCE_DATE_EPOCH="1700000000")
+    for wheel in wheels:
+        assert subprocess.run([sys.executable, script, str(wheel)], capture_output=True, timeout=120,
+                              env=env).returncode == 0
+        assert subprocess.run([sys.executable, script, "--check", str(wheel)], capture_output=True, timeout=120,
+                              env=env).returncode == 0
+    again = [hashlib.sha256(wheel.read_bytes()).hexdigest() for wheel in wheels]
+    assert again[0] == again[1]
+    import zipfile
+
+    with zipfile.ZipFile(wheels[0]) as packed:  # (what the wheel carries: one small catalogue, no empty ones)
+        names = packed.namelist()
+        catalogues = [name for name in names if "/resources/i18n/" in name and name.endswith(".json")]
+        assert catalogues == ["axross_markdown/_ax/resources/i18n/de.json"]
+        assert packed.getinfo(catalogues[0]).file_size < 60_000
+        assert not [name for name in names if name.startswith("tests/") or name.endswith(".pyc")]
+
+
+# -- sign_release.py as the maintainer runs it ----------------------------------------------------------
+
+
+_FAKE_GH = '''#!{python}
+"""A stand-in for the GitHub CLI: one draft release in a folder; what it was asked, kept."""
+import json, os, shutil, sys
+from pathlib import Path
+
+release, state = Path({release!r}), Path({state!r})
+args = sys.argv[1:]
+with open(state / "calls.jsonl", "a") as log:
+    log.write(json.dumps(args) + "\\n")
+
+
+def option(name):
+    return args[args.index(name) + 1]
+
+
+if args[:2] == ["release", "download"]:
+    shutil.copyfile(release / option("--pattern"), Path(option("--dir")) / option("--pattern"))
+elif args[:2] == ["release", "view"]:
+    print("\\n".join(sorted(path.name for path in release.iterdir())))
+elif args[:2] == ["attestation", "verify"]:
+    refused = (state / "unattested").read_text().split() if (state / "unattested").exists() else []
+    if Path(args[2]).name in refused:
+        sys.exit(1)
+elif args[:2] == ["release", "upload"]:
+    shutil.copyfile(args[3], release / Path(args[3]).name)
+elif args[:2] == ["release", "edit"]:
+    (state / "published").write_text(" ".join(args))
+else:
+    sys.exit("gh: not expected: " + " ".join(args))
+'''
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a gh of its own on PATH, the key's mode")
+def test_happy_sign_release_run_as_a_program_against_a_draft_signs_what_the_updater_and_openssl_accept(tmp_path):
+    """The whole run, as the maintainer makes it (``sign_release.py release vX.Y.Z --key KEY --publish``; the
+    other tests call its functions): the script as a program, a ``gh`` of its own on PATH that serves a
+    draft from a folder, a key made here. Every file's attestation is asked for this repository, this
+    workflow and this tag before anything is signed; SHA256SUMS.sig is uploaded, then the release
+    published; the signature is one the updater takes (core.markdown_update.signed_sums) and one the
+    README's OpenSSL command verifies. A file without its attestation, a key others may read, a key not
+    pinned: nothing is uploaded."""
+    import json
+
+    pytest.importorskip("cryptography")
+    key, pinned, raw = _key(tmp_path)
+    release, state, tools = tmp_path / "release", tmp_path / "state", tmp_path / "bin"
+    for folder in (release, state, tools):
+        folder.mkdir()
+    files = {**_release_files(), "LICENSE": b"Apache\n"}
+    for name, data in files.items():
+        (release / name).write_bytes(data)
+    (release / "SHA256SUMS").write_text("".join(f"{_sha(data)}  {name}\n" for name, data in sorted(files.items())))
+    gh = tools / "gh"
+    gh.write_text(_FAKE_GH.format(python=sys.executable, release=str(release), state=str(state)))
+    gh.chmod(0o755)
+    script = ROOT / "scripts" / "standalone_repo" / "axross-markdown" / "scripts" / "sign_release.py"
+    env = dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}")
+    env.pop("AXROSS_MARKDOWN_KEY_PASSPHRASE", None)
+
+    def run(*extra: str, pinned_from=pinned):
+        return subprocess.run([sys.executable, str(script), "release", "v9.9.9", "--key", str(key),
+                               "--pinned-from", str(pinned_from), *extra], capture_output=True, text=True,
+                              timeout=120, env=env)
+
+    # a file the workflow did not attest: nothing signed, nothing uploaded, not published
+    (state / "unattested").write_text("axross-mdcat-9.9.9-windows-x64.exe\n")
+    out = run("--publish")
+    assert out.returncode == 1 and "no attestation" in out.stderr and "axross-mdcat-9.9.9-windows-x64.exe" in out.stderr
+    assert not (release / "SHA256SUMS.sig").exists() and not (state / "published").exists()
+    (state / "unattested").unlink()
+    # a key others may read; a key the updater does not pin
+    key.chmod(0o644)
+    out = run()
+    assert out.returncode == 1 and "others may read the release key" in out.stderr
+    key.chmod(0o600)
+    other = tmp_path / "other.py"
+    other.write_text('TRUSTED_KEYS: tuple[str, ...] = (\n    "' + base64.b64encode(bytes(32)).decode() + '",\n)\n')
+    out = run(pinned_from=other)
+    assert out.returncode == 1 and "not pinned in the updater" in out.stderr
+    assert not (release / "SHA256SUMS.sig").exists()
+    # the release as built: signed, uploaded, published
+    (state / "calls.jsonl").unlink()
+    out = run("--publish")
+    assert out.returncode == 0, out.stderr
+    assert "SHA256SUMS.sig uploaded" in out.stdout and "v9.9.9 published" in out.stdout
+    calls = [json.loads(line) for line in (state / "calls.jsonl").read_text().splitlines()]
+    verified = [call for call in calls if call[:2] == ["attestation", "verify"]]
+    assert sorted(Path(call[2]).name for call in verified) == sorted([*files, "SHA256SUMS"])
+    for call in verified:
+        assert call[call.index("--repo") + 1] == "c0decave/axross-markdown"
+        assert call[call.index("--signer-workflow") + 1] == "c0decave/axross-markdown/.github/workflows/release.yml"
+        assert call[call.index("--source-ref") + 1] == "refs/tags/v9.9.9" and "--deny-self-hosted-runners" in call
+    kinds = [tuple(call[:2]) for call in calls]
+    assert kinds.index(("release", "upload")) > max(i for i, kind in enumerate(kinds) if kind == ("attestation", "verify"))
+    assert kinds[-1] == ("release", "edit") and "--draft=false" in calls[-1] and "--latest" in calls[-1]
+    signature, sums = (release / "SHA256SUMS.sig").read_bytes(), (release / "SHA256SUMS").read_bytes()
+    assert len(signature) == 64
+    from core import markdown_update as MU
+
+    MU.verify_signature(sums, signature, keys=(base64.b64encode(raw).decode(),))  # (as the updater checks it)
+    assert set(MU.parse_sums(sums.decode("utf-8"))) == set(files)
+    with pytest.raises(MU.UpdateError):
+        MU.verify_signature(sums + b"\n", signature, keys=(base64.b64encode(raw).decode(),))
+    with pytest.raises(MU.UpdateError):  # (and not by the key the program pins: this one was made here)
+        MU.verify_signature(sums, signature)
+    if shutil.which("openssl"):  # (the README's own check: scripts/export_standalone.py release_key_check)
+        pem = tmp_path / "key.pub.pem"
+        pem.write_text("-----BEGIN PUBLIC KEY-----\n"
+                       + base64.b64encode(bytes.fromhex("302a300506032b6570032100") + raw).decode()
+                       + "\n-----END PUBLIC KEY-----\n")
+        checked = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(pem), "-rawin", "-in",
+                                  "SHA256SUMS", "-sigfile", "SHA256SUMS.sig"], capture_output=True, text=True,
+                                 timeout=60, cwd=str(release))
+        if "rawin" not in checked.stderr or checked.returncode == 0:  # (an OpenSSL before 3.0 has no -rawin)
+            assert checked.returncode == 0 and "Signature Verified Successfully" in checked.stdout, checked.stderr

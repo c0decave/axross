@@ -25,7 +25,7 @@ pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from core.local_fs import LocalFS  # noqa: E402
-from tests.test_text_editor_save_fidelity import _edit_and_save  # noqa: E402
+from tests.test_text_editor_save_fidelity import _edit_and_save, _until_saved  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 
@@ -38,6 +38,7 @@ def _edit_with(path: Path, action) -> bytes:
     try:
         action(dlg._editor)
         dlg._btn_save.click()
+        _until_saved(dlg)  # (in the background: waited for)
         return path.read_bytes()
     finally:
         dlg._modified = False
@@ -109,8 +110,10 @@ def test_edge_saving_twice_keeps_the_endings(tmp_path):
     try:
         _at_line_end(dlg._editor, 0, "1")
         dlg._btn_save.click()
+        _until_saved(dlg)
         _at_line_end(dlg._editor, 1, "2")
         dlg._btn_save.click()
+        _until_saved(dlg)
         assert path.read_bytes() == b"a1\nb2\r\n"
     finally:
         dlg._modified = False

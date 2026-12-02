@@ -83,6 +83,47 @@ unanswered (some appliances) gets, half-way through the wait, a channel
 open of the type `keepalive@openssh.com`, which no server offers and every
 server must refuse - a message OpenSSH's own client does not send.
 
+## Shell history in terminals
+
+A terminal's shell keeps a history of what is typed: in memory (Up,
+Ctrl+R) and usually in a file (`~/.bash_history`, zsh's `HISTFILE`,
+fish's history, PowerShell's PSReadLine file). On a box you are visiting,
+that file outlives the session and tells whoever reads it what you ran.
+axross types one line into every shell it starts, before you type, to
+choose what is kept (`core/shell_history.py`):
+
+| Mode | In memory (Up, Ctrl+R) | On disk | What is sent (POSIX form) |
+|---|---|---|---|
+| **Off** | nothing | nothing | `unset HISTFILE; export HISTFILE=/dev/null HISTSIZE=0 HISTFILESIZE=0 LESSHISTFILE=/dev/null; set +o history` |
+| **Session only** (default of remote shells) | this session's commands | nothing | `unset HISTFILE; export HISTFILE=/dev/null LESSHISTFILE=/dev/null; SAVEHIST=0;` a non-zero `HISTSIZE`; `set -o history; history -c` |
+| **Full** (default of local shells) | the shell's own | the shell's own | nothing |
+
+Session only drops what the shell had loaded from earlier sessions
+(bash `history -c`, zsh `fc -p`, fish `history clear-session`), so the
+arrow keys show this session only. A local shell gets the form for its
+program: bash, zsh (`fc -p`, `SAVEHIST=0`), fish (an empty `fish_history`;
+Off also sets `fish_private_mode`), PowerShell (`Set-PSReadLineOption
+-HistorySaveStyle SaveNothing`); dash and busybox sh keep no history file
+and take the POSIX form silently. A remote shell (SSH) is not known: it
+gets the POSIX form, which bash, zsh, ksh, dash and busybox sh accept (a
+knob a shell does not know is ignored); fish and csh print errors and keep
+their history. Telnet's automation shell, which axross uses for file
+operations and not as a terminal, keeps getting the Off set.
+
+The defaults are set in Settings ▸ Terminal, one for **Local shells**
+(Full) and one for **Remote shells** (Session only). The Shell History
+menu where terminals are started (and the Terminal Panel's History list)
+overrides both for the shells started from then on, until its *Default*
+entry hands the choice back; a profile's `shell_history` overrides that
+for its connection. A single default stored by an earlier 0.15.186 build
+(`terminal_shell_history`) counts as that menu choice - for both kinds -
+until Settings ▸ Terminal is saved, which clears it. Up to 0.15.185 every
+remote shell got Off, a local shell nothing; since 0.15.186 a remote shell
+gets Session only - the arrow keys work and still nothing reaches the
+disk - and a local shell still nothing. The line is typed and echoed like any command,
+and it shows up in process accounting and audit logs (`auditd`'s TTY
+logging records keystrokes regardless of the shell's history).
+
 ## The update check at start
 
 The one-file binaries ask `api.github.com` for the latest axross release

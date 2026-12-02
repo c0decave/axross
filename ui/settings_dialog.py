@@ -16,6 +16,9 @@ Toolbar     group the buttons by category, the category      session.json (windo
             (ui.toolbar_categories)
 Files       show hidden files, open size limit, RAM          session.json, settings.json,
             workspaces and temporary files in RAM            ramfs.json
+Terminal    the shell history of new local and remote        settings.json
+            terminals: Off, Session only, Full
+            (core.shell_history)
 Network     the default proxy (ui.network_proxy_dialog)      proxy.json + keyring
 LLM         the LLM profiles (ui.llm_settings_dialog)        llm.json + keyring
 Analysis    automatic analysis, the LLM profile of the       analysis.json
@@ -119,6 +122,7 @@ CATEGORY_ORDER: tuple[str, ...] = (
     "appearance",
     "toolbar",
     "files",
+    "terminal",
     "network",
     "llm",
     "analysis",
@@ -653,6 +657,34 @@ class FilesPage(_FormPage):
             "still runs its jobs one by one. Applies to jobs that start after the change.")))
         self.layout_.addWidget(transfers)
 
+        from core import sqlite_settings as SS
+
+        sqlite = QGroupBox(tr("SQLite browser"))
+        sqlite_form = QFormLayout(sqlite)
+        self.sqlite_rows_spin = QSpinBox()
+        self.sqlite_rows_spin.setRange(SS.MIN_PAGE_ROWS, SS.MAX_PAGE_ROWS)
+        self.sqlite_rows_spin.setSingleStep(50)
+        self.sqlite_rows_spin.setValue(SS.page_rows())
+        sqlite_form.addRow(tr("Rows fetched per page"), self.sqlite_rows_spin)
+        self.sqlite_backup_check = QCheckBox(
+            tr("Back a local database up before its first change"))
+        self.sqlite_backup_check.setChecked(SS.backup_before_write())
+        sqlite_form.addRow("", self.sqlite_backup_check)
+        self.sqlite_backups_spin = QSpinBox()
+        self.sqlite_backups_spin.setRange(0, SS.MAX_BACKUPS_KEPT)
+        self.sqlite_backups_spin.setSpecialValueText(tr("all"))
+        self.sqlite_backups_spin.setValue(SS.backups_kept())
+        sqlite_form.addRow(tr("Backups kept per database"), self.sqlite_backups_spin)
+        self.sqlite_read_only_check = QCheckBox(tr("Open databases read-only"))
+        self.sqlite_read_only_check.setChecked(SS.open_read_only())
+        sqlite_form.addRow("", self.sqlite_read_only_check)
+        sqlite_form.addRow("", _note(tr(
+            "The backup is a whole copy beside the file (name.axross-date.bak), made once per "
+            "window before the first edit; after a new one, only the newest of those are kept "
+            "(a .bak of your own is never touched). Read-only can be switched off per window. "
+            "Applies to windows opened after the change.")))
+        self.layout_.addWidget(sqlite)
+
         ram = QGroupBox(tr("RAM workspace"))
         ram_form = QFormLayout(ram)
         settings = RS.RamFsSettings.load()
@@ -684,6 +716,10 @@ class FilesPage(_FormPage):
             "show_hidden": self.show_hidden_check.isChecked(),
             "open_limit": self.open_limit_spin.value(),
             "parallel_transfers": self.parallel_transfers_spin.value(),
+            "sqlite_rows": self.sqlite_rows_spin.value(),
+            "sqlite_backup": self.sqlite_backup_check.isChecked(),
+            "sqlite_read_only": self.sqlite_read_only_check.isChecked(),
+            "sqlite_backups": self.sqlite_backups_spin.value(),
             "ramfs_enabled": self.ramfs_check.isChecked(),
             "ramfs_max_mib": self.ramfs_max_spin.value(),
             "ramfs_reserve_mib": self.ramfs_reserve_spin.value(),
@@ -705,6 +741,18 @@ class FilesPage(_FormPage):
             manager = getattr(self._window, "_transfer_manager", None)
             if manager is not None:
                 manager.set_max_parallel(changed["parallel_transfers"])
+        if {"sqlite_rows", "sqlite_backup", "sqlite_read_only", "sqlite_backups"} \
+                & changed.keys():
+            from core import sqlite_settings as SS
+
+            if "sqlite_rows" in changed:
+                SS.set_page_rows(changed["sqlite_rows"])
+            if "sqlite_backup" in changed:
+                SS.set_backup_before_write(changed["sqlite_backup"])
+            if "sqlite_read_only" in changed:
+                SS.set_open_read_only(changed["sqlite_read_only"])
+            if "sqlite_backups" in changed:
+                SS.set_backups_kept(changed["sqlite_backups"])
         ram_keys = {"ramfs_enabled", "ramfs_max_mib", "ramfs_reserve_mib", "tmpfs_enabled"}
         if ram_keys & changed.keys():
             # Read again: only what changed here replaces what is stored.
@@ -719,6 +767,81 @@ class FilesPage(_FormPage):
                 settings.tmpfs_enabled = changed["tmpfs_enabled"]
             settings.save()
             RS.reload_settings()  # a new RAM workspace uses the new values
+
+
+class TerminalPage(_FormPage):
+    """Where Open Terminal Here opens its shell (core.terminal_here.open_in),
+    and the shell history of the local and of the remote terminals started
+    from now on (core.shell_history); the start menu's choice and a
+    connection profile's own choice win."""
+
+    def __init__(self, window, parent: QWidget | None = None) -> None:
+        super().__init__(window, parent)
+        from core import shell_history as SH
+        from core import terminal_here as TH
+
+        form = QFormLayout()
+        self.open_in_combo = QComboBox()
+        self.open_in_combo.setObjectName("axTerminalOpenInCombo")
+        self.open_in_combo.addItem(tr("A new Terminal Pane beside the files"), TH.OPEN_IN_PANE)
+        self.open_in_combo.addItem(tr("The Terminal Panel at the bottom"), TH.OPEN_IN_PANEL)
+        self.open_in_combo.setCurrentIndex(TH.OPEN_IN_CHOICES.index(TH.open_in()))
+        form.addRow(tr("Open Terminal Here opens"), self.open_in_combo)
+        form.addRow("", _note(tr(
+            "A Terminal Pane sits among the file panes like one of them: several side by "
+            "side, each with its own folder and connection, kept in the layout. Open "
+            "Terminal (Ctrl+Shift+T) always opens a Terminal Pane; the Terminal Panel "
+            "stays one click away (View ▸ Panels).")))
+        self.history_combo = self._history_choice(SH.default_mode(remote=False))
+        form.addRow(tr("Local shells"), self.history_combo)
+        self.remote_history_combo = self._history_choice(SH.default_mode(remote=True))
+        form.addRow(tr("Remote shells"), self.remote_history_combo)
+        form.addRow("", _note(tr(
+            "Off: no history at all – no history file, and Up / Ctrl+R recall nothing. "
+            "Session only: Up, Down and Ctrl+R work in the shell, and nothing is written to "
+            "disk. Full: the shell's own history, saved as usual. Sent to the shell as it "
+            "starts (bash, zsh, fish, PowerShell; a remote shell gets the POSIX form). The "
+            "Shell History menu beside Open Terminal, Open Terminal Here and a "
+            "terminal's right-click wins over both for the shells started from then on "
+            "(its Default entry hands the choice back), and a saved connection's own choice "
+            "wins for its terminals. Local shells keep their own history (Full) and remote "
+            "ones write none (Session only) unless you change it here.")))
+        self.layout_.addLayout(form)
+        self._finish()
+
+    @staticmethod
+    def _history_choice(current: str) -> QComboBox:
+        from core import shell_history as SH
+
+        combo = QComboBox()
+        for mode in SH.MODES:
+            combo.addItem(tr(SH.LABELS[mode]), mode)
+            combo.setItemData(combo.count() - 1, tr(SH.TIPS[mode]), Qt.ItemDataRole.ToolTipRole)
+        combo.setCurrentIndex(SH.MODES.index(current))
+        return combo
+
+    def _values(self) -> dict:
+        return {"open_in": self.open_in_combo.currentData(),
+                "history_local": self.history_combo.currentData(),
+                "history_remote": self.remote_history_combo.currentData()}
+
+    def _store(self, changed: dict) -> None:
+        from core import shell_history as SH
+        from core import terminal_here as TH
+
+        if "open_in" in changed:
+            TH.set_open_in(changed["open_in"])
+        if {"history_local", "history_remote"} & changed.keys():
+            # The box changed is stored, the other keeps its stored default;
+            # the start menu's choice, which would hide them, is cleared. Both
+            # stored as shown made the menu's choice (shown in the boxes) the
+            # remote default for good: a Full from the menu kept writing
+            # ~/.bash_history on every server after only Local was changed.
+            SH.set_kind_defaults(
+                self.history_combo.currentData() if "history_local" in changed
+                else SH.kind_default(remote=False),
+                self.remote_history_combo.currentData() if "history_remote" in changed
+                else SH.kind_default(remote=True))
 
 
 class SearchPage(_FormPage):
@@ -745,7 +868,7 @@ class SearchPage(_FormPage):
         where_form.addRow("", _note(tr(
             "Set by AXROSS_METADATA_DB and AXROSS_CAS_DB in the environment, else "
             "$XDG_DATA_HOME/axross (default ~/.local/share/axross; an index already "
-            "there stays in use). Edit → Index Active Folder… fills the offline index.")))
+            "there stays in use). Search → Index Active Folder… fills the offline index.")))
         self.layout_.addWidget(where)
         self._finish()
 
@@ -920,6 +1043,9 @@ _BUILTIN: dict[str, tuple[str, Callable, tuple[str, ...], Callable | None]] = {
     "files": ("Files & Panes", lambda p, w: FilesPage(w, p),
               ("hidden", "open size limit", "ram", "tmpfs", "memory", "workspace",
                "transfers", "copy", "move"), None),
+    "terminal": ("Terminal", lambda p, w: TerminalPage(w, p),
+                 ("terminal", "shell", "history", "bash", "zsh", "fish", "histfile",
+                  "cursor up", "opsec"), None),
     "network": ("Network & Proxy", _network_page,
                 ("proxy", "socks", "http", "pac", "bypass", "network"), None),
     "llm": ("LLM Profiles", _llm_page, ("llm", "model", "endpoint", "api key", "ollama"), None),

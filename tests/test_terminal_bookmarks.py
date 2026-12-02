@@ -162,6 +162,16 @@ def test_edge_a_remote_terminal_pane_cds_into_its_folder() -> None:
     transport = _Transport()
     pane = TerminalPaneWidget(transport=transport, label="box", cwd="/srv/my app")
     try:
+        # (the shell opens in the background - N4-H2 - the pane's read timer
+        # takes it over)
+        import time as _time
+
+        from PyQt6.QtWidgets import QApplication
+
+        end = _time.monotonic() + 5
+        while not transport.channel.sent and _time.monotonic() < end:
+            QApplication.processEvents()
+            _time.sleep(0.01)
         assert b" cd -- '/srv/my app'\n" in transport.channel.sent
     finally:
         pane.shutdown()
@@ -339,6 +349,14 @@ def test_edge_e2e_a_profile_terminal_bookmark_connects_and_enters_its_folder(
     _click_sidebar(win, "alpha app")
     term = win._terminal_panes[-1]
     assert term.profile is not None and term.profile.name == "alpha"
+    # (the shell opens on a thread and the pane's read timer takes it over:
+    # waited for - asserted at once it failed under load, N5-L8)
+    import time as _time
+
+    end = _time.monotonic() + 10
+    while b" cd -- /srv/app\n" not in transport.channel.sent and _time.monotonic() < end:
+        QApplication.processEvents()
+        _time.sleep(0.01)
     assert b" cd -- /srv/app\n" in transport.channel.sent
 
 
@@ -590,7 +608,7 @@ def test_sad_markup_in_a_name_is_shown_literally(home) -> None:
 
     with mock.patch("ui.main_window.QMessageBox.warning") as warn:
         MainWindow._open_terminal_bookmark(
-            mock.MagicMock(_profile_manager=mock.MagicMock(get=lambda n: None)),
+            mock.MagicMock(_profile_manager=mock.MagicMock(get=lambda n: None, peek=lambda n: None)),
             Bookmark("<b>evil-name-here</b>", "", backend_name="x", profile_name="<i>p</i>",
                      kind=KIND_TERMINAL))
     text = warn.call_args.args[2]

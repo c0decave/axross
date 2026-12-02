@@ -56,6 +56,10 @@ log = logging.getLogger(__name__)
 #: keys): read whole, a link to /dev/zero or a file of gigabytes filled
 #: the memory.
 MAX_AUTHORIZED_KEYS_BYTES = 4 * 1024 * 1024
+#: Deploy Key, at most (s): the connect, the host-key question, the write.
+DEPLOY_TIMEOUT_S = 300.0
+#: The search for phones, at most (s).
+ADB_DISCOVER_TIMEOUT_S = 60.0
 
 #: Protocols without a login name: the Username row is hidden for them and
 #: validation never asks for one - one list, so a hidden field can never be
@@ -850,22 +854,27 @@ class ConnectionDialog(QDialog):
         self._btn_test.clicked.connect(self._test_connection)
         buttons.addButton(self._btn_test, QDialogButtonBox.ButtonRole.ActionRole)
 
+        # The SSH helpers in a row of their own above Connect / Test /
+        # Cancel: six buttons in one row were cut to "est Connectio",
+        # "nport SSH Confi" at the default size (UX audit of 2026-11-26, M6).
+        ssh_row = QHBoxLayout()
         self._btn_import_ssh = QPushButton(tr("Import SSH Config"))
         self._btn_import_ssh.setToolTip(tr("Import host from ~/.ssh/config"))
         self._btn_import_ssh.clicked.connect(self._import_from_ssh_config)
-        buttons.addButton(self._btn_import_ssh, QDialogButtonBox.ButtonRole.ActionRole)
+        ssh_row.addWidget(self._btn_import_ssh)
 
         self._btn_import_file = QPushButton(tr("Import Config File…"))
         self._btn_import_file.setToolTip(tr("Import host from a custom SSH config file"))
         self._btn_import_file.clicked.connect(self._import_from_ssh_config_file)
-        buttons.addButton(self._btn_import_file, QDialogButtonBox.ButtonRole.ActionRole)
+        ssh_row.addWidget(self._btn_import_file)
 
         self._btn_deploy_key = QPushButton(tr("Deploy SSH Key"))
         self._btn_deploy_key.setToolTip(
             tr("Copy your public key to the remote server (like ssh-copy-id)")
         )
         self._btn_deploy_key.clicked.connect(self._deploy_ssh_key)
-        buttons.addButton(self._btn_deploy_key, QDialogButtonBox.ButtonRole.ActionRole)
+        ssh_row.addWidget(self._btn_deploy_key)
+        ssh_row.addStretch(1)
 
         # Where the connection opens: by default in the target pane while
         # nobody has used it yet (ui.main_window._untouched_target_pane).
@@ -881,6 +890,7 @@ class ConnectionDialog(QDialog):
         self._test_status.setWordWrap(True)
         self._test_status.hide()
         layout.addWidget(self._test_status)
+        layout.addLayout(ssh_row)
         layout.addWidget(buttons)
 
         self._update_auth_fields()
@@ -1120,19 +1130,37 @@ class ConnectionDialog(QDialog):
         """List the connected phones (off the GUI thread): the adb
         server's, or the USB descriptors without a server."""
         from core import adb_server
-        from ui.off_gui import run_off_gui
+        from ui import background_task
 
         if self._adb_listing:
             return
         self._adb_listing = True
-        try:
-            found = run_off_gui(adb_server.discover)
-        except Exception as exc:  # noqa: BLE001 - shown, not raised
-            log.info("ADB device list: %s", exc)
-            found = adb_server.Discovery("none", note=str(exc))
-        finally:
+        # In the background (an adb server start, a hung USB device): the
+        # list says it is being filled; the dialog takes input meanwhile.
+        keeper = background_task.FocusKeeper(self._adb_devices)  # (N6-H1)
+        self._adb_devices.setEnabled(False)
+        keeper.disabled()
+
+        def shown(found) -> None:
             self._adb_listing = False
-        self._show_adb_devices(found)
+            self._adb_devices.setEnabled(True)
+            keeper.restore()
+            self._show_adb_devices(found)
+
+        def failed(exc: BaseException) -> None:
+            log.info("ADB device list: %s", exc)
+            shown(adb_server.Discovery("none", note=str(exc)))
+
+        def cancelled() -> None:
+            shown(adb_server.Discovery("none", note=tr("The search for phones was cancelled.")))
+
+        task = background_task.start(
+            self, adb_server.discover, shown, failed=failed, on_cancel=cancelled,
+            timeout=ADB_DISCOVER_TIMEOUT_S, text=tr("Looking for phones…"),
+            title=tr("Android Device"))
+        if task is None:
+            self._adb_listing = False
+            self._adb_devices.setEnabled(True)
 
     def _show_adb_devices(self, found) -> None:
         """Fill the device list from *found* (core.adb_server.Discovery)."""
@@ -1365,9 +1393,24 @@ class ConnectionDialog(QDialog):
         if name == tr("(New Connection)"):
             self._clear_fields()
             return
-        profile = self._profile_manager.get(name)
-        if profile:
-            self._load_profile(profile)
+        if self._profile_manager.peek(name) is None:
+            return
+        # Its secrets read on a worker - at once when the keyring answers
+        # quickly, else with a busy note and Cancel (a locked keyring held
+        # the window: release review 0.15.186, round 4).
+        from ui import background_task
+
+        self._selecting = name
+
+        def loaded(profile) -> None:
+            if profile is not None and getattr(self, "_selecting", None) == name:
+                self._load_profile(profile)
+
+        background_task.keyring_task(
+            self, lambda: self._profile_manager.get(name), loaded,
+            text=tr("Reading the saved connection {name} (the keyring may ask to be "
+                    "unlocked)…").format(name=name),
+            title=tr("Saved Connection"))
 
     def _load_profile(self, p: ConnectionProfile) -> None:
         self._loaded_profile_name = p.name
@@ -1853,7 +1896,9 @@ class ConnectionDialog(QDialog):
         label = tr(info.display_name)
         if not available:
             if info.required_extra:
-                label += f"  (pip install axross[{info.required_extra}])"
+                from core import features
+
+                label += f"  ({features.extra_hint(info.required_extra)})"
             elif info.install_hint:
                 label += "  (" + tr("needs {what}").format(what=tr(info.install_hint)) + ")"
         return label
@@ -2172,7 +2217,7 @@ class ConnectionDialog(QDialog):
         profile = self._build_profile()
         if (
             profile.name != self._loaded_profile_name
-            and self._profile_manager.get(profile.name) is not None
+            and self._profile_manager.peek(profile.name) is not None
         ):
             # Another profile has this name (a rename onto it, or a new
             # connection whose automatic user@host name is taken): saving
@@ -2187,47 +2232,78 @@ class ConnectionDialog(QDialog):
             )
             if reply != QMessageBox.StandardButton.Yes:
                 return
-        fallback_password = None
-        fallback_proxy_password = None
         old_profile_name = self._loaded_profile_name
-        if self._loaded_profile_name and self._loaded_profile_name != profile.name:
-            old_profile = self._profile_manager.get(self._loaded_profile_name)
-            if old_profile:
-                fallback_password = old_profile.get_password()
-                fallback_proxy_password = old_profile.get_proxy_password()
-        from core.user_errors import describe
+        if old_profile_name and old_profile_name != profile.name:
+            # A rename: the old name's stored passwords move along - read on
+            # a worker (at once when the keyring answers quickly, else with a
+            # busy note and Cancel): a locked keyring held the window.
+            from ui import background_task
 
-        # Each step says what failed: a refused name, a keyring that kept
-        # no secret, a file that was not written (full disk, an unreadable
-        # profiles.json) - all of them were "Keyring Error", or "Saved".
-        try:
-            saved = self._profile_manager.add(profile, report_failure=False)
-        except ValueError as e:  # a name the keyring entries cannot hold
-            QMessageBox.warning(self, tr("Not saved"), describe(e))
+            def read_old():
+                old = self._profile_manager.get(old_profile_name)
+                if not old:
+                    return None, None
+                return old.get_password(), old.get_proxy_password()
+
+            background_task.keyring_task(
+                self, read_old, lambda pair: self._save_profile_with(profile, *pair),
+                text=tr("Reading the saved connection {name} (the keyring may ask to be "
+                        "unlocked)…").format(name=old_profile_name),
+                title=tr("Saved Connection"))
             return
-        except RuntimeError as e:  # the keyring refused a secret field
-            log.error("Failed to store profile secrets in keyring: %s", e)
-            QMessageBox.warning(
-                self, tr("Not saved"),
-                tr("The profile was not saved: the keyring did not store its secrets. "
-                   "Start or unlock your keyring (SecretService, KWallet, KeePassXC) "
-                   "and try again."))
-            return
-        except OSError as e:
-            QMessageBox.warning(self, tr("Not saved"), describe(e))
-            return
-        keyring_problem = ""
-        try:
-            self._store_profile_credentials(
-                profile,
-                fallback_password=fallback_password,
-                fallback_proxy_password=fallback_proxy_password,
-            )
-        except Exception as e:  # noqa: BLE001 - the profile itself is saved
-            log.error("Failed to store credentials in keyring: %s", e)
-            keyring_problem = describe(e)
-        if saved and old_profile_name and old_profile_name != profile.name:
-            saved = self._profile_manager.remove(old_profile_name, report_failure=False)
+        self._save_profile_with(profile, None, None)
+
+    def _save_profile_with(self, profile, fallback_password, fallback_proxy_password) -> None:
+        """The rest of :meth:`_save_profile`, the renamed profile's stored
+        passwords read (*fallback_password*, *fallback_proxy_password*):
+        the keyring writes (and the file) on the keyring worker, in order -
+        at once when the keyring answers quickly, else with a busy note; a
+        connect right after reads the new secret. Its Cancel only hides the
+        note: how the save ended is said either way."""
+        old_profile_name = self._loaded_profile_name
+        from core.user_errors import describe
+        from ui import background_task
+
+        password, proxy_password = self._credentials_of(
+            fallback_password, fallback_proxy_password)
+        renamed = bool(old_profile_name and old_profile_name != profile.name)
+
+        def write():
+            # All or nothing: add() writes the password, the proxy password
+            # and the secret fields first, puts them back when one is refused
+            # or the file is not written, and only then changes the file. (The
+            # password was stored after the file, its refusal unseen: "Profile
+            # saved." with the password lost - N4-M4.)
+            saved = self._profile_manager.add(profile, report_failure=False,
+                                              password=password, proxy_password=proxy_password)
+            keyring_problem = ""
+            removed = None
+            if saved and renamed:
+                removed = self._profile_manager.remove(old_profile_name, report_failure=False)
+            return saved, keyring_problem, removed
+
+        def failed(e: BaseException) -> None:
+            if isinstance(e, RuntimeError):  # the keyring refused a secret field
+                log.error("Failed to store profile secrets in keyring: %s", e)
+                QMessageBox.warning(
+                    self, tr("Not saved"),
+                    tr("The profile was not saved: the keyring did not store its secrets. "
+                       "Start or unlock your keyring (SecretService, KWallet, KeePassXC) "
+                       "and try again."))
+            else:  # a name the keyring entries cannot hold, a file not written
+                QMessageBox.warning(self, tr("Not saved"), describe(e))
+
+        background_task.keyring_task(
+            self, write, lambda result: self._saved(profile, old_profile_name, *result),
+            failed=failed, write=True,
+            text=tr("Saving the connection {name} (the keyring may ask to be unlocked)…").format(
+                name=profile.name), title=tr("Saved Connection"))
+
+    def _saved(self, profile, old_profile_name, saved, keyring_problem, removed) -> None:
+        """After :meth:`_save_profile_with`'s writes: the references of a
+        renamed profile, the list, and what happened, said."""
+        if removed is not None:
+            saved = removed
             if saved:
                 # Bookmarks, terminal bookmarks, Smart Folders and saved
                 # panes named the old profile: they follow it.
@@ -2236,7 +2312,7 @@ class ConnectionDialog(QDialog):
                 rename_profile_references(old_profile_name, profile.name)
                 self.profile_renamed.emit(old_profile_name, profile.name)
         self._loaded_profile_name = profile.name
-        self._loaded_profile = self._profile_manager.get(profile.name) or profile
+        self._loaded_profile = self._profile_manager.peek(profile.name) or profile
 
         # Update combo - with its signals blocked: selecting the saved name
         # loaded the profile again, which emptied the typed password (and
@@ -2297,26 +2373,34 @@ class ConnectionDialog(QDialog):
             QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
-            try:
-                self._profile_manager.remove(name)
-                log.info("Deleted profile: %s", name)
-            except Exception as e:
+            # (its keyring entries deleted on the keyring worker, in order)
+            from ui import background_task
+
+            def failed(e: BaseException) -> None:
                 log.error("Failed to delete profile %s: %s", name, e)
                 QMessageBox.warning(self, tr("Error"), tr("Failed to delete profile:\n{error}").format(error=e))
-                return
-            # removeItem() selected the next profile, the form was then
-            # emptied under its name - and the next Delete removed that
-            # profile, unseen. "(New Connection)" is selected instead.
-            combo = self._profile_combo
-            combo.blockSignals(True)
-            try:
-                idx = combo.findText(name)
-                if idx >= 0:
-                    combo.removeItem(idx)
-                combo.setCurrentIndex(0)
-            finally:
-                combo.blockSignals(False)
-            self._clear_fields()
+
+            background_task.keyring_task(
+                self, lambda: self._profile_manager.remove(name),
+                lambda _saved: self._deleted(name), failed=failed, write=True,
+                text=tr("Deleting the connection {name} (the keyring may ask to be "
+                        "unlocked)…").format(name=name), title=tr("Delete Profile"))
+
+    def _deleted(self, name: str) -> None:
+        log.info("Deleted profile: %s", name)
+        # removeItem() selected the next profile, the form was then
+        # emptied under its name - and the next Delete removed that
+        # profile, unseen. "(New Connection)" is selected instead.
+        combo = self._profile_combo
+        combo.blockSignals(True)
+        try:
+            idx = combo.findText(name)
+            if idx >= 0:
+                combo.removeItem(idx)
+            combo.setCurrentIndex(0)
+        finally:
+            combo.blockSignals(False)
+        self._clear_fields()
 
     def _test_connection(self) -> None:
         if not self._validate():
@@ -2361,11 +2445,29 @@ class ConnectionDialog(QDialog):
         shift = QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier
         self._result_new_pane = self._new_pane_box.isChecked() or bool(shift)
 
-        # Save password if requested
-        try:
-            self._store_profile_credentials(self._result_profile)
-        except Exception as e:
+        # Save password if requested - on the keyring worker, in order: the
+        # connect that follows reads it after this write (a failure is said,
+        # also after this dialog has gone: background_task's write mode).
+        from ui import background_task
+
+        parent = self.parentWidget()
+
+        def not_stored(e: BaseException) -> None:
             log.error("Failed to store credentials in keyring: %s", e)
+            from ui.plain_text import as_written
+
+            from PyQt6 import sip
+
+            owner = parent if parent is not None and not sip.isdeleted(parent) else None
+            QMessageBox.warning(owner, tr("Password not saved"), as_written(
+                tr("The password of {name} is not saved: {reason}").format(
+                    name=self._result_profile.name, reason=e)))
+
+        background_task.keyring_task(
+            self, self._credentials_writer(self._result_profile), write=True,
+            failed=not_stored,
+            text=tr("Saving the password of {name} in the keyring…").format(
+                name=self._result_profile.name), title=tr("Keyring"))
 
         self.accept()
 
@@ -2418,6 +2520,33 @@ class ConnectionDialog(QDialog):
         self._btn_test.setText(tr("Test Connection"))
         self._test_status.clear()
         self._test_status.hide()
+
+    def _credentials_writer(self, profile: ConnectionProfile,
+                            fallback_password: str | None = None,
+                            fallback_proxy_password: str | None = None):
+        """What :meth:`_store_profile_credentials` would write, read from the
+        form here (on the GUI thread), as a callable that writes it (on the
+        keyring worker)."""
+        password, proxy_password = self._credentials_of(fallback_password, fallback_proxy_password)
+
+        def store() -> None:
+            refused = []
+            if profile.store_password and password and not profile.set_password(password):
+                refused.append(tr("the password"))
+            if profile.store_proxy_password and proxy_password \
+                    and not profile.set_proxy_password(proxy_password):
+                refused.append(tr("the proxy password"))
+            if refused:
+                raise RuntimeError(tr("The keyring did not store {what}.").format(
+                    what=", ".join(refused)))
+
+        return store
+
+    def _credentials_of(self, fallback_password: str | None = None,
+                        fallback_proxy_password: str | None = None) -> tuple[str, str]:
+        """(password, proxy password) as the form has them (GUI thread)."""
+        return (self._effective_password() or (fallback_password or ""),
+                self._proxy_password.text() or (fallback_proxy_password or ""))
 
     def _store_profile_credentials(
         self,
@@ -2563,14 +2692,17 @@ class ConnectionDialog(QDialog):
             QMessageBox.critical(self, tr("Error"), tr("Could not read {path}:\n{error}").format(path=pub_key_path, error=e))
             return
 
-        # Connect and deploy - on a worker (ui.off_gui): the connect, the
-        # look at ~/.ssh and the write are round trips that froze every
-        # window. The host-key question comes back to this thread
-        # (core.connect_worker.HostKeyPrompt), as for every connect.
+        # Connect and deploy - in the background (ui.background_task): the
+        # connect, the look at ~/.ssh and the write are round trips. The
+        # host-key question comes back to this thread (core.connect_worker
+        # .HostKeyPrompt), as for every connect, and takes input there - in
+        # a wait of ours it got none, and Deploy Key to a new server could
+        # not be finished (release review 0.15.186, N5-H2). The button is
+        # off until it has ended; the rest of the dialog takes input.
         from PyQt6.QtCore import Qt as _Qt
 
         from core.connect_worker import HostKeyPrompt
-        from ui.off_gui import run_off_gui
+        from ui import background_task
 
         profile = self._build_profile()
         if profile.proxy_command and not profile.proxy_command_confirmed:
@@ -2592,7 +2724,11 @@ class ConnectionDialog(QDialog):
             self._imported_proxy_command = ""
         password = self._password.text()
         key_passphrase = self._key_passphrase.text()
+        from ui.background_task import FocusKeeper
+
+        keeper = FocusKeeper(self._btn_deploy_key)  # (the focus back afterwards: N6-H1)
         self._btn_deploy_key.setEnabled(False)
+        keeper.disabled()
         self._btn_deploy_key.setText(tr("Deploying…"))
         bridge = HostKeyPrompt()
         bridge.set_prompt(self._confirm_unknown_host)
@@ -2661,15 +2797,33 @@ class ConnectionDialog(QDialog):
                 except Exception:
                     log.debug("Failed to disconnect deploy-key session cleanly", exc_info=True)
 
-        try:
-            outcome = run_off_gui(deploy)
-        except Exception as e:
+        def button_back() -> None:
+            from PyQt6 import sip
+
+            if not sip.isdeleted(self._btn_deploy_key):
+                self._btn_deploy_key.setEnabled(True)
+                self._btn_deploy_key.setText(tr("Deploy SSH Key"))
+                keeper.restore()
+
+        def failed(e: BaseException) -> None:
+            button_back()
             QMessageBox.critical(self, tr("Deploy Key Failed"), str(e))
             log.error("SSH key deployment failed: %s", e)
-            return
-        finally:
-            self._btn_deploy_key.setEnabled(True)
-            self._btn_deploy_key.setText(tr("Deploy SSH Key"))
+
+        def ended(outcome: str) -> None:
+            button_back()
+            self._deployed(outcome, choice, profile)
+
+        # A write on the server: its Cancel hides the note, and how it ended
+        # is said either way (it cannot be taken back halfway).
+        task = background_task.start(
+            self, deploy, ended, failed=failed, write=True, timeout=DEPLOY_TIMEOUT_S,
+            text=tr("Deploying {key} to {host}…").format(key=choice, host=profile.host),
+            title=tr("Deploy Key"))
+        if task is None:
+            button_back()
+
+    def _deployed(self, outcome: str, choice: str, profile) -> None:
         if outcome == "present":
             log.info("SSH key %s already present on %s", choice, profile.host)
             QMessageBox.information(

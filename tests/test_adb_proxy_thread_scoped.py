@@ -38,6 +38,11 @@ class _Listener:
     def __init__(self) -> None:
         self.seen: list[bytes] = []
         self.connected = threading.Event()
+        #: The first bytes of a connection are in :attr:`seen` (``connected``
+        #: is set at accept(), before the client has said anything: a test
+        #: that closed the listener then lost the greeting - ``[b""]`` or
+        #: ``[]`` - though the client had sent it).
+        self.received = threading.Event()
         self._held: list[socket.socket] = []
         self._sock = socket.socket()
         self._sock.bind(("127.0.0.1", 0))
@@ -58,6 +63,7 @@ class _Listener:
                 self.seen.append(conn.recv(64))
             except OSError:
                 self.seen.append(b"")
+            self.received.set()
 
     def close(self) -> None:
         self._sock.close()
@@ -90,6 +96,10 @@ def test_happy_other_threads_connect_directly_while_adb_waits(tmp_path, private_
     th.start()
     try:
         assert adb_proxy.connected.wait(20), "the ADB connect never reached its proxy"
+        # What it sent is read before anything is closed (the listener's
+        # thread reads it after accept(); under load that came after the
+        # close in `finally`, and the greeting was lost).
+        assert adb_proxy.received.wait(20), "the ADB connect sent its proxy nothing"
         # Meanwhile an unrelated profile (no proxy) connects in this thread.
         direct = socket.create_connection(("127.0.0.1", target.port), timeout=3)
         direct.sendall(b"other profile")

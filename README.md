@@ -60,6 +60,8 @@ The `full` build has everything, `slim` leaves out the cloud SDKs, Windows proto
 ```bash
 pip install "axross[all]"
 axross              # start the GUI
+axross ~/Downloads/report.pdf          # ... with this file shown in a pane
+axross --profile=myserver -- /srv/www  # ... or this path on a saved connection
 axross --mcp-server # or expose the local filesystem as MCP tools to an LLM
 ```
 

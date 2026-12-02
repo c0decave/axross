@@ -669,6 +669,43 @@ _HOST_KEY_ALGORITHMS = {
 }
 
 
+def known_key_types(host_keys, aliases) -> tuple[str, ...]:
+    """The key types *host_keys* (known_hosts) holds for the first of
+    *aliases* that has an entry - the one the host key check decides on."""
+    for alias in aliases:
+        entry = host_keys.lookup(alias)
+        if entry is not None:
+            return tuple(entry.keys())
+    return ()
+
+
+def prefer_host_key_algorithms(transport, key_types) -> None:
+    """Offer the host key algorithms that verify *key_types* (known_hosts
+    key types) first, the SHA-2 ones of an ``ssh-rsa`` key before SHA-1
+    ``ssh-rsa`` itself. Only the ORDER changes: a server without them
+    still negotiates another one, and the host key check still refuses it.
+
+    paramiko's SSHClient before 4.0 (Debian 13 and Fedora 44 ship 3.5) puts
+    the recorded key's *type* first, and for an RSA key that type is SHA-1
+    "ssh-rsa": a server that still offers it signed the key exchange with
+    SHA-1 - refused under Fedora's crypto policy (the connection ended in
+    EOFError), and weaker everywhere. Called again right before the key
+    exchange, this puts SHA-2 back in front."""
+    known: list[str] = []
+    for key_type in key_types:
+        for algorithm in _HOST_KEY_ALGORITHMS.get(key_type, (key_type,)):
+            if algorithm not in known:
+                known.append(algorithm)
+    if not known:
+        return
+    options = transport.get_security_options()
+    offered = list(options.key_types)
+    first = [k for k in offered if k in known]
+    first.sort(key=lambda k: k == "ssh-rsa")  # stable: SHA-1 last of them
+    if first:
+        options.key_types = first + [k for k in offered if k not in known]
+
+
 def _wait_readable(chan, timeout: float) -> bool:
     """Wait up to *timeout* s for *chan* to signal data (paramiko's pipe
     behind ``fileno``). Only a wait: that pipe can miss a wake-up."""
@@ -1552,23 +1589,9 @@ class SSHSession(SessionLifecycle):
         """
         if not self._transport:
             return
-        host_keys = self._load_host_keys()
-        known: set[str] = set()
-        for alias in self._host_key_aliases():
-            entry = host_keys.lookup(alias)
-            if entry is None:
-                continue
-            for key_type in entry.keys():
-                known.update(_HOST_KEY_ALGORITHMS.get(key_type, (key_type,)))
-            # _verify_host_key decides on the first alias with an entry.
-            break
-        if not known:
-            return
-        options = self._transport.get_security_options()
-        offered = list(options.key_types)
-        first = [k for k in offered if k in known]
-        if first:
-            options.key_types = first + [k for k in offered if k not in known]
+        prefer_host_key_algorithms(
+            self._transport, known_key_types(self._load_host_keys(), self._host_key_aliases())
+        )
 
     @staticmethod
     def _fingerprint_sha256(key: paramiko.PKey) -> str:

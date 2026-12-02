@@ -191,12 +191,15 @@ def _cap(spec: str) -> str | None:
 
 
 def test_sad_no_pyqt6_without_qtpdf_is_locked():
-    """PyQt6 6.12 dropped QtPdf (now the separate PyQt6-Pdf): pyproject and the
-    lock's input cap PyQt6 below 6.12 alike, so a refresh of the lock cannot
-    ship bundles without the PDF viewer."""
+    """PyQt6 6.12 dropped QtPdf (now the separate PyQt6-Pdf): the lock's input
+    caps PyQt6 below 6.12, so a refresh of the lock cannot ship bundles without
+    the PDF viewer. pyproject.toml has no cap (a distribution may package axross
+    against its PyQt6 6.12, whose PDF viewer is optional: core.media_load names
+    PyQt6-Pdf), the one-file builds are what the lock decides."""
     pyproject = {_requirement(s)[0]: _cap(s) for s in _pyproject_requirements()}
     given = {_requirement(s)[0]: _cap(s) for s in _in_requirements()}
-    assert pyproject["pyqt6"] == given["pyqt6"] == given["pyqt6-qt6"] == "6.12"
+    assert pyproject["pyqt6"] is None
+    assert given["pyqt6"] == given["pyqt6-qt6"] == "6.12"
     for name in ("PyQt6", "PyQt6-Qt6"):
         (pin,) = _pins(name)
         assert not _ge(pin.version, "6.12"), pin

@@ -108,6 +108,13 @@ class App:
     repo_files: str = ""
     #: data files beside the code (globs relative to the axross tree)
     data: tuple[str, ...] = ("resources/i18n/*.json",)
+    #: the catalogues of resources/i18n cut down to the texts the exported modules hold (catalogue_texts) and
+    #: the empty ones left out: axross's German catalogue is 485 KB, a tool uses a twentieth of its keys
+    slim_catalogues: bool = False
+    #: the input of the lock when it is not ``requires``: the published package asks for what a
+    #: distribution can meet (PyQt6 without a cap), the locked builds stay on the releases they were
+    #: tested with (PyQt6 below 6.12, which carries no QtPdf)
+    lock_requires: tuple[str, ...] = ()
     #: package-data globs of the exported pyproject
     package_data: tuple[str, ...] = ("*.json",)
     #: a windowed program (gui-scripts entry)
@@ -243,6 +250,8 @@ APPS = {
               "ui/window_dock_bar.py", "ui/screen_fit.py", "ui/state_files.py",
               "ui/window_prefs.py", "ui/qt_translations.py", "core/qt_exit.py",
               "core/posix_compat.py", "core/audio_eq.py", "core/subprocess_env.py",
+              "core/qt_start.py", "ui/no_resources.py", "core/env_scrub.py",
+              "ui/background_task.py",
               "core/json_store.py", "core/path_policy.py"),
         rewrites=_probe_rewrites("axross_media_player"),
         readme="""\
@@ -278,6 +287,8 @@ Files on axross's remote connections (SFTP, SMB, S3 ...) are a feature of axross
               "ui/window_dock_bar.py", "ui/screen_fit.py", "ui/state_files.py",
               "ui/window_prefs.py", "ui/qt_translations.py", "core/qt_exit.py",
               "core/posix_compat.py", "core/audio_eq.py", "core/subprocess_env.py",
+              "core/qt_start.py", "ui/no_resources.py", "core/env_scrub.py",
+              "ui/background_task.py",
               "core/json_store.py", "core/path_policy.py", "core/bluetooth_presence.py",
               "ui/bluetooth_presence.py", "core/bluetooth_adv.py", "core/bluetooth_companies.py",
               "core/bluetooth_direct.py", "ui/system_mixer_page.py", "ui/bluetooth_map.py",
@@ -321,8 +332,12 @@ Bluetooth needs BlueZ on the system bus (Linux) or a supported USB stick.
         title="axross-markdown",
         summary="axross's Markdown viewer on its own: GitHub Markdown with an outline, "
                 "footnotes, highlighted code and local images - shown, never run",
-        requires=("PyQt6>=6.6,<6.12", "markdown-it-py>=3.0", "mdit-py-plugins>=0.4",
+        requires=("PyQt6>=6.6", "markdown-it-py>=3.0", "mdit-py-plugins>=0.4",
                   "Pygments>=2.17", "Pillow>=10.0"),
+        # the lock (build/requirements-standalone-markdown.txt) and so the one-file programs stay below
+        # PyQt6 6.12 (no QtPdf); a distribution packages the program against its own PyQt6
+        lock_requires=("PyQt6>=6.6,<6.12", "markdown-it-py>=3.0", "mdit-py-plugins>=0.4",
+                       "Pygments>=2.17", "Pillow>=10.0"),
         extras=(("linkify", ("linkify-it-py>=2.0",)),),
         scripts=(("axross-mdcat", "core/markdown_cli.py"),),
         lazy=("ui/markdown_viewer.py", "ui/markdown_view.py", "ui/markdown_safe.py",
@@ -335,6 +350,8 @@ Bluetooth needs BlueZ on the system bus (Linux) or a supported USB stick.
               "ui/screen_fit.py", "ui/state_files.py", "ui/window_prefs.py",
               "ui/qt_translations.py", "core/qt_exit.py", "core/posix_compat.py",
               "core/subprocess_env.py", "core/multimedia_env.py", "core/json_store.py",
+              "core/qt_start.py", "ui/no_resources.py", "core/env_scrub.py",
+              "ui/background_task.py",
               "axross/_version.py", "core/backend_guard.py", "core/atomic_io.py",
               "ui/off_gui.py", "core/connect_worker.py", "core/connect_notice.py", "core/secure_storage.py",
               "core/lex_worker.py", "core/image_worker.py", "core/process_launcher.py", "core/previews.py",
@@ -342,8 +359,9 @@ Bluetooth needs BlueZ on the system bus (Linux) or a supported USB stick.
               # (0.17.0: the themes, the window's theme menu, the updates of the one-file programs)
               "core/markdown_themes.py", "core/markdown_settings.py", "core/markdown_update.py",
               "core/ed25519_pure.py", "ui/markdown_theme_ui.py", "ui/markdown_update_ui.py", "ui/markdown_about.py"),
-        version="0.17.4",
+        version="0.17.5",
         third_party=True,
+        slim_catalogues=True,
         package_data=("*.json", LICENCES),
         pitch=(
             "- **GitHub Markdown, complete** - CommonMark, tables, task lists, footnotes, alerts, "
@@ -382,6 +400,17 @@ axross-markdown README.md docs/*.md            # a window for each
 axross-mdcat README.md                         # in the terminal, in colour (no Qt needed)
 axross-markdown --html notes.md > notes.html   # the page for a web browser
 ```
+
+PyPI may lag behind the releases: `axross-markdown --version` says which one pip gave you. The
+wheel of this release, {version}, straight from GitHub:
+
+```sh
+pip install {wheel_url}
+```
+
+To check it first, download `{wheel}`, `SHA256SUMS` and `SHA256SUMS.sig` from the
+[release](https://github.com/c0decave/axross-markdown/releases/tag/v{version}), check the signature
+and the sums ([how]({extended}#checking-a-download-by-hand)), then `pip install ./{wheel}`.
 
 Or a one-file program without Python - Linux (also as an AppImage), macOS (also as a disk
 image) and Windows - from the [latest release](https://github.com/c0decave/axross-markdown/releases/latest);
@@ -423,7 +452,14 @@ Every dependency is pinned and reviewed in `requirements.lock.txt`
                "test_markdown_reader_bugs27.py", "test_markdown_settings.py",
                # (0.17.4: what the twenty-seventh review left - Qt's own parser's comments, the 1,000,000-line
                # code block's gap, a resize's flash and its relayout)
-               "test_markdown_reader_bugs28.py"),
+               "test_markdown_reader_bugs28.py",
+               # (0.17.5: what the twenty-eighth review found - the place kept by a zoom out, turns of a raw
+               # table, of images, of an emphasis run, the first screen before the rest; the editor; the
+               # settings and the updater; the terminal's muted text)
+               "test_markdown_reader_bugs29.py", "test_markdown_editor_bugs29.py",
+               "test_markdown_settings_bugs29.py", "test_markdown_term_bugs29.py",
+               "test_markdown_full_bugs29.py", "test_markdown_md4c_bugs29.py",
+               "test_markdown_mdcat_bugs29.py"),
         # (and the fonts the golden pictures are drawn with: theirs, whatever the machine has - their licence beside)
         test_data=("golden/markdown", "golden/fonts"),
         readme="""\
@@ -548,6 +584,12 @@ a file can send the terminal an escape sequence of its own.
 - At most 200 pictures a text, as in the window; then a line says the rest are not drawn.
 - It stops as soon as the program it writes into has ended (`axross-mdcat big.md | head`).
 - Output that cannot be written (a full disk) is said; the exit status is 1.
+- Muted text (a link's address, the front matter, a note's number) is the theme's muted
+  colour, never faint as well: what is written is at AA in every theme.
+- A text of thousands of code blocks: the first 500 are always coloured, further ones while
+  the colouring has taken under 3 s in all; then a line says the rest are shown plain.
+- `--help` and the errors are German under a German locale (`LC_ALL`, `LC_MESSAGES`, `LANG`)
+  or when German is chosen in axross; the options keep their names.
 
 ## Updates
 
@@ -564,10 +606,12 @@ axross-markdown --update                # install it (axross-mdcat --update on W
 axross-markdown --update-mode off       # or notify, auto
 ```
 
-A pip or pipx install is never replaced: it is told `pip install -U axross-markdown`. The
+A pip or pipx install is never replaced: it is told the command - `pip install -U
+axross-markdown`, or, while PyPI lags behind the releases, the release's own wheel (see Install). The
 terminal view asks no network itself; it says (on standard error, in a terminal) when the
 last check found a newer version. `AXROSS_MARKDOWN_NO_UPDATE_CHECK=1` keeps the automatic
-checks off whatever the setting says.
+checks off whatever the setting says; `--check-update` and `--update` are asked for by hand
+and ask GitHub all the same.
 
 Before anything is replaced:
 
@@ -645,11 +689,22 @@ What a file holds is shown, never run:
 
 ```sh
 pip install axross-markdown              # or: pipx install axross-markdown
-pip install "axross-markdown[linkify]"   # bare addresses linked as GitHub links them
 ```
 
-- **Python 3.11 or newer** with PyQt6 6.6 to 6.11, markdown-it-py, mdit-py-plugins,
-  Pygments and Pillow (installed with it).
+- **PyPI may lag behind the releases** (`axross-markdown --version` says which one pip gave you).
+  Every release carries its wheel; this one's, {version}:
+  `pip install {wheel_url}` - or, checked first: download `{wheel}`,
+  `SHA256SUMS` and `SHA256SUMS.sig` from the
+  [release](https://github.com/c0decave/axross-markdown/releases/tag/v{version}), check them
+  ([Checking a download by hand](#checking-a-download-by-hand)) and `pip install ./{wheel}`.
+- **Python 3.11 or newer** with PyQt6 6.6 or newer, markdown-it-py, mdit-py-plugins,
+  Pygments and Pillow (installed with it). Bare addresses are linked as GitHub links them
+  without more (the extra `linkify` adds nothing since 0.17.5).
+- **Linux distributions' own packages:** it installs with the Python libraries of Debian 13 and
+  Fedora 44 and 45 (`pip install --no-deps`, nothing from PyPI); `packaging/linux/` has the
+  desktop entry and the AppStream metadata. A distribution package puts an empty
+  `/etc/axross-markdown/no-update-check`: the automatic update checks stay off, its package
+  manager updates the program.
 - **One-file programs without Python** from the
   [latest release](https://github.com/c0decave/axross-markdown/releases/latest): Linux
   x86-64 (also as an AppImage), macOS arm64 (also as a disk image with the app) and
@@ -936,6 +991,8 @@ Setup steps for AI agents (Cline and others):
               "ui/state_files.py", "ui/window_prefs.py", "ui/qt_translations.py",
               "core/qt_exit.py", "core/posix_compat.py", "axross/_version.py",
               "core/subprocess_env.py", "core/multimedia_env.py", "core/tls_env.py",
+              "core/qt_start.py", "ui/no_resources.py", "core/env_scrub.py",
+              "ui/background_task.py",
               "core/json_store.py"),
         readme="""\
 CPU, memory, disks, graphics and displays, network, sound, USB, PCI, battery, sensors,
@@ -1202,6 +1259,61 @@ def check_exported(rel: str, text: str, package: str, files: set[str], *,
     return problems
 
 
+#: axross's catalogues of translations (core.i18n.CATALOGUE_DIR).
+CATALOGUES = ROOT / "resources" / "i18n"
+#: Qt's own texts ui.qt_translations answers from the catalogue (its CONTEXTS: the standard buttons of a
+#: dialog or a message box, a tab's close button, a tab bar's arrows, a shortcut editor's placeholder). Qt
+#: asks for them at run time - no module of the tool names them - so a cut-down catalogue keeps them.
+QT_TEXTS = ("OK", "Open", "Save", "Save All", "Cancel", "Close", "Discard", "Apply", "Reset", "Restore Defaults",
+            "Help", "&Yes", "Yes to &All", "&No", "N&o to All", "Abort", "Retry", "Ignore", "Show Details...",
+            "Hide Details...", "About Qt", "Close Tab", "Scroll Left", "Scroll Right", "Press shortcut")
+
+
+def catalogue_texts(texts: dict[str, str]) -> set[str]:
+    """The texts a tool's modules (*texts*: path -> source) can ask a catalogue for: every string constant
+    of every module - what tr(), tr_n() and Translator.known() are called with, and what reaches them
+    through a name or a helper (a table of labels, ``tr(WELCOME)``, ``self._action(menu, "&Open…")``) -
+    and Qt's own (QT_TEXTS) when ui.qt_translations is one of them. More than the tool shows, never
+    less: a text put together at run time is the one thing it cannot see, and core.i18n shows such a
+    text as written."""
+    found: set[str] = set()
+    for rel, text in texts.items():
+        if not rel.endswith(".py"):
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                found.add(node.value)
+    if "ui/qt_translations.py" in texts:
+        found.update(QT_TEXTS)
+    return found
+
+
+def _catalogue_floor() -> int:
+    """core.i18n.MIN_CATALOGUE_ENTRIES: below it a language is not offered at all."""
+    found = re.search(r"^MIN_CATALOGUE_ENTRIES = (\d+)$", (ROOT / "core" / "i18n.py").read_text(encoding="utf-8"),
+                      re.MULTILINE)
+    if not found:
+        raise ExportError("export: core/i18n.py no longer says MIN_CATALOGUE_ENTRIES")
+    return int(found.group(1))
+
+
+def slim_catalogue(source: Path, used: set[str]) -> str:
+    """The catalogue *source* (resources/i18n/LANGUAGE.json) with the entries of *used* only, in its own
+    order - "" for one without any (an empty catalogue is not exported: core.i18n reads a missing one as
+    English). An ExportError when what is left is too little for core.i18n to offer the language."""
+    entries = json.loads(source.read_text(encoding="utf-8"))
+    if not isinstance(entries, dict):
+        raise ExportError(f"export: {source.name} is no catalogue (an object of texts)")
+    kept = {key: value for key, value in entries.items() if key in used}
+    if not kept:
+        return ""
+    usable = sum(1 for value in kept.values() if isinstance(value, str) and value.strip())
+    if usable < _catalogue_floor():
+        raise ExportError(f"export: {source.name} would keep {usable} texts, fewer than core.i18n offers a "
+                          f"language with ({_catalogue_floor()}) - export the whole catalogue (slim_catalogues)")
+    return json.dumps(kept, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
+
+
 def _unprefix(text: str, prefix: str) -> str:
     return text.replace(prefix, "")
 
@@ -1242,7 +1354,8 @@ def requirements_in(app: App) -> str:
     """What the exported project can install - its dependencies and every
     extra, one requirement a line, and what builds it (BUILD_REQUIRES): the
     input of its lock (scripts/lock_standalone_deps.sh)."""
-    lines = list(app.requires) + [r for r in BUILD_REQUIRES if r not in app.requires]
+    asked = app.lock_requires or app.requires
+    lines = list(asked) + [r for r in BUILD_REQUIRES if r not in asked]
     for _name, reqs in project_extras(app):
         lines += [r for r in reqs if r not in lines]
     return "\n".join(lines) + "\n"
@@ -1275,11 +1388,30 @@ def locked_requirements(name: str) -> str | None:
 #: requirements.lock.txt: PyInstaller's (axross's reviewed pins of build/requirements-bundle.txt).
 GATE_REPO_LOCKS = ("packaging/requirements-pyinstaller.txt",)
 #: Its hashed locks the gate does not check yet: pins axross's reviewed baseline has no entry for (the
-#: build lock's twine, readme-renderer, nh3, docutils, requests-toolbelt; the test lock's pytest, iniconfig) -
-#: the gate would stop every run on them.
-#: One moves to GATE_REPO_LOCKS when its pins are reviewed (security/supply_chain_gate.py accept) and
-#: GATE_AXROSS_COMMIT names an axross commit whose baseline has those reviews.
+#: build lock's twine, readme-renderer, nh3, docutils, requests-toolbelt, backports-tarfile,
+#: importlib-metadata and zipp; the test lock's pytest, iniconfig and its numpy for Python 3.11) - the
+#: gate would stop every run on them. gate_unreviewed() lists them as the baseline stands.
+#: One moves to GATE_REPO_LOCKS when its pins are reviewed (security/supply_chain_gate.py accept: a
+#: reviewer's decision, with the scanners - no export makes it) and GATE_AXROSS_COMMIT names an axross
+#: commit whose baseline has those reviews; a test fails as soon as a lock here has no unreviewed pin left.
 GATE_UNREVIEWED_LOCKS = ("packaging/requirements-build.txt", "packaging/requirements-test.txt")
+_PIN = re.compile(r"^([A-Za-z0-9_.-]+)==([^\s;\\]+)", re.MULTILINE)
+
+
+def gate_unreviewed(lock_text: str, baseline: Path | None = None) -> list[str]:
+    """The pins of a hashed lock (*lock_text*) axross's reviewed baseline has no review of, as
+    ``name==version``: what stands between that lock and the gate."""
+    baseline = ROOT / "security" / "supply_chain_baseline" if baseline is None else baseline
+    missing = []
+    for name, version in _PIN.findall(lock_text):
+        entry = baseline / f"{re.sub(r'[-_.]+', '-', name).lower()}.json"
+        try:
+            reviewed = json.loads(entry.read_text(encoding="utf-8")).get("versions", {})
+        except (OSError, ValueError):
+            reviewed = {}
+        if version not in reviewed:
+            missing.append(f"{name}=={version}")
+    return missing
 
 
 def gate_locks(app: App) -> list[str]:
@@ -1334,6 +1466,16 @@ def _pyproject(app: App, version: str) -> str:
     gui = (f"\n[project.gui-scripts]\n{app.dist}-gui = \"{app.package}.__main__:main\"\n"
            if app.gui else "")
     data = ", ".join(json.dumps(g) for g in app.package_data)
+    classifiers = "\n".join(f"    {json.dumps(line)}," for line in (
+        "Development Status :: 4 - Beta",
+        "Environment :: X11 Applications :: Qt" if app.gui else "Environment :: Console",
+        "Intended Audience :: End Users/Desktop",
+        "Operating System :: OS Independent",
+        "Programming Language :: Python :: 3",
+        "Programming Language :: Python :: 3.11",
+        "Programming Language :: Python :: 3.12",
+        "Programming Language :: Python :: 3.13",
+    ))
     return f'''[build-system]
 requires = [{", ".join(json.dumps(r) for r in BUILD_REQUIRES)}]
 build-backend = "setuptools.build_meta"
@@ -1346,6 +1488,9 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = [{'"LICENSE", "NOTICE"' if app.third_party else '"LICENSE"'}]
 requires-python = ">=3.11"
+classifiers = [
+{classifiers}
+]
 dependencies = [
     {deps},
 ]
@@ -1434,8 +1579,11 @@ def _workflow(app: App, locked: bool = False) -> str:
     timing"``: the tests that assert their content and a duration - ``budgets`` - with the duration a
     warning), a job of its own the timing ones and the budgets strictly (``-m "timing or budgets"``) with
     ``continue-on-error`` and their summary as warnings; a caller passing ``blocking_only`` (the release)
-    runs the blocking job only, so a release never waits for a duration. Locally nothing changes: the whole
-    suite, strictly, is the bar."""
+    leaves that job out, so a release never waits for a wall-clock duration. One duration blocks all the
+    same - a turn of the GUI thread (CPU time, whatever the runner's load): the job ``turns`` runs the
+    timing tests under ``AXROSS_TIMING_BUDGETS=gate`` (their own assertions warnings, a turn over
+    tests/markdown_heartbeat.py's TURN_GATE a failure) and is never skipped. Locally nothing changes: the
+    whole suite, strictly, is the bar."""
     text = _base_workflow(app, locked)
     if "markdown_timing.py" not in app.tests or app.kind != "qt":
         return text
@@ -1464,9 +1612,20 @@ def _workflow(app: App, locked: bool = False) -> str:
     text = text.replace("  workflow_call:\n", "  workflow_call:\n    inputs:\n      blocking_only:\n"
                         "        description: the blocking tests only (the release does not wait for the timing ones)\n"
                         "        type: boolean\n        default: false\n", 1)
+    # (the turn gate: the timing tests once more, for their turns alone - the GUI thread's CPU time in one
+    # event-loop turn, which what else the runner does cannot lengthen: their wall-clock assertions are
+    # warnings in this run, a turn over the gate fails it. Not skipped for a release: it blocks one.)
+    turns = (job.replace("  test:\n", "  # The turn gate. A turn is the GUI thread's own CPU time in one event-loop turn: the\n"
+                         "  # runner's other work cannot lengthen it. The timing tests run once more for it alone\n"
+                         "  # (AXROSS_TIMING_BUDGETS=gate: their wall-clock assertions are warnings here); a turn\n"
+                         "  # over tests/markdown_heartbeat.py's TURN_GATE fails the job - and blocks a release.\n"
+                         "  turns:\n", 1)
+             .replace("      - name: Tests\n", "      - name: The timing tests' turns (a turn over the gate fails)\n", 1)
+             .replace(run, 'AXROSS_TIMING_BUDGETS=gate python -m pytest -q -rfE -m timing tests 2>&1 | tee '
+                           '"$RUNNER_TEMP/tests.log"'))
     marker = "\n  supply-chain:\n"
     at = text.index(marker) if marker in text else len(text)
-    return text[:at] + "\n" + timing.rstrip("\n") + "\n" + text[at:]
+    return text[:at] + "\n" + turns.rstrip("\n") + "\n\n" + timing.rstrip("\n") + "\n" + text[at:]
 
 
 def _base_workflow(app: App, locked: bool = False) -> str:
@@ -1497,6 +1656,8 @@ jobs:
         python: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
@@ -1523,6 +1684,8 @@ jobs:
     runs-on: ubuntu-24.04
 NEEDS    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -1769,12 +1932,19 @@ def export(name: str, out: Path) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
     (ax / "__init__.py").write_text('"""The axross modules this tool runs on."""\n', encoding="utf-8")
+    used = catalogue_texts(texts) if app.slim_catalogues else None
     for pattern in app.data:
         for source in sorted(ROOT.glob(pattern)):
             if source.is_file() and "__pycache__" not in source.parts:
                 target = ax / source.relative_to(ROOT)
+                slim = slim_catalogue(source, used) if used is not None and source.parent == CATALOGUES else None
+                if slim == "":  # (a language without a translation yet: no file of "{}")
+                    continue
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, target)
+                if slim is None:
+                    shutil.copyfile(source, target)
+                else:
+                    target.write_text(slim, encoding="utf-8")
     start_module = app.start[:-3].replace("/", ".")
     version = app.version or _version()
     # (its own version: python -m PACKAGE --version from a checkout's src/ said axross's - core.markdown_cli)
@@ -1821,11 +1991,12 @@ def export(name: str, out: Path) -> Path:
             f"# {app.dist}: the extended README\n\nEverything on one page; the short version, "
             f"with the screenshots, is the [README](../README.md) - installing, the tests and the "
             f"licence are there.\n\n{app.summary}.\n\n"
-            f"{app.readme}\n## Where it comes from\n\n{origin}{_lock_readme() if lock is not None else ''}",
+            f"{release_filled(app, app.readme)}\n## Where it comes from\n\n{origin}"
+            f"{_lock_readme() if lock is not None else ''}",
             encoding="utf-8")
     else:
         (out / "README.md").write_text(
-            f"{marker}# {app.dist}\n\n{app.summary}.\n\n{app.readme}\n{origin}{install}{tail}",
+            f"{marker}# {app.dist}\n\n{app.summary}.\n\n{release_filled(app, app.readme)}\n{origin}{install}{tail}",
             encoding="utf-8")
     shutil.copyfile(ROOT / "LICENSE", out / "LICENSE")
     if app.third_party:
@@ -1902,6 +2073,8 @@ for _name, _sub in (("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/sh
                     ("XDG_CACHE_HOME", ".cache"), ("XDG_STATE_HOME", ".local/state")):
     os.environ[_name] = os.path.join(_home, _sub)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# (the tests read what the programs say in English: axross-mdcat follows the locale - a German one is no test's)
+os.environ.update({"LC_ALL": "C.UTF-8", "LC_MESSAGES": "C.UTF-8", "LANG": "C.UTF-8"})
 os.environ.setdefault("AXROSS_MARKDOWN_NO_UPDATE_CHECK", "1")  # (no test asks GitHub: the updater's use a fake)
 os.environ.pop("AXROSS_MARKDOWN_SETTINGS", None)  # (a settings file of the user's is no test's)
 
@@ -1934,6 +2107,17 @@ def _reset_theme():
             hub._pending, hub._theme, hub._applied, hub.clock = None, "auto", float("-inf"), time.monotonic
 
 
+@pytest.fixture(autouse=True)
+def _collector_settled():
+    """Before each test: the windows the tests before it closed are deleted
+    (tests/markdown_heartbeat.py's settle_collector) - a test's turns and gaps are the window's own, not
+    the leavings of the 2,000 tests one process runs."""
+    from tests.markdown_heartbeat import settle_collector
+
+    settle_collector()
+    yield
+
+
 def pytest_configure(config):
     """The markers ``timing`` and ``budgets`` (tests/markdown_timing.py); under ``-m "not timing"`` (the
     blocking job) a duration over its budget is a warning, its test's content still asserted."""
@@ -1962,14 +2146,22 @@ def pytest_collection_modifyitems(config, items):
 def pytest_runtest_call(item):
     """A stress test whose heartbeat froze (tests/markdown_heartbeat.py's Frozen) is run once more before it
     fails: a second job beside it can take its few tenths of a second now and then - a freeze of the
-    window's own fails both times."""
+    window's own fails both times. And no heartbeat a test stopped saw a turn of the GUI thread over the
+    gate (gate_turns: CPU time, whatever the machine's load - it fails in every job)."""
+    heartbeat = sys.modules.get("tests.markdown_heartbeat")
+    mark = len(heartbeat.STOPPED) if heartbeat is not None else 0
+    result = None
     try:
-        return (yield)
+        result = yield
     except AssertionError as error:
         heartbeat = sys.modules.get("tests.markdown_heartbeat")
-        if heartbeat is None or not isinstance(error, heartbeat.Frozen):
+        if heartbeat is None:
             raise
-        return heartbeat.measure_again(item.runtest, error)
+        mark = heartbeat.after_failure(item, error) or mark
+    heartbeat = sys.modules.get("tests.markdown_heartbeat")
+    if heartbeat is not None:
+        heartbeat.gate_turns(item, mark)
+    return result
 '''
 
 
@@ -1995,6 +2187,17 @@ def _copy_tests(app: App, tests: Path) -> None:
 EXTENDED = "docs/README-extended.md"
 
 
+def release_filled(app: App, text: str) -> str:
+    """A README's *text* with what names the release being written out filled in - ``{version}`` (the
+    tool's own, App.version, else axross's), ``{wheel}`` (its wheel's file name) and ``{wheel_url}``
+    (that file in the GitHub release of the tag vVERSION): never a number typed into the text, which
+    stays behind at the next release."""
+    version = app.version or _version()
+    wheel = f"{re.sub(r'[-_.]+', '_', app.dist)}-{version}-py3-none-any.whl"
+    url = f"{app.repo or AXROSS_URL}/releases/download/v{version}/{wheel}"
+    return text.replace("{wheel_url}", url).replace("{wheel}", wheel).replace("{version}", version)
+
+
 def _anchor(heading: str) -> str:
     """GitHub's anchor of a heading."""
     return "#" + re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
@@ -2015,7 +2218,7 @@ def short_readme(app: App) -> str:
     slug = app.repo.removeprefix("https://github.com/")
     raw = f"https://raw.githubusercontent.com/{slug}/main/"
     extended = f"{app.repo}/blob/main/{EXTENDED}"
-    body = app.readme_short.replace("{extended}", extended)
+    body = release_filled(app, app.readme_short).replace("{extended}", extended)
     hero, rest = (app.shots[0], app.shots[1:]) if app.shots else (None, ())
     headings = [*(["Screenshots"] if rest else []), *re.findall(r"^## (.+)$", body, re.M), "Tests", "Licence"]
     contents = [f"- **[Everything in detail: the extended README]({extended})**"]
@@ -2052,9 +2255,12 @@ def tests_text(app: App) -> str:
     command = "```sh\npython -m pytest tests\n```\n\n"
     if not app.tests:
         return command
-    text = (command + f"The tool's own tests from axross - {len(app.tests)} files, their imports renamed as the "
-            "code's - and a test that the program starts and ends cleanly; Qt's offscreen platform, no "
-            "display needed.\n\n")
+    # (test files counted as such: the helpers they share - a heartbeat, the timing marks - are no tests;
+    # "48 files" stood over 47 tests/test_*.py)
+    count = sum(1 for name in app.tests if name.startswith("test_"))
+    text = (command + f"The tool's own tests from axross - {count} test files and the helpers they share, their "
+            "imports renamed as the code's - and a test that the program starts and ends cleanly; Qt's "
+            "offscreen platform, no display needed.\n\n")
     if "markdown_timing.py" in app.tests:
         text += ("Tests that pass or fail by elapsed time only - the window's heartbeat and turn budgets, the "
                  "freeze sweep, the stress grids - carry the marker `timing`; tests that assert what the page "
@@ -2065,7 +2271,13 @@ def tests_text(app: App) -> str:
                  "blocking job runs `-m \"not timing\"`: every content assertion blocks, a duration over its "
                  "budget is a warning there. A job of its own that blocks nothing runs `-m \"timing or "
                  "budgets\"` strictly (a shared runner about twice as slow fails a duration without a bug); a "
-                 "release waits for the blocking job only.\n\n"
+                 "release does not wait for it.\n\n"
+                 "One duration blocks a release all the same: a **turn** - the GUI thread's own CPU time in "
+                 "one event-loop turn, which nothing else on the machine can lengthen. Every heartbeat a test "
+                 "stops is judged after the test: a turn over 0.25 s (times how much slower the machine lays "
+                 "out a page) fails it in every job - the window was frozen by its own work. The CI's job "
+                 "`turns` runs the timing tests for this alone (`AXROSS_TIMING_BUDGETS=gate`, `-m timing`: "
+                 "their wall-clock assertions are warnings there) and a release waits for it.\n\n"
                  "**Locally nothing changes:** `python -m pytest tests` runs the whole suite at full "
                  "strictness, durations included - that is the bar for every change.\n\n")
     return text

@@ -148,6 +148,22 @@ def test_the_window_stays_responsive_while_a_slow_phone_answers(window):
     timer = QTimer()
     timer.setInterval(20)
     timer.timeout.connect(lambda: ticks.append(time.monotonic()))
+    # How often the GUI loop ticked while each slow command ran. A gap
+    # between two ticks of wall time (< 0.25 s, as it was) also counted
+    # the machine's own stalls: under a loaded parallel run the test
+    # failed with the window idle. A window that runs a command on the GUI
+    # thread, or waits there for one, ticks during none of them.
+    during: list[int] = []
+    answer = backend.exec
+
+    def exec(command, **kw):
+        before = len(ticks)
+        try:
+            return answer(command, **kw)
+        finally:
+            during.append(len(ticks) - before)
+
+    backend.exec = exec
     timer.start()
     started = time.monotonic()
     win.info_tab.refresh()  # about ten commands of 0.3 s each
@@ -155,10 +171,12 @@ def test_the_window_stays_responsive_while_a_slow_phone_answers(window):
     wait(win.info_tab, 30)
     took = time.monotonic() - started
     timer.stop()
-    assert took > 1.0
-    # The loop ran all along: no gap between two ticks much longer than one.
-    gaps = [b - a for a, b in zip(ticks, ticks[1:])]
-    assert len(ticks) > took / 0.1 and max(gaps) < 0.25, (len(ticks), max(gaps))
+    assert took > 1.0 and len(during) >= 4, (took, during)
+    # Every command ran off the GUI thread ...
+    assert threading.main_thread().name not in backend.threads
+    # ... and the loop ran meanwhile: it ticked during most of them (a
+    # busy machine may hold the process back for one or two).
+    assert sum(1 for n in during if n > 0) >= len(during) // 2 + 1, during
 
 
 def test_apps_are_listed_and_filtered(window):
@@ -322,7 +340,10 @@ def test_logcat_reads_follows_pauses_and_saves(window, tmp_path, monkeypatch):
     target = tmp_path / "log.txt"
     monkeypatch.setattr(D.QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(target), "")))
     tab.save()
-    assert target.read_text() == "kept\n"
+    # Save writes the lines shown - the list, not whatever the view holds
+    # (it may still be taking a long log in).
+    assert target.read_text() == "\n".join(tab._shown) + "\n"
+    assert "saved" in target.read_text()
 
 
 def test_screenshot_is_shown_and_saved(window, tmp_path, monkeypatch):
@@ -467,3 +488,105 @@ def test_the_pane_menu_entry_follows_the_active_pane(monkeypatch):
         assert action.isEnabled() is enabled
         assert (MainWindow._open_android_device(win) is True) is enabled
     assert len(shown) == 2 and "no Android device" in shown[0]
+
+
+def _feed(tab, lines):
+    tab._show({"lines": lines, "count": len(lines)})
+    _settle(tab)
+
+
+def _settle(tab):
+    """The search done: it waits for the typing to end, and a regular
+    expression runs off the GUI thread (ui.logcat_search)."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        APP.processEvents()
+        if not tab.searching():
+            APP.processEvents()
+            return
+        time.sleep(0.01)
+    raise AssertionError("the search never ended")
+
+
+LOG = [
+    "11-22 10:00:00.000  1622 21544 D installd: Purging /data/data/x/cache",
+    "11-22 10:00:01.000  4321  4321 I axross  : picked a folder",
+    "11-22 10:00:02.000  4321  4400 E AndroidRuntime: FATAL EXCEPTION: main",
+    "11-22 10:00:03.000  1622 21544 D installd: Purging /data/data/y/cache",
+    "11-22 10:00:04.000  4321  4321 W Axross  : slow provider",
+]
+
+
+def test_logcat_search_marks_hits_and_counts_them(window):
+    win, _shell, _backend = window
+    tab = win.logcat_tab
+    _feed(tab, LOG)
+    tab.search.setText("axross")
+    _settle(tab)
+    assert tab.view.toPlainText().count("\n") == len(LOG) - 1  # all lines still shown
+    assert "2 matching lines" in tab.hits.text()  # case ignored by default
+    assert len(tab.view.extraSelections()) == 2
+    tab.case.setChecked(True)
+    _settle(tab)
+    assert "1 matching line" in tab.hits.text() and "lines" not in tab.hits.text()
+
+
+def test_logcat_search_keeps_or_hides_matching_lines(window):
+    win, _shell, _backend = window
+    tab = win.logcat_tab
+    _feed(tab, LOG)
+    tab.search.setText("installd")
+    _settle(tab)
+    tab.search_mode.setCurrentIndex(tab.search_mode.findData("hide"))
+    _settle(tab)
+    shown = tab.view.toPlainText().splitlines()
+    assert len(shown) == 3 and not any("installd" in line for line in shown)
+    assert "3 of 5 lines shown" in tab.note.text()
+    tab.search_mode.setCurrentIndex(tab.search_mode.findData("only"))
+    _settle(tab)
+    assert all("installd" in line for line in tab.view.toPlainText().splitlines())
+
+
+def test_logcat_search_by_regular_expression_and_a_bad_one_is_said(window):
+    win, _shell, _backend = window
+    tab = win.logcat_tab
+    _feed(tab, LOG)
+    tab.regex.setChecked(True)
+    _settle(tab)
+    tab.search.setText(r" [EW] ")
+    _settle(tab)
+    assert "2 matching lines" in tab.hits.text()
+    tab.search.setText("(unclosed")
+    _settle(tab)
+    assert "Not a regular expression" in tab.hits.text()
+    assert tab.view.toPlainText().count("\n") == len(LOG) - 1  # nothing lost
+
+
+def test_logcat_next_and_previous_hit_wrap_round(window):
+    win, _shell, _backend = window
+    tab = win.logcat_tab
+    _feed(tab, LOG)
+    tab.search.setText("purging")
+    _settle(tab)
+    assert tab.find_next(backward=False)
+    first = tab.view.textCursor().blockNumber()
+    assert tab.find_next(backward=False)
+    second = tab.view.textCursor().blockNumber()
+    assert {first, second} == {0, 3}
+    assert tab.find_next(backward=False)
+    assert tab.view.textCursor().blockNumber() == first  # wrapped
+    tab.search.setText("nothing like this")
+    _settle(tab)
+    assert not tab.find_next(backward=True)
+
+
+def test_logcat_search_holds_for_lines_read_later(window):
+    win, _shell, _backend = window
+    tab = win.logcat_tab
+    _feed(tab, LOG)
+    tab.search.setText("axross")
+    _settle(tab)
+    tab.search_mode.setCurrentIndex(tab.search_mode.findData("only"))
+    _settle(tab)
+    _feed(tab, LOG + ["11-22 10:00:05.000  4321  4321 I axross  : next track"])
+    assert len(tab.view.toPlainText().splitlines()) == 3

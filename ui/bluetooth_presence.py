@@ -38,7 +38,7 @@ from PyQt6.QtWidgets import (
 
 from core import bluetooth_presence as BP
 from core.i18n import tr, tr_n
-from ui.off_gui import run_off_gui
+from ui.off_gui import Cancelled, run_off_gui
 from ui.close_corner import add_close_corner
 from ui.icon_provider import set_window_icon
 
@@ -349,11 +349,16 @@ class PresenceDialog(QDialog):
         present = self.presence.present()
         try:
             if kind == "csv":
-                count = run_off_gui(lambda: BP.export_csv(path, sessions))
+                count = run_off_gui(lambda: BP.export_csv(path, sessions), parent=self,
+                                    text=tr("Exporting…"), cancellable=False)
             else:
                 count = run_off_gui(lambda: BP.export_json(path, sessions, listening=listening,
                                                            since=since, until=until,
-                                                           present=present))
+                                                           present=present),
+                                    parent=self, text=tr("Exporting…"), cancellable=False)
+        except Cancelled:  # (not offered - a file half written - kept for a caller's sake)
+            self.info.setText(tr("Export cancelled."))
+            return False
         except OSError as exc:
             self.info.setText(tr("Export failed: {error}").format(error=exc))
             return False

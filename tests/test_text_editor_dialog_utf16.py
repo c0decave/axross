@@ -22,6 +22,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from core.local_fs import LocalFS  # noqa: E402
+from tests.bg_wait import saved  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 
@@ -42,7 +43,7 @@ def test_happy_a_utf16_file_opens_as_text_and_saves_as_utf16(tmp_path, codec, bo
         cursor.movePosition(cursor.MoveOperation.End)
         dlg._editor.setTextCursor(cursor)
         dlg._editor.insertPlainText("!")
-        dlg._save_file()
+        saved(dlg)  # (Save runs in the background: waited for)
     finally:
         dlg.close()
     assert path.read_bytes() == bom + (TEXT + "!").encode(codec)

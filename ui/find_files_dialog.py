@@ -1,5 +1,5 @@
 """Find Files: search folders on any open connection by name, type,
-content and inside archives (Edit > Find Files…, Alt+F7, or a pane's
+content and inside archives (Search > Find Files…, Alt+F7, or a pane's
 "Find in This Folder…").
 
 The search itself is :func:`core.file_search.run_search`, run on a
@@ -363,7 +363,7 @@ class FindFilesDialog(QDialog):
 
         db = self._index_db or MX.default_db_path()
         self.index_box.setToolTip(
-            tr("Names, sizes and dates recorded by Edit → Index Active Folder… (no file "
+            tr("Names, sizes and dates recorded by Search → Index Active Folder… (no file "
                "content); works for connections that are closed now. Stored in {path}").format(
                 path=db)
         )

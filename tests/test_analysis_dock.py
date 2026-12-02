@@ -413,6 +413,8 @@ class DockLLMTest(_DockLLMBase):
         dock.analyse(_t("a.txt"))
         self.wait_for(lambda: "heuristic" in dock.body.toPlainText())
         dock.llm_button.click()  # the model hangs
+        # (its API key is read on the keyring worker first: the LLM lane runs then)
+        self.wait_for(lambda: len(made) == 2)
         dock.analyse(_t("b.txt"))
         self.wait_for(
             lambda: dock.title.text() == "b.txt" and "heuristic" in dock.body.toPlainText()

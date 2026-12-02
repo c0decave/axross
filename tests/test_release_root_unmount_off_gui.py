@@ -28,6 +28,7 @@ pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from core.local_fs import LocalFS  # noqa: E402
+from tests.bg_wait import wait_background  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 
@@ -50,7 +51,13 @@ def test_happy_a_closing_panes_connection_is_released_off_the_gui_thread():
                 release=lambda profile: (time.sleep(0.2),
                                          released.append(threading.current_thread().name)))
 
+    began = time.monotonic()
     Window()._release_pane_connection(SimpleNamespace(name="srv"), object())
+    # (in the background since N5-H1: it returns at once, the release follows)
+    assert time.monotonic() - began < 0.15
+    end = time.monotonic() + 5
+    while not released and time.monotonic() < end:
+        time.sleep(0.01)
     assert released and released[0] != "MainThread"
 
 
@@ -70,6 +77,7 @@ def test_happy_open_as_root_waits_for_pkexec_off_the_gui_thread(tmp_path):
         with mock.patch.object(E, "elevated_read", read), \
                 mock.patch("ui.viewer_window.show_independent"):
             pane._open_as_root(str(tmp_path / "shadow"))
+            wait_background()  # (in the background since N5-H1)
         assert seen and seen[0] != "MainThread"
     finally:
         pane.shutdown()
@@ -89,7 +97,11 @@ def test_happy_unmount_runs_off_the_gui_thread(tmp_path):
         with mock.patch.object(QMessageBox, "information"), \
                 mock.patch.object(QMessageBox, "warning"):
             pane._unmount_fuse()
+            # (the pane takes input meanwhile: disabled, it lost its focus - N6-H1)
+            assert pane.isEnabled()
+            wait_background()  # (in the background since N5-H1)
         assert seen and seen[0] != "MainThread"
+        assert pane.isEnabled()
         assert pane._fuse_handle is None
     finally:
         pane.shutdown()

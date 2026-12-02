@@ -544,7 +544,13 @@ def load_backend_class(protocol_id: str):
         raise ValueError(f"Unknown protocol: {protocol_id}")
     if not info.available:
         if info.required_extra:
-            hint = f"Install it with: pip install axross[{info.required_extra}]"
+            try:    # a distribution install names its packages (core.features.extra_hint), pip otherwise
+                from core import features
+
+                how = features.extra_hint(info.required_extra)
+            except ImportError:     # (a program that carries no core.features)
+                how = f"pip install axross[{info.required_extra}]"
+            hint = f"Install it with: {how}"
         elif info.install_hint:
             hint = f"It needs {info.install_hint}."
         else:

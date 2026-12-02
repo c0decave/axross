@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=axross Markdown
+GenericName=Markdown Viewer
+Comment=Markdown files rendered with an outline, footnotes and highlighted code - shown, never run
+Exec=axross-markdown %F
+Icon=io.github.c0decave.axross-markdown
+Categories=Utility;TextTools;Viewer;
+MimeType=text/markdown;text/x-markdown;
+Terminal=false
+StartupNotify=true
+StartupWMClass=axross-markdown
+Keywords=markdown;md;viewer;readme;

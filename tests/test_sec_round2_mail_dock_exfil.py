@@ -51,7 +51,7 @@ def _leaks(tmp_path, body, *, bank=BANK, subject=None):
     f"b64: {base64.b64encode(SECRET_CODE.encode()).decode()}",
     f"hex: {SECRET_CODE.encode().hex()}",
     "pct: " + "".join(f"%{ord(c):02X}" for c in SECRET_CODE),
-    f"seven 3 nine 2 zero 1",
+    "seven 3 nine 2 zero 1",
 ])
 def test_sad_a_code_written_another_way_needs_a_yes(tmp_path, sent, body):
     assert _leaks(tmp_path, body) and not sent, body

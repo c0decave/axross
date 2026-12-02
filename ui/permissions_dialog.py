@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from PyQt6 import sip
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -39,6 +40,9 @@ if TYPE_CHECKING:
     from models.file_item import FileItem
 
 log = logging.getLogger(__name__)
+
+#: A chmod, at most (s).
+CHMOD_TIMEOUT_S = 120.0
 
 # Owner r/w/x, group r/w/x, others r/w/x — the order the checkbox grid
 # is built in, so index i in ``_checks`` maps to ``_MODE_BITS[i]``.
@@ -251,11 +255,15 @@ class PermissionsWidget(QWidget):
 
     # -- action ----------------------------------------------------------
 
-    def apply(self) -> str | None:
+    def apply(self, then=None) -> str | None:
         """Write the selected mode.
 
-        Returns ``None`` on success or when there was nothing to write,
-        and the error text when chmod failed.
+        With *then*: in the background (a chmod on a server is a round trip,
+        and a wait held every key and click, release review 0.15.186,
+        N5-H1), the widget off meanwhile; *then(error)* afterwards - None on
+        success or when there was nothing to write, else the error text -
+        and None is returned. Without *then* (a test, a caller off the GUI
+        thread) it is written here and the same answer returned.
 
         Deliberately does NOT pop up a message box: this widget is
         embedded in a tab as well as in a dialog, and a reusable control
@@ -263,27 +271,58 @@ class PermissionsWidget(QWidget):
         presented — besides being untestable without a click.
         Presentation is the caller's job.
         """
+        def answer(error):
+            if then is not None:
+                then(error)
+                return None
+            return error
+
         if self._item.is_link:
             if not self.is_modified():
-                return None
+                return answer(None)
             # chmod follows the link: it would rewrite the target's mode.
-            return tr("Refusing to change permissions through a symbolic link.")
+            return answer(tr("Refusing to change permissions through a symbolic link."))
         if not self._valid:
-            return tr("Not an octal mode: {text!r}").format(text=self._octal_edit.text())
+            return answer(tr("Not an octal mode: {text!r}").format(text=self._octal_edit.text()))
         if not self.is_modified():
-            return None
+            return answer(None)
 
         new_mode = self.full_mode()
-        from ui.off_gui import run_off_gui
-
         backend, path = self._backend, self._file_path
-        try:
-            # Off the GUI thread: a chmod on a server is a round trip.
-            run_off_gui(lambda: backend.chmod(path, new_mode))
-        except OSError as exc:
-            log.error("chmod failed for %s: %s", self._file_path, exc)
-            return str(exc)
-        log.info("Changed permissions of %s to %03o", self._file_path, new_mode)
+
+        def chmod() -> None:
+            backend.chmod(path, new_mode)
+            log.info("Changed permissions of %s to %03o", path, new_mode)
+
+        if then is None:
+            try:
+                chmod()
+            except OSError as exc:
+                log.error("chmod failed for %s: %s", path, exc)
+                return str(exc)
+            return None
+        from ui import background_task
+
+        keeper = background_task.FocusKeeper(self)  # (the focus back afterwards: N6-H1)
+        self.setEnabled(False)
+        keeper.disabled()
+
+        def over(error) -> None:
+            if not sip.isdeleted(self):
+                self.setEnabled(True)
+                keeper.restore()
+            then(error)
+
+        def failed(exc: BaseException) -> None:
+            log.error("chmod failed for %s: %s", path, exc)
+            over(str(exc))
+
+        # A chmod cannot be taken back halfway: its Cancel hides the note.
+        task = background_task.start(
+            self, chmod, lambda _r: over(None), failed=failed, write=True,
+            timeout=CHMOD_TIMEOUT_S, text=tr("Changing the permissions…"), title=tr("Permissions"))
+        if task is None:
+            over(tr("no thread could be started for it"))
         return None
 
 
@@ -317,11 +356,14 @@ class PermissionsDialog(QDialog):
         add_close_corner(self)
 
     def _apply(self) -> None:
-        error = self._widget.apply()
-        if error is None:
-            self.accept()
-            return
-        QMessageBox.critical(self, tr("Permission Error"), tr("Failed to change permissions:\n{error}").format(error=error))
+        def applied(error) -> None:
+            if error is None:
+                self.accept()
+                return
+            QMessageBox.critical(self, tr("Permission Error"), tr(
+                "Failed to change permissions:\n{error}").format(error=error))
+
+        self._widget.apply(applied)
 
 
 __all__ = ["PermissionsDialog", "PermissionsWidget"]

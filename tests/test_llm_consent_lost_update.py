@@ -85,7 +85,16 @@ class ConsentLostUpdateTest(unittest.TestCase):
         self.addCleanup(dock.deleteLater)
         self.addCleanup(dock.shutdown)
         dock.refresh_profiles()
-        self.assertIsNotNone(dock._llm_request(ask=True))
+        got = []
+        dock._llm_request(ask=True, then=got.append)  # (the key read on the keyring worker)
+        from PyQt6.QtWidgets import QApplication
+        import time
+
+        end = time.monotonic() + 5
+        while not got and time.monotonic() < end:
+            QApplication.processEvents()
+            time.sleep(0.01)
+        self.assertTrue(got and got[0] is not None)
 
     def _stored(self, name: str) -> LP.LLMProfile:
         profile = LP.LLMSettings.load(self.path).profile(name)

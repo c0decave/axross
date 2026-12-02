@@ -127,8 +127,15 @@ class _TerminalWindowCase(unittest.TestCase):
 class RestoreWithTerminalsTest(_TerminalWindowCase):
     def test_sad_restore_stops_the_shell_of_a_nested_terminal_pane(self) -> None:
         from PyQt6 import sip
+        from PyQt6.QtCore import Qt
 
+        # Nested: a terminal opened beside a pane of a vertical split gets
+        # a horizontal splitter of its own (beside a pane of a horizontal
+        # one it joins that row).
+        self.win._split_pane(Qt.Orientation.Vertical)
+        self.app.processEvents()
         term, pid = self._open_local_terminal()
+        self.assertIsNot(term.parent().parent(), self.win._root_splitter)
         self.win._save_session()
         self._restore_saying_yes()
         self.app.processEvents()
@@ -221,11 +228,11 @@ class TerminalsComeBackOnStartTest(_TerminalWindowCase):
         self.assertIsNot(new, term)
         self.assertEqual(new._session._cwd, str(folder))
         self.assertTrue(_alive(new._session._pid))
-        # Same place: a splitter beside the file pane, inside the root.
+        # Same place: right after the file pane, in its row (a terminal
+        # opened beside a pane of a row joins that row, no nesting).
         holder = new.parent()
-        self.assertIsNot(holder, win._root_splitter)
-        self.assertIs(holder.parent(), win._root_splitter)
-        self.assertIs(holder.widget(0), win._panes[0])
+        self.assertIs(holder, win._root_splitter)
+        self.assertEqual(holder.indexOf(new), holder.indexOf(win._panes[0]) + 1)
 
     def test_sad_a_terminal_folder_that_is_gone_starts_in_home(self) -> None:
         self.restart(
@@ -278,6 +285,7 @@ class TerminalsComeBackOnStartTest(_TerminalWindowCase):
         from ui import main_window as MW
 
         with mock.patch.object(MW.ProfileManager, "get", return_value=prod), \
+                mock.patch.object(MW.ProfileManager, "peek", return_value=prod), \
                 mock.patch.object(MW.ConnectionManager, "connect",
                                   side_effect=OSError("host down")) as connect:
             win = self.restart(session)
@@ -287,7 +295,13 @@ class TerminalsComeBackOnStartTest(_TerminalWindowCase):
             # UX round 7 (L3): one separator convention - "→" in menu paths, "–" as dash.
             self.assertIn("Not connected – prod", placeholder.title_text())
             placeholder.reconnect_button.click()
-            self.app.processEvents()
+            # The saved password is read on the keyring worker and the
+            # connect runs on a worker of its own (N4-H2): one turn of the
+            # event loop was not always enough (a flake under load).
+            end = time.monotonic() + 10
+            while not connect.called and time.monotonic() < end:
+                self.app.processEvents()
+                time.sleep(0.01)
             connect.assert_called_once()
             self.assertIs(connect.call_args.args[0], prod)
         self.assertEqual(win._pane_placeholders, [])

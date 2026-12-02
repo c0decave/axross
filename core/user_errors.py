@@ -198,7 +198,23 @@ def _adb_sentence(exc: BaseException, names: set[str], host: str) -> str | None:
             return tr("No permission to open the phone's USB device. Add a udev rule for "
                       "Android devices (51-android.rules), add your user to the plugdev "
                       "group, then plug the phone in again.")
+        if kind == "several":
+            return tr("Several phones are on USB ({serials}). Pick one in the device list and "
+                      "try again.").format(serials=_device_list(exc))
+        if kind == "duplicate":
+            return tr("Several phones on USB answer with the same serial {serial} (cheap "
+                      "phones and emulators do): axross cannot tell them apart. Unplug all "
+                      "but one of them.").format(serial=serial)
     return None
+
+
+def _device_list(exc: BaseException) -> str:
+    """"model serial, ..." of the phones an error names (``devices``)."""
+    rows = []
+    for device in getattr(exc, "devices", ()) or ():
+        label = getattr(device, "label", None)
+        rows.append(label() if callable(label) else str(getattr(device, "serial", device)))
+    return ", ".join(rows[:8]) or getattr(exc, "detail", "") or "?"
 
 
 def _adb_busy_sentence(exc: BaseException) -> str:
@@ -247,6 +263,10 @@ def _adb_server_sentence(exc: BaseException) -> str | None:
     if kind == "several":
         return tr("Several phones are connected to the adb server ({serials}). Pick one in the "
                   "device list and try again.").format(serials=detail)
+    if kind == "duplicate":
+        return tr("Several phones at the adb server answer with the same serial {serial} "
+                  "(cheap phones and emulators do): axross cannot tell them apart. Unplug all "
+                  "but one of them.").format(serial=serial)
     if kind == "not-found" and via_port:
         return tr("{address} is the adb server, not a phone, and it sees no phone. Plug in the "
                   "phone, allow USB debugging, then choose the mode \"USB / adb server\".").format(

@@ -45,6 +45,7 @@ from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from core.local_fs import LocalFS  # noqa: E402
+from tests.bg_wait import saved  # noqa: E402
 from ui.hex_editor import BYTES_PER_LINE, HexEditorDialog  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -118,6 +119,16 @@ def test_edge_every_size_opens_navigates_and_closes(make, size):
     asked.assert_not_called()
 
 
+def _until_saved(dlg) -> None:
+    import time
+
+    end = time.monotonic() + 10
+    while dlg._saving and time.monotonic() < end:
+        QApplication.processEvents()
+        time.sleep(0.005)
+    QApplication.processEvents()
+
+
 @pytest.mark.parametrize("background", [False, True])
 def test_happy_e2e_type_hex_and_ascii_then_save_writes_the_file(make, background):
     dlg, path = make(b"\x00\x01\x02\x03hello", background=background)
@@ -129,6 +140,7 @@ def test_happy_e2e_type_hex_and_ascii_then_save_writes_the_file(make, background
     saved = []
     dlg.saved.connect(lambda: saved.append(True))
     QTest.mouseClick(dlg._btn_save, Qt.MouseButton.LeftButton)
+    _until_saved(dlg)  # (the check and the write run in the background)
     assert path.read_bytes() == b"\xabZ\x02\x03hello"
     assert dlg._status_label.text() == "Saved" and saved == [True]
     assert not dlg._btn_save.isEnabled() and not dlg._hex_widget.is_modified
@@ -313,11 +325,11 @@ def test_sad_save_asks_when_the_file_changed_on_disk(make):
     with mock.patch.object(
         QMessageBox, "question", return_value=QMessageBox.StandardButton.No
     ) as q:
-        dlg._save_file()
+        saved(dlg)
     q.assert_called_once()
     assert path.read_bytes() == b"changed elsewhere" and dlg._hex_widget.is_modified
     with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
-        dlg._save_file()
+        saved(dlg)
     assert path.read_bytes() == b"\x00riginal"
 
 
@@ -330,7 +342,7 @@ def test_sad_a_failed_save_says_why_and_keeps_the_edit(make):
         ),
         mock.patch.object(QMessageBox, "critical") as critical,
     ):
-        dlg._save_file()
+        saved(dlg)
     assert "Permission denied" in critical.call_args.args[2]
     assert path.read_bytes() == b"original"
     assert dlg._hex_widget.is_modified and dlg._btn_save.isEnabled()
@@ -390,7 +402,7 @@ def test_edge_the_last_byte_takes_both_nibbles_and_the_cursor_stays(make):
     dlg, path = make(b"\x00\x00")
     keys(dlg, (K.Key_End, Qt.KeyboardModifier.ControlModifier), "EF", "12")
     assert dlg._hex_widget.get_data() == b"\x00\x12" and cursor(dlg) == 1
-    dlg._save_file()
+    saved(dlg)
     assert path.read_bytes() == b"\x00\x12"  # the size never changes
 
 

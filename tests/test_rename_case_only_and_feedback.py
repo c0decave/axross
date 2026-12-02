@@ -268,6 +268,9 @@ def _batch(qapp, backend, folder, names, pairs, monkeypatch):
     monkeypatch.setattr(dlg, "_compute_new_names", lambda: list(pairs))
     try:
         dlg._apply()
+        from tests.bg_wait import wait_background
+
+        assert wait_background()  # (the renames run in the background)
     finally:
         dlg.deleteLater()
     return warnings

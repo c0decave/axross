@@ -13,7 +13,9 @@ tests run the real client code without a phone:
   folder standing in for the device (``/sdcard``, ``/storage``, ``/data``
   and ``/system`` map into it; GNU ls with long-iso dates prints what
   toybox prints), or answers from :attr:`FakeAdbd.shell_hook`;
-* ``sync:`` with STAT, SEND (DATA ... DONE) and RECV.
+* ``sync:`` with STAT, SEND (DATA ... DONE) and RECV;
+* ``localabstract:<name>``: an app's abstract socket, served by
+  :attr:`FakeAdbd.abstract` (the Messages companion's protocol).
 
 Each connection has its own thread, as each USB/TCP transport of adbd.
 """
@@ -76,6 +78,53 @@ def make_device_tree(root: str) -> None:
         fh.write(b"hello android\n")
 
 
+class AbstractConn:
+    """The phone's end of a ``localabstract:`` stream, for a handler of
+    :attr:`FakeAdbd.abstract`: ``recv(n, timeout)`` (b"" once the client
+    closed it), ``sendall(data)``, ``close()``."""
+
+    def __init__(self, write, close) -> None:
+        self._write = write
+        self._close = close
+        self._cond = threading.Condition()
+        self._buf = bytearray()
+        self._eof = False
+        self.closed = False
+
+    def feed(self, data: bytes) -> None:
+        with self._cond:
+            self._buf += data
+            self._cond.notify_all()
+
+    def feed_eof(self) -> None:
+        with self._cond:
+            self._eof = True
+            self._cond.notify_all()
+
+    def recv(self, n: int, timeout: float | None = None) -> bytes:
+        deadline = None if timeout is None else time.monotonic() + timeout
+        with self._cond:
+            while not self._buf and not self._eof and not self.closed:
+                left = None if deadline is None else deadline - time.monotonic()
+                if left is not None and left <= 0:
+                    raise TimeoutError("nothing from the client")
+                self._cond.wait(left)
+            data = bytes(self._buf[:n])
+            del self._buf[:n]
+            return data
+
+    def sendall(self, data: bytes) -> None:
+        if self.closed:
+            raise ConnectionResetError("closed")
+        self._write(bytes(data))
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            self.feed_eof()
+            self._close()
+
+
 class FakeAdbd:
     """One fake device listening on 127.0.0.1 (:attr:`port`).
 
@@ -104,6 +153,9 @@ class FakeAdbd:
         self.remember = remember
         self.commands: list[str] = []
         self.sync_ops: list[tuple] = []
+        #: ``name`` -> handler(conn: AbstractConn), run on a thread of its own
+        #: for each ``localabstract:name`` stream; a name not here is refused.
+        self.abstract: dict[str, object] = {}
         self.banners: list[bytes] = []
         self.received_pubkeys: list[bytes] = []
         self.connections = 0
@@ -226,6 +278,10 @@ class FakeAdbd:
                     if not state["authed"]:
                         continue
                     dest = data.rstrip(b"\0")
+                    if dest.startswith(b"localabstract:") and \
+                            dest[14:].decode(errors="replace") not in self.abstract:
+                        send(A_CLSE, 0, a0)  # as adbd: nothing listens there
+                        continue
                     mine = state["next_id"]
                     state["next_id"] += 1
                     send(A_OKAY, mine, a0)
@@ -233,17 +289,27 @@ class FakeAdbd:
                         self._shell(send, mine, a0, dest[6:])
                     elif dest.startswith(b"sync:"):
                         state["streams"][mine] = {"peer": a0, "buf": b"", "send": None}
+                    elif dest.startswith(b"localabstract:"):
+                        pipe = self._abstract_conn(send, mine, a0, state)
+                        state["streams"][mine] = {"peer": a0, "pipe": pipe}
+                        threading.Thread(target=self.abstract[dest[14:].decode()], args=(pipe,),
+                                         daemon=True).start()
                     else:
                         send(A_CLSE, mine, a0)
                 elif cmd == A_WRTE:
                     stream = state["streams"].get(a1)
                     send(A_OKAY, a1, a0)
-                    if stream is not None:
+                    if stream is not None and "pipe" in stream:
+                        stream["pipe"].feed(data)
+                    elif stream is not None:
                         stream["buf"] += data
                         self._sync(send, a1, stream)
                 elif cmd == A_CLSE:
                     if a1 in state["streams"]:
-                        del state["streams"][a1]
+                        gone = state["streams"].pop(a1)
+                        if "pipe" in gone:
+                            gone["pipe"].closed = True
+                            gone["pipe"].feed_eof()
                         send(A_CLSE, a1, a0)
         except (EOFError, OSError):
             pass
@@ -252,6 +318,19 @@ class FakeAdbd:
                 conn.close()
             except OSError:
                 pass
+
+    def _abstract_conn(self, send, mine: int, peer: int, state: dict) -> AbstractConn:
+        def write(data: bytes) -> None:
+            for start in range(0, len(data), self.maxdata):
+                send(A_WRTE, mine, peer, data[start:start + self.maxdata])
+
+        def close() -> None:
+            if state["streams"].pop(mine, None) is not None:
+                try:
+                    send(A_CLSE, mine, peer)
+                except OSError:
+                    pass
+        return AbstractConn(write, close)
 
     # -- shell -------------------------------------------------------------
     def _shell(self, send, mine: int, peer: int, command: bytes) -> None:

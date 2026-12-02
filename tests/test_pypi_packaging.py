@@ -85,6 +85,8 @@ def test_module_cli_reports_version_without_qt_import() -> None:
 def test_pyproject_declares_publishable_package_metadata() -> None:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
+    # the advisory floors of the build tools; a distribution lowers them to its own in the
+    # distro-native patch of c0decave/axross-packaging (upstream-patches/axross-0003)
     assert pyproject["build-system"]["requires"] == ["setuptools>=84.1.0", "wheel>=0.46.2"]
     assert pyproject["project"]["readme"] == {
         "file": "README_PYPI.md",
@@ -291,3 +293,20 @@ def test_built_wheel_contains_runtime_resources() -> None:
                 package in line for package in ("pywinrm", "impacket", "exchangelib", "fusepy")
             )
     assert "axross = axross.cli:main" in entry_points
+
+
+def test_every_package_of_the_source_tree_is_in_the_wheel() -> None:
+    """``packages`` is an explicit list: core/arcade/ was missing from it, so a pip or distribution
+    install had ui.arcade_*.py without the games they import (ModuleNotFoundError: core.arcade)."""
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    listed = set(pyproject["tool"]["setuptools"]["packages"])
+    tops = {"axross", "core", "security", "ui", "models", "examples"}
+    missing = []
+    for top in tops:
+        for init in (REPO_ROOT / top).rglob("__init__.py"):
+            if "__pycache__" in init.parts:
+                continue
+            package = ".".join(init.parent.relative_to(REPO_ROOT).parts)
+            if package not in listed:
+                missing.append(package)
+    assert missing == []

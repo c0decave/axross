@@ -428,9 +428,71 @@ layouts guardados.
   como no utilizable. *Rename*, *New Folder*, *New File…* y *Batch
   Rename…* aceptan una barra invertida en un nombre local en
   Linux/macOS, como las copias.
-- **Compare Panes** (*View → Compare Panes…*): *Delete…* elimina solo
+- **Compare Panes** (*Tools → Compare Panes…*): *Delete…* elimina solo
   entradas que se sabe que existen en un solo lado; una fila cuyo otro
   lado no se pudo leer se deja intacta.
+
+### Terminales entre los panes
+
+Un terminal se abre como un pane propio entre los panes de archivos –
+varios a la vez, cada uno con su carpeta y su conexión:
+
+- **Open Terminal Here** (clic derecho en un pane de archivos, en el
+  primer nivel) abre un nuevo terminal pane a la derecha de ese pane:
+  una shell local en la carpeta (una carpeta seleccionada, si no la que
+  se muestra) o, en un pane SFTP / SCP, una shell en la misma conexión
+  SSH que entra en la carpeta. Abierto otra vez, la siguiente shell se
+  pone en la fila detrás de las anteriores. Un nombre de carpeta que no
+  se puede enviar con seguridad a una shell remota (un carácter de
+  control; en un servidor Windows, cuya shell es cmd.exe o PowerShell,
+  un operador como `&` o una comilla como `'` o `‘`; una barra invertida antes de una comilla, que fish lee como
+  escape) no se envía: la shell se queda en su carpeta de inicio de
+  sesión y lo dice.
+- **Open Terminal** – el botón `>_` de la barra principal, **Pane → Open
+  Terminal**, **View → Open Terminal** o **Ctrl+Shift+T** – abre un
+  nuevo terminal pane para el pane con el foco: la carpeta de un pane de
+  archivos, en su conexión SSH si la tiene; con un terminal pane con el
+  foco, la misma shell otra vez (una local en la carpeta donde está su
+  shell ahora, una remota en la misma conexión). Sin pane, o en una
+  conexión sin shell (WebDAV, S3, …), se abre una shell local en tu
+  carpeta personal y la barra de estado dice por qué. Un pane SFTP / SCP
+  cuya conexión está caída no abre ninguna shell – tampoco una local en
+  su lugar, donde correrían órdenes pensadas para el servidor: la barra
+  de estado pide reconectar primero. La flecha del botón
+  tiene **Terminal Pane on Host…** (elegir esta máquina o una de las
+  conexiones SSH abiertas de una lista) y el menú *Shell History*.
+- Todos los panes del workspace reciben el mismo espacio cuando se abre
+  un terminal, y de nuevo cuando uno se cierra (su **✕**); **Equalize
+  Pane Sizes** lo iguala a mano. Una fila sin sitio para un pane más
+  recibe el siguiente terminal debajo del último abierto allí, y cuando
+  tampoco cabe en ninguna columna se abre en un espacio de trabajo nuevo
+  (la barra de estado lo dice): las shells nunca empujan la ventana más
+  allá de la pantalla.
+- El título dice la shell (la conexión en una remota), su carpeta y su
+  modo de historial, p. ej. `Local Shell · ~/src · History: Full`; la
+  carpeta de una shell local sigue su `cd`. En un pane estrecho el modo
+  de historial cae primero y la carpeta se corta por el principio; el
+  tooltip lo tiene todo. Los botones de la cabecera: ☆ bookmark, ⇄ Send
+  to Workspace, el pin, reiniciar (una shell nueva en la carpeta donde
+  empezó) y ✕ cerrar.
+- El teclado: **Ctrl+F6** / **Ctrl+Shift+F6** pasan de un pane a otro,
+  terminales incluidos; dentro de un terminal Tab y las flechas son de la
+  shell. Arrastrar el título mueve el pane, como la cabecera de un pane
+  de archivos.
+- *Edit → Settings… → Terminal → Open Terminal Here opens* elige *A new
+  Terminal Pane beside the files* (por defecto) o *The Terminal Panel at
+  the bottom* (el dock, como antes). Open Terminal siempre abre un pane;
+  el Terminal Panel sigue en **View → Panels → Terminal**.
+- La elección *Shell History* (Off / Session only / Full) vale para un
+  terminal pane como para toda shell: la propia de una conexión guardada
+  para sus terminales, si no la del menú de inicio, si no *Edit →
+  Settings… → Terminal*.
+- El layout guarda los terminal panes: en el siguiente arranque uno local
+  es una shell nueva en la carpeta donde estaba la anterior, uno remoto
+  de una conexión guardada un marcador cuyo **Reconnect** abre una shell
+  nueva enviada a la carpeta donde se abrió. Nada de lo tecleado se
+  repite: el layout no guarda ningún comando, contenido de pantalla ni
+  historial.
 
 ### Workspaces — varios layouts, en varias pantallas
 
@@ -746,12 +808,12 @@ cuyo protocolo nativo no las soporta.
 
 ## Acciones del menú contextual
 
-El menú contextual es una sola columna; **F10**, **Shift+F10** y la tecla de menú lo abren desde el teclado, en la fila actual. **Open** va primero (una carpeta se abre en el pane, un archivo en su visor, como con `Enter`), luego *Open With ▸* (como texto, hex, root, View Selected Media…, Preview Archive) y, para un archivo comprimido, *Extract…*; luego *Copy* (`Ctrl+C`), *Cut*, *Paste*, *Rename*; *Copy to Target Pane*, *Move to Target Pane*, *Pack ▸*; *Move to Trash* (`Del`) y *Delete Permanently* (`Shift+Del`); *New Folder*, *New File…*; *Properties…*, *Analyse ▸* (tipo de archivo, imagen de disco, checksum, versiones, tamaño, sift, Duplicate Finder, Find in This Folder) y *More ▸*: *Refresh*, modo de vista, View Media…, bookmark, Show Trash…, *Copy Path*, *Links ▸* (destino del enlace, nuevo symlink / hardlink / XLink), *Metadata ▸*, *Tags ▸*, terminales, FUSE, Permissions…, cifrar / descifrar, el agente y, al final, *Send to Workspace ▸* para el propio pane. El nivel superior sigue siendo una sola columna incluso en una pantalla de 1024x600. Más de tres entradas de extensiones van a *Extensions ▸*. La tabla nombra cada entrada por su etiqueta.
+El menú contextual es una sola columna; **F10**, **Shift+F10** y la tecla de menú lo abren desde el teclado, en la fila actual. **Open** va primero (una carpeta se abre en el pane, un archivo en su visor, como con `Enter`), luego *Open With ▸* (como texto, hex, root, View Selected Media…, Preview Archive) y, para un archivo comprimido, *Extract…*, luego *Open Terminal Here* (en un archivo, la carpeta que lo contiene; en una carpeta, esa carpeta; en gris y con el motivo donde la conexión no tiene shell); luego *Copy* (`Ctrl+C`), *Cut*, *Paste*, *Rename*; *Copy to Target Pane*, *Move to Target Pane*; *Move to Trash* (`Del`) y *Delete Permanently* (`Shift+Del`); *New ▸* (*New Folder* `F7`, *New File…*), *Properties…*, *Analyse ▸* (tipo de archivo, imagen de disco, checksum, versiones, tamaño, sift, Duplicate Finder, Find in This Folder), *Tags ▸* y *More ▸*: *Refresh*, modo de vista, View Media…, bookmark, Show Trash…, *Pack ▸*, *Copy Path*, *Links ▸* (destino del enlace, nuevo symlink / hardlink / XLink), *Metadata ▸*, Open External Terminal Here, FUSE, Permissions…, cifrar / descifrar, el agente y, al final, *Send to Workspace ▸* para el propio pane. El nivel superior sigue siendo una sola columna incluso en una pantalla de 1024x600. Más de tres entradas de extensiones van a *Extensions ▸*. La tabla nombra cada entrada por su etiqueta.
 
 | Acción | Trigger | Qué hace |
 |---|---|---|
 | Disk Image… | Clic derecho (un fichero `.img .raw .dd .iso .qcow2 .vdi .vmdk .vhd(x) .e01 …`) | El contenedor (qcow2, VDI, VMDK, VHD/VHDX, E01), la tabla de particiones (MBR con particiones lógicas, GPT) y el filesystem y la etiqueta de cada volumen, leídos en Python puro a través de cualquier backend. Una imagen local monta un volumen mediante un loop device sobre exactamente sus bytes: primero `udisksctl` sin preguntar (donde polkit lo permite), luego `sudo`, luego `pkexec` y por último `udisksctl` dejando preguntar a polkit. La contraseña de sudo se pide una vez y se guarda en memoria mientras axross está abierto (nunca en disco, nunca en una línea de comandos); *Remember the sudo password* (*Edit → Settings… → Security*) lo desactiva y vuelve al orden `udisksctl` (polkit pregunta), `pkexec`, `sudo` preguntando cada vez. El Paranoid Security Mode nunca la recuerda. sudo, pkexec y udisksctl se ejecutan solo desde carpetas del sistema propiedad de root, nunca desde `$PATH`. **Read-only** salvo que *Allow writing* esté marcado y confirmado. La carpeta montada se abre en un panel nuevo; *Unmount* libera el loop device. Los montajes hechos por axross se recuerdan entre reinicios (`~/.config/axross/mounts.json`; solo vuelven los que siguen montados). *Identify File Type…* reconoce imágenes de disco también por su contenido (GPT, MBR, discos virtuales) y ofrece *Disk Image…* para esa fila, se llame como se llame. qcow2 / VDI dinámico / VMDK hay que convertirlos antes (`qemu-img convert -O raw`); un VDI fijo se monta directamente. |
-| Tags ▸ | Clic derecho sobre una selección | Marca un tag de color (Important y Review later existen; New Tag… añade uno) en cada fichero seleccionado de cualquier backend; puntos en la columna Name, los tags en su tooltip; `tag:<nombre>` en el campo de filtro muestra solo esos ficheros; *View > Tagged Files…* lista los ficheros de cada tag; *Go to File* muestra el fichero seleccionado en un panel (una conexión cerrada se abre como un bookmark, en la carpeta del fichero). Guardado en `~/.config/axross/tags.json`. |
+| Tags ▸ | Clic derecho sobre una selección | Marca un tag de color (Important y Review later existen; New Tag… añade uno) en cada fichero seleccionado de cualquier backend; puntos en la columna Name, los tags en su tooltip; `tag:<nombre>` en el campo de filtro muestra solo esos ficheros; *Search > Tagged Files…* lista los ficheros de cada tag; *Go to File* muestra el fichero seleccionado en un panel (una conexión cerrada se abre como un bookmark, en la carpeta del fichero). Guardado en `~/.config/axross/tags.json`. |
 | New Folder | Click derecho | `backend.mkdir(path)` en cada backend con escritura. |
 | New File… | Click derecho | Fichero de cero bytes vía `backend.open_write(path).write(b"")`; nunca sustituye un fichero de ese nombre (tampoco uno guardado entretanto). |
 | New Symlink… | Click derecho | Dos prompts. Visible solo en backends con `supports_symlinks=True`. |
@@ -762,7 +824,7 @@ El menú contextual es una sola columna; **F10**, **Shift+F10** y la tecla de me
 | Identify Files in This Folder… | Clic derecho (también en espacio libre); el botón de la ventana *Identify File Type* | Cada fichero directamente en la carpeta (una carpeta elegida, si no la mostrada; las subcarpetas se cuentan, no se recorren; ficheros ocultos incluidos) identificado por su contenido como en *Identify File Type…*, en segundo plano y a través de la conexión, así que también en paneles remotos. Acotado: como mucho 2000 ficheros, 64 KiB por fichero, 15 s de timeout por lectura, *Cancel*; no se pregunta a `file(1)`. Las columnas ordenan: nombre, tipo detectado, MIME type, el veredicto *mismatch*, tamaño, una nota — en una imagen de disco su contenedor, tabla de particiones y número de particiones (`Raw disk image, MBR, 2 partitions, 4.0 MiB`; como mucho 4 MiB leídos para ello) — y, para ficheros locales con el extra `sift` instalado, el tipo según sift. Una fila abre *Disk Image…* (imágenes de disco) o *Properties…*; un doble clic elige lo que corresponda. |
 | Analyse with sift / Analyse Folder with sift | Clic derecho (la entrada de carpeta también en espacio libre), el menú Actions, *Tools → Analyse with sift* | Abre el dock *Analysis (sift)* (el icono del tamiz de sift, `Ctrl+Shift+I`) y explica el fichero allí sin modelo. Varios ficheros seleccionados, o una carpeta (la seleccionada, si no la mostrada), se ofrecen como un batch para el perfil LLM activo; *Tools → Analyse with sift* toma la selección, o la carpeta mostrada si no hay selección. El resumen de directorio propio de sift (`sift --dir-summary`, desde sift 0.1.96) no forma parte del dock: una carpeta se analiza fichero por fichero. Sin sift (axross-slim, o una instalación desde el código sin el extra `sift`) cada entrada dice que sift viene con axross-full o con el extra `axross[sift]` y enlaza *Help → Features…*. |
 | Identify File Type… | Clic derecho (selección) | Una fila por entrada: el tipo real según el contenido (magic bytes vía la base MIME de Qt, puremagic, una tabla de firmas propia), el tipo MIME, lo que afirma la extensión y un *mismatch* resaltado cuando no coinciden, tamaño y, para texto, codificación y finales de línea. Lee como mucho 64 KiB por fichero a través del backend, fuera del hilo de la GUI, con 15 s de timeout por fichero — un remoto muerto da una fila «timed out». Los ficheros locales muestran también la descripción de `file(1)` si está instalado. Scripting: `axross.file_type(b, path)`. |
-| Open Terminal Here | Clic derecho (también en espacio vacío) | Abre una shell en el dock de terminal en la carpeta: una carpeta seleccionada, si no la que se muestra. Los paneles locales obtienen una shell local que arranca en esa carpeta; los paneles SFTP / SCP una shell en la misma conexión SSH seguida de `cd -- '<carpeta>'` (entrecomillado con `shlex.quote`). Desactivado, con el motivo como tooltip, en protocolos sin shell. |
+| Open Terminal Here | Clic derecho (también en espacio vacío) | Abre una shell en un nuevo terminal pane junto al pane (o en el dock de terminal, si *Edit → Settings… → Terminal* lo dice) en la carpeta: una carpeta seleccionada, si no la que se muestra. Los paneles locales obtienen una shell local que arranca en esa carpeta; los paneles SFTP / SCP una shell en la misma conexión SSH seguida de `cd -- '<carpeta>'` (entrecomillado con `shlex.quote`). Desactivado, con el motivo como tooltip, en protocolos sin shell. |
 | Open External Terminal Here | Clic derecho (paneles locales) | Lanza `$TERMINAL`, si no el primero instalado de x-terminal-emulator, gnome-terminal, konsole, xfce4-terminal, alacritty, kitty, foot, wezterm, xterm — con la carpeta como directorio de trabajo, desacoplado, sin shell de por medio. |
 | Duplicate Finder | Menú View, `Ctrl+Shift+D` | Agrupa los archivos indexados por hash de contenido y mueve las copias sobrantes a la papelera — ver *Duplicate Finder* en *Herramientas*. |
 | View Media… / View Selected Media… | Click derecho, menú View | Imágenes, PDFs y vídeos de la carpeta (opcionalmente recursivo) o de la selección como grid overview, visor para ir pasando o slideshow — ver *Editores y visores*. |
@@ -785,7 +847,7 @@ El menú contextual es una sola columna; **F10**, **Shift+F10** y la tecla de me
 
 ## Find Files
 
-**Edit → Find Files…** (`Alt+F7` o `Ctrl+Alt+F`; en el menú contextual de
+**Search → Find Files…** (`Alt+F7` o `Ctrl+Alt+F`; en el menú contextual de
 un panel *Find in This Folder…*) busca en carpetas de todas las conexiones
 abiertas a la vez — local, SFTP, SMB, S3, … — y, si se quiere, en el índice
 offline. `Ctrl+F` sigue siendo el filtro en vivo del panel.
@@ -822,9 +884,9 @@ lateral y menú Bookmarks, con icono de lupa); un clic la vuelve a ejecutar
 en las carpetas cuya conexión está abierta. Se guarda en `bookmarks.json`
 con los demás bookmarks.
 
-**Edit → Index Active Folder…** registra nombres, tamaños y fechas bajo la
+**Search → Index Active Folder…** registra nombres, tamaños y fechas bajo la
 carpeta del panel activo en el índice offline — es la única forma de
-llenarlo. *View → Find in Index…* (`Ctrl+Shift+F`) busca en él en una ventana
+llenarlo. *Search → Find in Index…* (`Ctrl+Shift+F`) busca en él en una ventana
 que sigue abierta junto a la ventana principal (Ctrl+Shift+F la trae de
 nuevo al frente); la ventana muestra el fichero del índice.
 
@@ -840,7 +902,7 @@ nuevo al frente); la ventana muestra el fichero del índice.
   sigue en uso mientras no haya uno en el nuevo, así que fijar
   `XDG_DATA_HOME` no deja nada huérfano. `cas.sqlite` sigue las mismas
   reglas (`$AXROSS_CAS_DB`). *Edit → Settings… → Search* muestra ambas rutas.
-- **Cómo se llena y se actualiza.** *Edit → Index Active Folder…* (o
+- **Cómo se llena y se actualiza.** *Search → Index Active Folder…* (o
   *Index Current Pane…* en *Find in Index*) recorre de forma recursiva la
   carpeta del panel activo a través de su conexión — cualquier backend,
   entradas ocultas incluidas, como mucho 50 niveles y 1 000 000 de entradas
@@ -971,6 +1033,35 @@ spectrwm), y en Wayland: axross pide entonces al window manager que la
 mueva. Un doble clic en la barra de título de un panel flotante lo
 vuelve a acoplar.
 
+Lo que abre un doble clic (o `Enter`, *Open*) depende solo del fichero,
+nunca de dónde está: Markdown en el visor de Markdown, una imagen en el
+visor de imágenes, un PDF o un vídeo en el visor de medios, un fichero de
+sonido en el reproductor, una fuente en la vista previa de fuentes, un
+archivo comprimido (ZIP, tar) en la vista de archivos, una base de datos
+SQLite (reconocida por sus primeros bytes) en el navegador SQLite, un
+documento de oficina o una imagen HEIC en la aplicación del escritorio
+(axross no tiene visor propio para ellos; *Open With ▸ Preview Archive*
+sigue listando un .docx), otros binarios en el editor hexadecimal, texto
+(también HTML; *Open With ▸ Open Rendered (Safe)* lo dibuja sin cargar
+nada de lo que nombra) en el editor; un fichero cuyo nombre no dice nada
+se reconoce por sus primeros bytes (un PNG sin extensión se abre como
+imagen), un nombre de texto conocido es texto. F3 abre lo mismo, los
+editores en solo lectura. En un servidor, un teléfono o el espacio RAM,
+el visor de imágenes, la vista de archivos, la vista previa de fuentes,
+un vídeo y la aplicación del escritorio reciben una copia privada (solo
+tú puedes leerla, en la carpeta spool de axross), traída con una ventana
+de progreso y Cancelar; con más de 64 MB, tras una pregunta. La copia de
+la aplicación del sistema es de solo lectura: lo que ese programa guarda
+no se escribe de vuelta en el servidor (copia el fichero a un panel local
+para editarlo allí). Los editores de texto y hexadecimal y el navegador
+SQLite escriben de vuelta ellos mismos, tras mirar si el fichero cambió
+entretanto. La copia se va cuando la imagen está decodificada, cuando la
+vista de archivos se cierra o muestra otro archivo, y a más tardar cuando
+axross termina. Un fichero remoto arrastrado a otro programa llega como
+tal copia: el primer arrastre lo trae en segundo plano, el siguiente lo
+entrega. Un modo de seguridad sin vistas previas abre imágenes, PDFs,
+vídeos y bases de datos en los editores, en todas partes igual.
+
 - **Editor de texto** (incorporado) — cada fichero abierto para editar
   es una pestaña de una ventana de editor (F4 o *Open With ▸ Open as Text* en un panel,
   local o remoto): resaltado de sintaxis (Pygments; el lenguaje por
@@ -1001,6 +1092,203 @@ vuelve a acoplar.
   cualquier punto; abierto sin la ventana principal, el fichero se lee en
   segundo plano ("Loading…").
 - **Editor hex** — útil para triage en ficheros remotos.
+- **Navegador de SQLite** — un doble-click o Enter sobre una base de datos
+  SQLite la abre en una ventana propia: a la izquierda sus tablas, vistas,
+  índices y triggers, a la derecha las filas de la elegida. Una base de
+  datos se reconoce por sus primeros 16 bytes, no por su nombre: un fichero
+  llamado `.db` que no lo es sigue abriéndose en el visor hex, y *Open With
+  ▸ Open as SQLite Database* (también *Pane → Open as SQLite Database*)
+  abre cualquier fichero. F3 la abre en solo lectura (en una ventana
+  propia si ya está abierta para escribir).
+  - **Local y remoto.** Un fichero local se abre donde está, para leer y
+    escribir. Un fichero de cualquier otra conexión (SFTP, S3, WebDAV, ADB,
+    un teléfono MTP, …) se descarga a una copia temporal privada (con
+    pregunta por encima de 64 MB) y en esta versión solo se lee: la ventana
+    dice *Remote database: read-only in this version* y no ofrece
+    interruptor - para cambiarla, cópiala a una carpeta local, edítala allí
+    y vuelve a copiarla. Escribir de vuelta una base de datos remota está
+    previsto para una versión posterior. Una ruta local que es el montaje
+    de un sistema de ficheros remoto se trata igual - se copia a una copia
+    privada y solo se lee, allí no se escribe nada (ni el `-shm` de
+    SQLite) -, y la ventana dice cuál: la carpeta de un teléfono MTP (la de
+    axross o la `gvfs/mtp:` de un escritorio), cualquier otro montaje GVFS,
+    un montaje FUSE (sshfs, rclone, *Mount as FUSE*), un sistema de ficheros
+    de red (NFS, SMB/CIFS, 9p, Ceph, …), una carpeta compartida con un host
+    o una máquina virtual (vboxsf, virtiofs, drvfs de WSL, …); un sistema
+    FUSE sobre un disco
+    local (NTFS, exFAT) es un disco local. Hasta mirar la ruta, la ventana
+    dice *OPENING…*. (Una subida que una versión anterior dejó sin
+    terminar se comunica una vez, con cada fichero que puede haber dejado
+    en el servidor y cómo volver al estado anterior; no se hace nada
+    automáticamente.) La copia se elimina al cerrar la ventana.
+  - **Datos.** Las filas llegan por páginas (200; *Settings → Files & Panes
+    → SQLite browser*), más al desplazarse - nunca una tabla entera. Un
+    click en una cabecera ordena, la celda sobre cada columna filtra (`abc`
+    contiene, `=abc`, `<>abc`, `<5`, `>=5`, `NULL`, `!NULL`), *Go to*
+    (Ctrl+G) empieza en un rowid - todo lo hace SQLite, nada en memoria. El
+    número de filas se lee en segundo plano. Una celda muestra lo
+    almacenado: `NULL` en gris, un BLOB como su tamaño y primeros bytes, y
+    la línea de estado nombra la clase de almacenamiento (SQLite tipa los
+    valores, no las columnas: un texto en una columna INTEGER se muestra
+    como texto, y se dice). Un doble-click en un BLOB o un texto largo abre
+    la celda: el texto para editar, un volcado hex, una imagen si el BLOB
+    lo es, *Save to File…* y *Load from File…* (un texto que el editor
+    devolvería cambiado - finales de línea CRLF, un espacio de no
+    separación, un separador de línea - se muestra, no se edita: *Store as*
+    NULL sigue pudiéndose aplicar, otro texto se pone con un UPDATE en el
+    editor SQL). Un cambio de la ventana de la celda que no se guarda - la
+    fila cambió entretanto, por un cambio anterior propio, un trigger u
+    otro programa - vuelve a abrir la ventana con lo escrito y lo que
+    difiere de la fila (si la fila ya no se muestra, el texto va al
+    portapapeles). El menú contextual actúa sobre la fila de la tabla en la
+    que se abrió, o dice que ya no está (*Open Cell…*, *Filter by This
+    Value*, *Sort by This Column* - ordenar también desde el teclado -,
+    *Duplicate Row*); *Set to NULL* y *Delete Rows…* actúan sobre la
+    selección - *Delete Rows…* como mucho 2.000 filas a la vez, *Set to
+    NULL* como mucho 200 filas (2.000 celdas), y lo dice cuando se detiene
+    ahí - y no hacen nada si las filas se volvieron a leer mientras el menú
+    estaba abierto. *Set to NULL* es un solo cambio para todas sus filas:
+    omite la INTEGER PRIMARY KEY, la clave de una tabla WITHOUT ROWID y las
+    columnas NOT NULL (dicho bajo la cuadrícula), y una fila que no puede
+    poner deshace todo el cambio, dicho una vez. *Copy* toma como mucho
+    5.000 filas y 8 MB de texto (lo dice cuando se detiene ahí); una copia
+    grande se hace en segundo plano, dicho bajo la cuadrícula, y se
+    descarta si entretanto se copia otro texto, se muestra otra tabla o se
+    cierra la ventana. De una tabla con más de 256
+    columnas, *Columns…* elige cuáles se muestran.
+  - **Los cambios esperan a Commit.** Editar una celda en su sitio, *Add
+    Row…* (Insert), *Duplicate* (Ctrl+D: las filas seleccionadas, como
+    mucho 200, como un solo cambio; la fila actual si no hay ninguna
+    seleccionada), *Delete…* (Delete), *Set NULL* (Ctrl+0): cada cambio
+    entra en una transacción pendiente. La barra
+    muestra cuántos esperan, la pestaña *Changes* los lista con sus
+    sentencias, *Undo Last* (Ctrl+Z) retira el más reciente, *Revert* todos, y
+    *Commit* (Ctrl+S) los escribe. Hasta entonces otros programas ven la
+    base de datos como estaba - y no pueden escribir en ella: la ventana
+    tiene su bloqueo de escritura mientras haya cambios pendientes (tras un
+    cambio grande quizá ni puedan leerla), así que haz Commit o Revert
+    pronto. Una fila solo se cambia mientras contiene lo que se leyó: si
+    otro programa la cambió entretanto, el cambio se rechaza y las filas se
+    vuelven a leer; a través de una vista, solo si exactamente una fila de
+    la vista tiene esos valores. A los demás programas SQLite los ordena el
+    bloqueo del propio SQLite.
+  - **No dejes que otro programa copie o mueva un fichero sobre una base de
+    datos mientras está abierta aquí** - lo exige el propio SQLite
+    (sqlite.org, *How To Corrupt An SQLite Database File*). axross rechaza
+    el Commit si el fichero fue sustituido por un renombrado, movido o
+    borrado (mira la identidad del fichero al hacer Commit) y ofrece *Save a
+    Copy…* y *Revert*. Ninguna sobrescritura en el sitio (`cp otra.db
+    app.db`) se detecta: un Commit después escribe en el otro fichero y
+    puede dañarlo. Un cambio pendiente queda en memoria, no en el fichero,
+    hasta 256 MB; no daña un fichero movido encima entretanto. Un cambio
+    mayor se escribe en parte en el fichero antes del Commit, como hace
+    SQLite, y la línea bajo la barra lo dice: hasta el Commit o el Revert,
+    un fichero que otro programa mueva sobre la base de datos se daña al
+    abrirse de nuevo. Haz Commit o Revert antes de que otro programa
+    sustituya el fichero. *Refresh* (Ctrl+R) de una copia de trabajo vuelve
+    a traer el fichero cuando no queda nada pendiente. *Database ▸ Save
+    a Copy…* escribe en cualquier momento la base de datos tal como la
+    muestra la ventana - con los cambios pendientes - en un fichero nuevo
+    (sin nada pendiente, la copia por páginas del propio SQLite, exacta):
+    creado con un nombre temporal a su lado y renombrado a su sitio, nunca
+    sobre una base de datos que otra ventana de axross tiene abierta, ni
+    sobre un fichero con un journal o log al lado (el siguiente programa lo
+    reproduciría en la copia); *Refresh*
+    (Ctrl+R) abre el fichero que tiene ahora el nombre, cuando no queda
+    nada pendiente. Si SQLite revierte los cambios pendientes por sí mismo
+    - en el Commit con el disco lleno, en una sentencia que se queda sin
+    memoria, en una escritura detenida -, la ventana lo dice enseguida, y
+    lo que eran va al editor SQL como script, para ejecutarlo de nuevo
+    cuando la causa haya desaparecido; Commit nunca anuncia cambios que no
+    escribió.
+  - **Copias de seguridad.** Antes del primer cambio de un fichero local se
+    escribe una copia de seguridad a su lado (`name.axross-date.bak`,
+    escrita con un nombre temporal y renombrada al estar completa; un
+    ajuste); solo se conservan las tres más nuevas de esas (*Backups kept
+    per database*, 0 las conserva todas) - un `.bak` tuyo nunca se toca. Si
+    la copia no se puede escribir (un disco lleno), se pregunta si cambiar
+    la base de datos sin ella. Una base de datos con triggers lo dice primero - se
+    ejecutan cuando se escriben filas.
+  - **Esquema.** Columnas, tipos, claves, valores por defecto, claves
+    foráneas, índices, triggers y la sentencia `CREATE`; *Create Table…*,
+    *Rename Table…*, *Add / Rename / Drop Column…*, *Create Index…*,
+    *Drop…*. Lo que SQLite no puede alterar en su sitio (una columna
+    indexada o parte de una clave) se dice; el navegador no reconstruye
+    tablas.
+  - **SQL.** Un editor con resaltado, un historial por base de datos,
+    valores para `?` y `:name`, *Explain Query Plan*. F5 o Ctrl+Return
+    ejecuta el script (o la parte seleccionada), *Stop* lo interrumpe. Un
+    script demasiado largo para el editor - más de 2.000.000 caracteres o
+    10.000 líneas, una línea de más de 100.000 caracteres, o líneas largas
+    de más de 300.000 en total, según lo que el editor tendría tras pegar -
+    se carga aparte: se muestra su inicio, Run lo ejecuta entero, lo que se
+    pega después se le añade, y *Discard Loaded Script* devuelve el editor
+    como estaba antes (nada escrito se pierde; cerrar pregunta mientras un
+    script así no se haya ejecutado). Un script del historial sustituye el
+    texto del editor como una sola edición que Ctrl+Z deshace. Un
+    script que cambia la base de datos se ejecuta dentro de la transacción
+    pendiente y pregunta primero cuando elimina algo (DROP), borra o
+    actualiza todas las filas, o tiene más de una sentencia. `ATTACH`,
+    `VACUUM`, las sentencias de transacción y los pragmas que debilitan
+    una protección se rechazan - también `journal_mode` `OFF` o `MEMORY` y
+    `synchronous=OFF`: renuncian al commit atómico, y Revert podría dejar
+    medio cambio en el fichero. Detener una sentencia que escribe hace que
+    SQLite revierta toda la transacción pendiente, no solo esa sentencia:
+    con cambios pendientes, la ventana pregunta antes.
+  - **Base de datos.** Tamaño de página, codificación, modo de journal,
+    ficheros de journal, las protecciones en vigor, e *Integrity Check*,
+    *Quick Check*, *Foreign Key Check*. *Database ▸ Import CSV…* (una vista
+    previa con delimitador, codificación y tipos adivinados) y *Export…*
+    (las filas mostradas o el resultado como CSV, JSON o SQL; la base de
+    datos entera como script SQL, con su `user_version`, su
+    `application_id` y sus tablas FTS y R*Tree) - nunca sobre la propia base
+    de datos abierta.
+  - **Solo lectura** es como se abre una base de datos cuando el fichero
+    no se puede escribir o el ajuste lo dice; la insignia lo muestra y el
+    botón a su lado lo cambia (si no lo hay, la línea bajo la barra dice
+    por qué). Una base de datos de un perfil marcado como producción, o una
+    abierta desde un archivo comprimido, aquí solo se lee, sin interruptor
+    alguno: quita la marca del perfil, o exporta una copia. Un fichero
+    vacío se abre en solo lectura, como aún ninguna base de datos: *Make
+    Writable…* lo convierte en una con el primer cambio. Una base de datos
+    en modo WAL que solo se mira se abre en solo lectura como SQLite la
+    abre para cualquier lector, y los `-wal` y `-shm` que eso crea se
+    quitan al cerrar si ningún otro programa los usa; solo donde su carpeta
+    no admite ese fichero se abre *immutable*, y se vuelve a leer en cuanto
+    otro programa la ha escrito. Un fichero lo
+    escribe una sola ventana a la vez. En una ventana estrecha lo que no
+    cabe va a *More* (también *Go to rowid…*), y por debajo de 640 píxeles
+    la lista del esquema se pliega (*Database ▸ Schema List* o Ctrl+F la
+    trae de vuelta; plegada por ti, sigue plegada); en una ventana baja la
+    pestaña se desplaza. El estado de la base de datos - producción, un
+    fichero remoto o de solo lectura, una copia de trabajo - queda en dos
+    líneas como mucho bajo la barra, *Details…* lo dice todo. Escape vacía
+    un campo con texto, si no cierra la ventana (en el editor SQL no hace
+    nada).
+  - **Una base de datos de otro sitio se trata como hostil.** El SQL de sus
+    vistas y triggers no puede llamar a funciones con efectos secundarios
+    ni cargar extensiones, no se puede adjuntar ningún otro fichero, toda
+    sentencia tiene un Stop, toda lectura - una página, un recuento, una
+    exportación, una copia, una celda - que necesita más de 3 GB de la
+    memoria de SQLite se detiene (los cambios pendientes siguen; una
+    sentencia que escribe, también en una tabla TEMP, nunca se detiene por
+    ello), un valor que una vista, una sentencia del editor SQL o una
+    columna generada calcula o
+    lee puede tener como mucho 256 MB - también un valor guardado de una
+    tabla leído a través de ellas (léelo en la cuadrícula de la propia
+    tabla, que lee cualquier valor, o con `length()` o `substr()`) -, y una
+    tabla o vista TEMP no puede llevar el nombre de
+    una tabla del fichero (ocuparía su lugar). Una fila se forma entera
+    antes de poder detenerse: su memoria está acotada por 256 MB por sus
+    columnas. (`printf()` y `format()` de SQLite dan NULL para un valor más
+    largo, no un error: ese valor se muestra como NULL.) Una tubería, un
+    dispositivo o una carpeta con el nombre de la base de datos, de su
+    diario, de su WAL o de su memoria compartida se rechaza con palabras -
+    si aparece con la ventana abierta, antes de la siguiente lectura o
+    cambio, que esperaría por ella para siempre. Un fichero cuyas vistas,
+    triggers o claves
+    foráneas están encadenadas lo bastante hondo como para colgar SQLite
+    no se abre. Nada de ello se ejecuta en el hilo de la ventana.
 - **Visor de Markdown** — F3 / doble-click en un archivo `.md`,
   `.markdown`, `.mdown` o `.mkd`, local o remoto (F4 lo sigue
   editando): el Markdown de GitHub (tablas, listas de tareas, tachado,
@@ -1328,7 +1616,7 @@ vuelve a acoplar.
   100 000 canales). Un candado junto a cada cuenta y conversación muestra la
   protección: TLS hasta el servidor, cifrado de extremo a extremo (todas las
   claves verificadas o no) o texto claro.
-- **Bluetooth** (extensión incluida; *Tools → Bluetooth* ofrece
+- **Bluetooth** (extensión incluida; *Tools → Devices → Bluetooth* ofrece
   activarla) — un panel para conectar altavoces, auriculares y otros
   dispositivos Bluetooth a través de BlueZ (`bluetoothd`) en el D-Bus del
   sistema; no se inicia ningún programa. Muestra el adaptador (si hay
@@ -1412,7 +1700,7 @@ vuelve a acoplar.
   disponible). Sin el D-Bus del sistema, sin `bluetoothd` en marcha o sin
   adaptador el panel lo dice y no ofrece nada más; se da cuenta cuando el
   servicio arranca o se conecta un adaptador. Solo Linux.
-- **Audio Mixer** (extensión incluida, **Tools → Audio Mixer** ofrece
+- **Audio Mixer** (extensión incluida, **Tools → Audio → Audio Mixer** ofrece
   activarla) — todos los ajustes de sonido en un panel. *axross*: el
   volumen maestro con su mute y su dispositivo de salida, y un canal por
   fuente — Media Player, Agent voice, Media preview — con su propio
@@ -1519,12 +1807,12 @@ cada una abre su parte de esta sección.
 
 ### Duplicate Finder
 
-*View → Duplicate Finder…* (`Ctrl+Shift+D`; en un panel, clic derecho →
+*Tools → Duplicate Finder…* (`Ctrl+Shift+D`; en un panel, clic derecho →
 *Analyse → Duplicate Finder…*) trabaja con el índice de duplicados
 (`cas.sqlite`, ver *El índice offline*).
 Agrupa los archivos indexados por hash de contenido, primero el mayor desperdicio: cada grupo muestra el espacio que liberaría y la línea de estado el total. Los archivos vacíos y los grupos que solo son enlaces duros de un archivo quedan ocultos salvo que se marque *Empty files* / *Hard links*. *Filter* (texto o patrones como `*.jpg *.png`; `Ctrl+F`), *At least* (un tamaño) y *Sort* (espacio a liberar, tamaño, copias, nombre, carpeta) acotan la lista; las copias de un grupo siguen en orden de superviviente (la primera se conserva). *Rebuild from Active Pane…* calcula los hashes de la carpeta en segundo plano con recuentos, bytes y *Cancel*: los archivos sin cambios no se vuelven a leer, los que desaparecieron desde el último escaneo salen del índice, y el informe nombra los archivos que no se pudieron leer, las carpetas que no se pudieron listar y los FIFOs, sockets o dispositivos omitidos (nunca se leen: podría colgarse). Un backend sin checksum de contenido propio (SMB, FTP simple, WebDAV solo con ETags) hace leer sus archivos en su lugar — solo los que comparten tamaño con otro archivo, y solo mientras coincidan sus primeros 64 KiB; un ETag nunca cuenta como hash. *Mark All Duplicates (keep first)* conserva la copia más antigua; *Mark, Keeping…* (también en el menú contextual) conserva la copia más reciente, la ruta más corta o una copia dentro de una carpeta, o marca las copias dentro de una carpeta; un enlace duro de una copia conservada nunca se marca, y los enlaces duros no cuentan como espacio a liberar. *Move Selected to Trash…* (`Del`) mueve las copias marcadas a la papelera de axross tras comprobar en vivo que queda otra copia real. `Enter` abre la carpeta contenedora, la línea bajo la lista muestra la fila actual completa (tamaño exacto, hash, enlaces duros), y se pueden copiar URLs `ax-cas://…`. Miles de grupos aparecen por partes mientras la ventana sigue usable.
 
-*View → Duplicate Index & History…* muestra el índice por sí solo: cada
+*Tools → Duplicate Index & History…* muestra el índice por sí solo: cada
 reconstrucción queda registrada como un escaneo, listado con su carpeta,
 backend, inicio y fin, los archivos indexados, los que siguen en el
 índice, los grupos de duplicados y su estado. *Show Duplicates* abre el
@@ -1538,7 +1826,7 @@ volver a escanear (su carpeta es desconocida).
 
 ### Disk Usage
 
-*View → Disk Usage…* es una tabla con la capacidad de cada conexión
+*Tools → Disk Usage…* es una tabla con la capacidad de cada conexión
 abierta (cada conexión una vez, la muestren cuantos paneles la muestren):
 backend, protocolo, total, usado, libre y una barra de la parte usada.
 Las consultas corren fuera del hilo de la GUI, cada una con su timeout.
@@ -1549,7 +1837,7 @@ de abajo las cuenta. *Refresh* mide de nuevo.
 
 ### Scheduled Jobs
 
-*View → Scheduled Jobs…* ejecuta un script guardado (el dock *Scripts*)
+*Tools → Scheduled Jobs…* ejecuta un script guardado (el dock *Scripts*)
 a intervalos: dale al job un nombre, el nombre del script y un intervalo
 (5 minutos, 15 minutos, 1 hora, 6 horas, 1 día o uno propio de al menos
 300 s) y *Add*. La tabla muestra de cada job el script, el intervalo, la
@@ -1594,13 +1882,124 @@ siguiente guardado.
   restaura, y los restos de más de una hora los quita un panel al abrir
   su carpeta.
 
+### Mensajes
+
+**Tools → Messages…** (Ctrl+Alt+M) abre los SMS y MMS de un
+teléfono, sus conversaciones y sus contactos en una ventana propia -
+leídos, escritos y enviados - por USB (ADB, con la app compañera) o
+Bluetooth. También se abre desde la ventana Android Device (*SMS → Open
+Messages…*) y desde el panel Bluetooth (*Messages…* en un teléfono
+emparejado). **Una ventana por teléfono:** una ventana pertenece a un
+teléfono toda su vida - su número de serie ADB o su dirección Bluetooth -
+y dos teléfonos, también dos del mismo modelo, tienen dos ventanas que no
+comparten nada. La lista *Phone* de arriba nombra cada teléfono conectado
+(modelo, número de serie o nombre de perfil y el camino); elegir otro
+abre la ventana de ese teléfono.
+
+- **Conversaciones y chat.** A la izquierda, las conversaciones (foto o
+  iniciales, nombre, el último mensaje, su hora, los no leídos),
+  filtradas por el campo de búsqueda al escribir; Intro busca en los
+  mensajes del teléfono. *Contacts* muestra la agenda; Intro o doble clic
+  escribe a un contacto. A la derecha, el chat: los recibidos a la
+  izquierda, los tuyos a la derecha con su estado (… enviando, ✓
+  enviado, ✓✓ entregado, ⚠ fallido - clic derecho *Send Again*), una
+  línea por día, las imágenes de un MMS en el chat. Los mensajes más
+  antiguos se leen al subir - una conversación de 100.000 mensajes se lee
+  página a página, nunca entera. Cambiar mensajes (marcar, borrar) solo
+  lo permite Android a la app de SMS predeterminada.
+- **Escribir.** Ctrl+Intro o *Send* envía - nada más. *New Message*
+  (Ctrl+N) acepta destinatarios por nombre (completado desde los
+  contactos) o número, separados por comas; más de uno pregunta antes
+  (con la app compañera como mucho 10 destinatarios por envío, 5000
+  caracteres, 30 partes y 20 mensajes por minuto, 100 por hora). La
+  línea bajo el texto cuenta como el teléfono: GSM-7 (160 caracteres por
+  parte, 153 si se divide) o UCS-2 (70, 67 si se divide) y las partes. Un
+  teléfono con dos SIM muestra una lista de SIM.
+- **Mensajes nuevos** aparecen al momento, con una notificación de
+  escritorio (que solo nombra al remitente salvo que actives *Show the
+  Text in Notifications*).
+- **Exportar y copia de seguridad.** Texto, página HTML o CSV; *Back Up
+  All Messages…* escribe todos los mensajes en un archivo (formato
+  abajo); *Restore a Backup to the Phone…* (solo con la app compañera)
+  tras confirmar en el teléfono. Cada archivo es legible solo por ti
+  (modo 0600).
+- **Solo lectura** con un perfil marcado como producción y en el modo de
+  seguridad paranoico. Mensajes y contactos nunca se registran ni salen
+  del ordenador; la única red es la descarga de la app compañera cuando
+  la pides.
+
+**Por USB (ADB): la app compañera** *axross-android-companion* tiene los
+permisos de SMS y contactos y habla con axross por un socket local
+abstracto al que solo llega ADB (acepta solo el usuario shell o root). La
+ventana muestra lo que falta: *no instalada* (**Install Companion…**
+instala la versión a la que axross está fijado, con su SHA-256 integrado
+en axross, con `adb install`, y concede sus permisos con `pm grant`),
+*necesita permisos* (**Grant Permissions** o **Open the App on the
+Phone**), *conectada*. Ambos lados se prueban: axross arranca el servicio
+con un token secreto (`--es token`, solo la shell puede) y la app
+compañera debe demostrar que lo conoce antes de recibir nada; una app que
+solo lleva el nombre de la compañera no recibe permisos ni token: cuenta
+solo la APK fijada, byte a byte (comprobada de nuevo antes de cada token),
+sea quien sea quien la firmó. Marcar y borrar necesitan la app compañera como app de
+SMS predeterminada (solo con un toque en el teléfono): **Open Default Apps
+on the Phone** y **Check Again**; mientras lo sea, los MMS que llegan no
+se reciben y los mensajes de chat (RCS) se detienen (la ventana lo dice
+mientras lo sea). Un envío es un solo mensaje toda su vida: al pulsar
+*Send* recibe un identificador, aparece su burbuja y se anota en la
+bandeja de salida del teléfono en este ordenador
+(`~/.config/axross/messages-outbox/`, un archivo por envío, modo 0600,
+hasta que se sabe cómo acabó o lo olvidas; uno sin final conocido nunca se
+borra solo, diga lo que diga el reloj; un archivo ilegible se guarda
+aparte como `.corrupt` y se avisa hasta que lo descartas) antes de salir;
+se escribe en segundo plano, sin que la ventana espere al disco. Un mensaje
+no enviado se queda, marcado *No enviado* en la lista de conversaciones,
+hasta que lo reenvías o lo olvidas. Cualquier fallo después de
+entregar un envío es «?»; «no enviado» solo con un rechazo del teléfono.
+«El teléfono nunca lo recibió» solo se cree con la prueba de la propia app
+compañera 0.1.3, sin reloj alguno. Un envío cuyo final
+no está claro se muestra como **?** («quizá enviado»), con un aviso
+sobre el campo de texto, y axross pregunta al teléfono por su
+identificador, también tras reconectar o reiniciar axross; la app
+compañera recuerda sus envíos 24 horas, también tras sus reinicios,
+y nunca envía dos veces el mismo. Lo que el teléfono ya no puede decir
+solo se reenvía como mensaje *nuevo* tras una pregunta. Solo se
+decodifican JPEG, PNG, GIF, WebP y BMP, reconocidos por sus primeros
+bytes (nunca SVG ni PDF). *Hide Names, Numbers and Texts* (Ctrl+Shift+P)
+oculta nombres, números, textos, adjuntos, notificaciones y resultados de
+búsqueda para capturas de pantalla, en todas las ventanas y hasta que lo
+desactives. **Sin la app compañera** los mensajes se leen con `content
+query` donde Android lo permite, y *Send* abre la app de SMS del teléfono
+con el texto: alguien pulsa Enviar allí.
+
+**Por Bluetooth: MAP y PBAP** mediante `obexd` de BlueZ: Message Access
+lista, lee, envía, marca y borra; Phone Book Access lee los contactos.
+No hace falta app en el teléfono; el teléfono pregunta una vez si este
+ordenador puede ver sus mensajes y contactos. MAP no tiene conversaciones
+(axross agrupa por interlocutor) ni acuse de entrega: ✓ significa que el
+teléfono aceptó el mensaje.
+
+#### Formato de la copia de seguridad
+
+**JSON Lines**, UTF-8: la línea 1 es la cabecera,
+
+```json
+{"format": "axross-sms-backup", "version": 1, "created": 1764150000000, "device": {"label": "Pixel 7 · 1A2B3C4D · USB"}, "app_version": "0.1.0", "transport": "adb"}
+```
+
+y luego un objeto de mensaje por línea, tal como lo describe el protocolo
+de la app compañera (su docs/PROTOCOL.md, sección 6): `kind`, `id`,
+`thread_id`, `date`, `box`, `read`, `sub_id`; un SMS con `address`, `body`
+y `status`; un MMS con `addresses`, `subject`, `text` y `parts` (los datos
+como `"data": {"base64": "...", "mime": "..."}`). Un lector debe ignorar
+los campos desconocidos.
+
 ## Extensiones incluidas
 
 axross trae extensiones en `resources/extensions/`; todas empiezan
 desactivadas, y *Extensions → Manage Extensions…* las activa y
 desactiva. Un botón de la barra de herramientas (Media Player, Folder
-Treemap, Drives Overview) y las entradas *Tools → Audio Mixer*, *Tools →
-Bluetooth* y *Tools → System Information…* ofrecen activar su extensión
+Treemap, Drives Overview) y las entradas *Tools → Audio → Audio Mixer*, *Tools → Devices →
+Bluetooth* y *Tools → Devices → System Information…* ofrecen activar su extensión
 cuando está desactivada. Media Player, Chat, Bluetooth y Audio Mixer se
 describen en *Editores y visores*, Agent Stats en *Dock Agent*. Las demás:
 Drives Overview y Markdown Preview son paneles; Checksum Manifest
@@ -1769,6 +2168,25 @@ nuevo. La ventana conserva su tamaño.
   ocupada - local, SSH o en Windows - espera en una cola (hasta 16 MiB) y
   sale a medida que la shell lee; la ventana nunca se congela. Los atajos
   con Command en macOS y las teclas de zoom siguen siendo de axross.
+- **Shell history** decide qué guarda la shell de un terminal de sus
+  órdenes: *Off* (nada: ningún fichero de historial; flecha arriba y
+  Ctrl+R no recuperan nada), *Session only* (lo predeterminado de las shells remotas: flecha
+  arriba, flecha abajo y Ctrl+R funcionan en esta shell y no se escribe
+  nada en disco – ni fichero de historial ni historial de `less`, y no se
+  muestra el historial de sesiones anteriores) o *Full* (el historial
+  propio de la shell, guardado como siempre; lo predeterminado de las
+  shells locales). Los dos valores predeterminados están en *Edit →
+  Settings… → Terminal* (*Local shells*, *Remote shells*); una elección
+  para ambas, en el menú *Shell History* de la flecha del botón
+  Open Terminal, de Open Terminal Here y del clic derecho de un
+  terminal, o en la lista *History* del Terminal Panel; vale para las
+  shells que se inician después, y el título del terminal (el estado del
+  panel) dice cuál tiene una shell. El `shell_history` propio de una
+  conexión guardada (`off`, `session`, `full`; el antiguo
+  `suppress_shell_history`: `false` es Full) manda en sus terminales. Una
+  shell local recibe la forma para bash, zsh, fish o PowerShell; una
+  remota no se conoce y recibe la forma POSIX (bash, zsh, ksh, dash,
+  busybox sh). Ver [OPSEC.md](OPSEC.md#shell-history-in-terminals).
 - Mientras se arrastra un fichero sobre un pane, la fila donde caerá
   queda enmarcada y una nota junto al cursor nombra la carpeta:
   *Move to …* o, con Ctrl, *Copy to …*. La fila `..` es la carpeta de
@@ -1995,7 +2413,7 @@ Si una respuesta llenó el context, el tab lo dice.
 
 **Tabs.** Cada tab es una conversación propia con su modelo, protection
 mode, sandbox, carpeta y herramientas: "+" o Ctrl+T abre uno, un doble
-clic lo renombra. Con *Keep tabs* activado (Tools > Agent Settings…)
+clic lo renombra. Con *Keep tabs* activado (Tools > Agent > Agent Settings…)
 cada tab es un fichero JSON en `~/.config/axross/agent/sessions/`
 (`0o600`) y vuelve al siguiente arranque. Ctrl+Enter envía, Esc o Stop
 terminan la tarea al momento - también mientras el modelo aún escribe
@@ -2007,7 +2425,7 @@ termina sin respuesta, se dice.
 
 **Conversaciones en panels propios.** Clic derecho en un tab → **Detach
 as Panel** - o arrastrar el tab lejos de la barra de tabs - convierte la
-conversación en un panel propio; **Tools → New Agent Window** (o ⧉ junto
+conversación en un panel propio; **Tools → Agent → New Agent Window** (o ⧉ junto
 a "+") abre una conversación nueva directamente como panel. **Send to
 Workspace** en el mismo menú del tab lo hace en un paso: la conversación
 se separa y se coloca en el workspace elegido, o con **New Workspace**
@@ -2306,7 +2724,7 @@ Settings > MCP Servers la fija a mano) y/o **por nombre** (o por la
 entrada del catálogo de la que viene, así un servidor renombrado sigue
 coincidiendo). La flecha junto a "+" en el dock Agent ofrece **New Tab
 from Profile**, **Apply Profile…** (también en el menú contextual de una
-pestaña) y **Edit Agent Profiles…**; Tools > New Agent Tab from Profile
+pestaña) y **Edit Agent Profiles…**; Tools > Agent > New Agent Tab from Profile
 abre una para la carpeta del pane activo. *Apply Profile…* muestra antes
 lo que recibiría la pestaña; cambia sus ajustes, la carpeta y la
 conversación se quedan, y una pestaña con una tarea en curso lo rechaza
@@ -2405,7 +2823,7 @@ arranca (el servidor se omite, con una línea de log), y una línea de
 container con flags que lo amplían (`--privileged`, `--cap-add`,
 namespaces del host, otros mounts) se rechaza.
 
-*Tools → MCP Servers…* abre esta página (Edit → Settings… → Agent → MCP
+*Tools → Agent → MCP Servers…* abre esta página (Edit → Settings… → Agent → MCP
 Servers). **Add from Catalog…** busca en las *fuentes MCP* e instala un
 servidor en **podman rootless**; nada de ello se ejecuta en el host:
 
@@ -2587,7 +3005,7 @@ Piper local.
 
 ## Docks de correo y proyectos de correo
 
-**Tools → Mail Docks…** configura agentes que vigilan cada uno un buzón (un perfil IMAP,
+**Tools → Mail → Mail Docks…** configura agentes que vigilan cada uno un buzón (un perfil IMAP,
 POP3 o Exchange guardado y una carpeta). Cada dock tiene su panel: qué vigila, cuándo se
 ejecuta, su registro (con cada llamada a herramienta de su agente), *Run Now*, *Stop*
 (termina la ejecución en curso; un correo que espera su respuesta no se envía), *Pause*
@@ -2636,7 +3054,7 @@ agente lo ha leído, analizado o contestado; uno que solo vio en `mail_list_new`
 una ejecución que falló o se detuvo, vuelve a ser nuevo en la siguiente. SMTP: STARTTLS o TLS con el certificado
 comprobado, sin cifrar solo a esta máquina; la contraseña queda en el llavero.
 
-**Tools → Mail Project…** importa ficheros `.eml` y `.msg` de Outlook, ficheros de datos de
+**Tools → Mail → Mail Project…** importa ficheros `.eml` y `.msg` de Outlook, ficheros de datos de
 Outlook (`.pst`, `.ost`, también los de Outlook 2013; cada mensaje como `.eml` con sus
 cabeceras de transporte originales), mbox, Maildir,
 carpetas enteras o la carpeta de un perfil de buzón en una carpeta de proyecto y analiza
@@ -2662,7 +3080,7 @@ encuentra un ajuste por su nombre (escribe *sudo*, *proxy* o *zoom*).
 | General | Idioma (al siguiente arranque), restaurar el layout de la última sesión al arrancar, cuándo un panel se vuelve activo (con clic o tras 0,5–3 s con el ratón dentro), ofrecer el tour Getting started en el siguiente arranque (ver [Manual y tours](#manual-y-tours)) |
 | Appearance | Theme, compact mode, monochrome icons, icon colours (Theme default; Own colours in every theme - también en Hacker y Amber, que dibujan cada icono en un color; One colour a elegir), tamaño de letra (zoom), resaltar hidden files y su color (un color difícil de leer en el theme solo tras preguntar) |
 | Toolbar | Agrupar los botones por categoría, mostrar el color de cada categoría detrás de sus botones, el color de cada categoría (Connections, Windows & Panes, Files & Search, Media, LLM & Agent, Tools & System, Extensions), *Reset to Defaults* |
-| Files & Panes | Mostrar hidden files, open size limit, parallel transfers, workspaces en RAM (sí / no, límite de tamaño, memoria que queda libre) y ficheros temporales en RAM (al siguiente arranque) |
+| Files & Panes | Mostrar hidden files, open size limit, parallel transfers, el navegador de SQLite (filas por página, la copia de seguridad antes del primer cambio y cuántas se conservan, solo lectura por defecto), workspaces en RAM (sí / no, límite de tamaño, memoria que queda libre) y ficheros temporales en RAM (al siguiente arranque) |
 | Network & Proxy | El proxy por defecto, lista de bypass, script PAC, una prueba |
 | LLM Profiles | Los servidores LLM de los docks Agent y Analysis; *Fetch models* abre una lista con tamaño, parámetros, cuantización y el modelo cargado de cada uno, en la medida en que el servidor los indica |
 | Analysis (sift) | Análisis automático del archivo seleccionado (desactivado: una selección solo nombra el archivo, *Analyse* lo explica), el perfil LLM de *Analyse with LLM* (el activo, o uno propio - el Agent conserva su elección), máximo de bytes leídos por archivo (limita también la copia de un archivo remoto), time budget por archivo, vision, context tokens (0 = lo que indica el servidor), tags por archivo, categories (una por línea), guardar los resultados de sift en la cache, *Clear Cache*; la versión de sift, o un enlace a *Help → Features…* cuando esta build no tiene sift |

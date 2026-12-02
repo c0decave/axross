@@ -62,7 +62,7 @@ axross has a Python scripting surface: every function is reachable as
 * **Console** (View > Panels > Console): the interactive REPL;
   `.run <name>` runs a saved script in the live namespace.
 * **Command line**: `axross --script FILE` (or `-` for stdin), headless.
-* **Schedule** (View > Scheduled Jobs): runs a saved script on an interval.
+* **Schedule** (Tools > Scheduled Jobs): runs a saved script on an interval.
 
 Saved scripts live in `~/.config/axross/scripts/` (mode 0700), one
 `<name>.py` per script. Names use letters, digits, `_` and `-`.

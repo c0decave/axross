@@ -43,6 +43,7 @@ def _own_key_and_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.delenv("AXROSS_MARKDOWN_SETTINGS", raising=False)
     monkeypatch.delenv(MU.NO_CHECK_ENV, raising=False)
+    monkeypatch.setattr(MU, "DISTRIBUTION_MARKER", str(tmp_path / "no-such-marker"))
 
 
 # -- a fake GitHub ----------------------------------------------------------------------------------------
@@ -187,6 +188,38 @@ def test_happy_the_pinned_key_is_one_key_of_32_bytes():
 
 
 # -- what runs here ---------------------------------------------------------------------------------------
+
+def test_happy_a_distribution_package_keeps_the_checks_off_and_names_its_package_manager(tmp_path, monkeypatch):
+    marker = tmp_path / "no-update-check"
+    assert MU.packaged_by_distribution(str(marker)) is False
+    assert MU.checks_allowed({}, marker=str(marker)) == (True, "")
+    assert MU.detect_install(frozen=False, marker=str(marker)).kind == "pip"
+    marker.write_text("")
+    assert MU.packaged_by_distribution(str(marker)) is True
+    allowed, why = MU.checks_allowed({}, marker=str(marker))
+    assert allowed is False and "distribution package" in why and str(marker) in why
+    # the environment's reason comes first; a bad path is "no marker"
+    assert MU.checks_allowed({MU.NO_CHECK_ENV: "1"}, marker=str(marker))[1] == f"{MU.NO_CHECK_ENV} is set"
+    assert MU.packaged_by_distribution("bad\0path") is False
+    distro = MU.detect_install(frozen=False, marker=str(marker))
+    assert distro.kind == "distro" and not distro.can_update
+    assert "package manager" in distro.why_not() and MU.PIP_HINT not in distro.why_not()
+    # a one-file program checks on its own whatever /etc says about a package of the same name
+    with monkeypatch.context() as patched:
+        patched.setattr(sys, "frozen", True, raising=False)
+        assert MU.checks_allowed({}, marker=str(marker)) == (True, "")
+    frozen = MU.detect_install(frozen=True, executable="/opt/axross-markdown", environ={}, platform="linux",
+                               machine="x86_64", marker=str(marker))
+    assert frozen.kind == "binary"
+
+
+def test_happy_the_distribution_marker_is_read_at_call_time(monkeypatch, tmp_path):
+    marker = tmp_path / "no-update-check"
+    monkeypatch.setattr(MU, "DISTRIBUTION_MARKER", str(marker))
+    assert MU.checks_allowed({})[0] is True
+    marker.write_text("")
+    assert MU.checks_allowed({})[0] is False and MU.detect_install(frozen=False).kind == "distro"
+
 
 def test_happy_each_build_gets_its_own_version_bound_file(tmp_path):
     linux = MU.detect_install(frozen=True, executable="/opt/axross-markdown", environ={}, platform="linux",

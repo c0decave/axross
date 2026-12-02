@@ -80,6 +80,7 @@ SECTIONS: dict[str, str] = {
     "diagnostics": "Diagnostics and Recovery Scan",
     "system-info": "System Information",
     "arcade": "Arcade",
+    "sqlite": "Editors and viewers",
     "agent-stats": "Agent dock — a local LLM works with axross",
     "handbook": "Handbook and tours",
     "settings": "Settings",

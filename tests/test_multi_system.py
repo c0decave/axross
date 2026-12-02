@@ -959,8 +959,13 @@ class SearchFederationTests(unittest.TestCase):
         for backend in backends:
             backend.search_protocol = "sequential-slow"
 
+        # Each search takes 0.6 s of a 1.0 s budget: one after the other
+        # (parallelism=1) they end at 1.2 s, so a budget that counted the
+        # queue time would time the second one out. The margins (0.4 s)
+        # are wide enough for a loaded machine; 0.05 s of a 0.08 s budget
+        # timed out when a sleep overslept by 30 ms (full suite, load 25).
         def slow_but_within_budget(backend, _query, _max_hits):
-            time.sleep(0.05)
+            time.sleep(0.6)
             return [
                 search_federation.SearchHit(
                     backend_label=backend.name,
@@ -974,7 +979,7 @@ class SearchFederationTests(unittest.TestCase):
                 backends,
                 search_federation.SearchQuery(),
                 parallelism=1,
-                per_backend_timeout_s=0.08,
+                per_backend_timeout_s=1.0,
             )
             self.assertEqual({h.backend_label for h in rep.hits}, {"seq-a", "seq-b"})
             self.assertEqual(rep.errors, {})

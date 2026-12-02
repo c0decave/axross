@@ -93,6 +93,9 @@ class CreateDuringFolderLoadTest(_Base):
     def test_sad_symlink_points_at_the_file_next_to_where_it_was_asked(self) -> None:
         with self.get_text(("top.txt", True), ("ln", True)):
             self.pane._create_symlink()
+            from tests.bg_wait import wait_background
+
+            self.assertTrue(wait_background())  # (made in the background)
         self.assertEqual((self.root / "ln").read_text(), "root copy")
         self.assertFalse((self.root / "b" / "ln").is_symlink())
 
@@ -100,6 +103,9 @@ class CreateDuringFolderLoadTest(_Base):
         target = str(self.root / "top.txt")
         with self.get_text((target, True), ("hl", True)):
             self.pane._create_hardlink()
+            from tests.bg_wait import wait_background
+
+            self.assertTrue(wait_background())  # (made in the background)
         self.assertEqual((self.root / "hl").read_text(), "root copy")
         self.assertFalse((self.root / "b" / "hl").exists())
 
@@ -117,6 +123,9 @@ class CreateDuringFolderLoadTest(_Base):
             "ui.file_pane.QMessageBox.critical"
         ) as critical:
             self.pane._create_xlink()
+            from tests.bg_wait import wait_background
+
+            self.assertTrue(wait_background())  # (written in the background)
         critical.assert_not_called()
         self.assertEqual(
             [p.name for p in self.root.glob("link*")], ["link.axlink"]

@@ -79,11 +79,17 @@ class QuitOrderTest(_Base):
         win._panes[1]._fuse_handle = _Handle(calls)
         cm = win._connection_manager
         original = cm.disconnect_all
+        from PyQt6.QtWidgets import QMessageBox
+
+        asked: list[str] = []
         with mock.patch.object(
             cm, "disconnect_all", side_effect=lambda: (calls.append("disconnect_all"), original())
-        ):
+        ), mock.patch.object(QMessageBox, "question", side_effect=lambda *a, **k: (
+                asked.append(a[2]), QMessageBox.StandardButton.Yes)[1]):
+            # (the failing one is asked about - Quit anyway - the rest goes on)
             win.close()
         self.assertEqual(calls, ["unmount", "unmount", "disconnect_all"])
+        self.assertEqual(len(asked), 1)
 
     def test_edge_panes_without_a_mount_close_quietly(self) -> None:
         win = self.window()

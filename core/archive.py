@@ -50,11 +50,13 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import importlib.metadata
 import importlib.util
 import io
 import logging
 import os
 import posixpath
+import re
 import shutil
 import stat
 import sys
@@ -80,7 +82,27 @@ def _installed(name: str) -> bool:
 # Cryptodome, cffi and pycparser - about 70 % of this module's import time,
 # paid on the GUI thread at the first double-click on any file and the
 # first Find Files (core.file_search imports this module).
-SEVEN_Z_AVAILABLE = _installed("py7zr")
+#: What the 7z code asks of py7zr: FileInfo.is_file and .is_symlink, which py7zr has since 1.0 (0.22, the
+#: release of Debian 13, lists neither: a symlink entry would pass as "no symlink"). An older py7zr is
+#: treated as not there, with a message that names its version.
+MIN_PY7ZR = (1, 0)
+
+
+def py7zr_problem() -> str:
+    """"" when a py7zr this code can use is installed, else the sentence that says what is wrong."""
+    if not _installed("py7zr"):
+        return "requires py7zr — install with: pip install py7zr"
+    try:
+        version = importlib.metadata.version("py7zr")
+    except Exception:  # noqa: BLE001 - metadata missing or broken: ask py7zr itself when it is used
+        return ""
+    numbers = tuple(int(n) for n in re.findall(r"\d+", version)[:2])
+    if numbers and numbers < MIN_PY7ZR:
+        return f"needs py7zr {'.'.join(map(str, MIN_PY7ZR))} or newer (installed: {version})"
+    return ""
+
+
+SEVEN_Z_AVAILABLE = not py7zr_problem()
 py7zr = None  # the module once _seven_zip() has imported it
 
 
@@ -182,18 +204,36 @@ def _seven_zip(what: str):
                 f"{what} requires py7zr — install with: pip install py7zr",
             ) from exc
         py7zr = module
+    if py7zr_problem():     # (a py7zr from before 1.0: its listing carries no symlink flag)
+        SEVEN_Z_AVAILABLE = False
+        raise UnsafeArchive(f"{what} {py7zr_problem()}")
     return py7zr
 
 
-try:  # pragma: no cover — optional dep
-    import rarfile  # type: ignore[import-not-found]
+# rarfile is imported at its first use too (_rar_module), not with this
+# module: it pulls in cryptography and cffi, which the first right-click on
+# any file paid on the GUI thread (core.open_dispatch asks this module
+# whether a name is an archive).
+RAR_AVAILABLE = _installed("rarfile")
+rarfile = None  # the module once _rar_module() has imported it
 
-    RAR_AVAILABLE = True
-except ImportError:  # pragma: no cover
-    rarfile = None  # type: ignore[assignment]
-    RAR_AVAILABLE = False
+
+def _rar_module():
+    """The rarfile module, imported now if not yet; RarUnavailable when it
+    cannot be imported."""
+    global rarfile, RAR_AVAILABLE
+    if rarfile is None:
+        try:
+            import rarfile as module  # type: ignore[import-not-found]
+        except ImportError as exc:
+            RAR_AVAILABLE = False
+            raise RarUnavailable(_RAR_UNAVAILABLE_MSG) from exc
+        rarfile = module
+    return rarfile
+
+
 # NOTE: ``RAR_AVAILABLE`` reflects ONLY whether the ``rarfile`` *package*
-# imports — there is no backend probe here. A missing ``unrar``/``unar``
+# is there — there is no backend probe here. A missing ``unrar``/``unar``
 # *tool* is detected at call time (rarfile shells out to it on first
 # read) and surfaced as :class:`RarUnavailable` via the
 # ``RarCannotExec``/``RarExecError`` catch in ``_extract_rar`` / ``_list_rar``.
@@ -538,12 +578,12 @@ def zip_name_encoding(infos) -> str | None:
         return "utf-8"
     except UnicodeDecodeError:
         pass
+    from core.net_helpers import chardet_detect
+
     try:
-        import chardet  # type: ignore[import-not-found]
+        guess = chardet_detect(b"\n".join(raw))
     except ImportError:
         return None
-    try:
-        guess = chardet.detect(b"\n".join(raw))
     except Exception:  # pragma: no cover - a broken detector
         return None
     enc = (guess or {}).get("encoding")
@@ -1658,9 +1698,7 @@ def _extract_7z(
     only after every path has passed the zip-slip check."""
     sink = sink or _Sink(target)
     if not SEVEN_Z_AVAILABLE:
-        raise UnsafeArchive(
-            "7z extraction requires py7zr — install with: pip install py7zr",
-        )
+        raise UnsafeArchive(f"7z extraction {py7zr_problem() or 'is not available'}")
     seven_zip = _seven_zip("7z extraction")
     with seven_zip.SevenZipFile(archive_path, mode="r", password=_PASSWORD.get()) as sz:
         # py7zr.list() returns FileInfo objects with uncompressed
@@ -1876,6 +1914,7 @@ def _extract_rar(
     """
     if not RAR_AVAILABLE:
         raise RarUnavailable(_RAR_UNAVAILABLE_MSG)
+    _rar_module()
     sink = sink or _Sink(target)
     try:
         with rarfile.RarFile(archive_path) as rf:  # type: ignore[union-attr]
@@ -2376,9 +2415,7 @@ def _check_7z_count(sz, cap: int) -> None:
 @_password_refusal
 def _list_7z(p: str) -> list[ArchiveEntry]:
     if not SEVEN_Z_AVAILABLE:
-        raise UnsafeArchive(
-            "7z listing requires py7zr — install with: pip install py7zr",
-        )
+        raise UnsafeArchive(f"7z listing {py7zr_problem() or 'is not available'}")
     seven_zip = _seven_zip("7z listing")
     out: list[ArchiveEntry] = []
     with seven_zip.SevenZipFile(p, mode="r", password=_PASSWORD.get()) as sz:
@@ -2404,6 +2441,7 @@ def _list_rar(p: str) -> list[ArchiveEntry]:
     # RarUnavailable even for a path that doesn't exist / isn't a rar.
     if not RAR_AVAILABLE:
         raise RarUnavailable(_RAR_UNAVAILABLE_MSG)
+    _rar_module()
     out: list[ArchiveEntry] = []
     try:
         with rarfile.RarFile(p) as rf:  # type: ignore[union-attr]

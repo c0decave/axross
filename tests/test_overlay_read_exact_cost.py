@@ -85,9 +85,12 @@ class ReadExactTest(unittest.TestCase):
 
     def test_happy_many_short_reads_stay_linear(self) -> None:
         data = b"x" * (4 * 1024 * 1024)
-        start = time.perf_counter()
+        # This thread's CPU time, not the wall clock: the quadratic copy is
+        # work this thread does, and a loaded machine stretched the wall
+        # clock of the linear one to 0.41 s (full suite, load 25).
+        start = time.thread_time()
         got = EO._read_exact(_Stepped(data, [4096]), len(data))
-        elapsed = time.perf_counter() - start
+        elapsed = time.thread_time() - start
         self.assertEqual(len(got), len(data))
         self.assertLess(elapsed, 0.1)  # before: ~0.3 s with 4 KiB reads
 

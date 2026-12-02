@@ -371,10 +371,23 @@ def test_happy_local_session_starts_in_the_folder(tmp_path, monkeypatch):
         session.close()
 
 
+def _until(cond, seconds: float = 5.0) -> bool:
+    import time as _time
+
+    end = _time.monotonic() + seconds
+    while _time.monotonic() < end:
+        APP.processEvents()
+        if cond():
+            return True
+        _time.sleep(0.01)
+    return bool(cond())
+
+
 def test_happy_ssh_session_cds_after_history_suppression():
     transport = FakeTransport()
     session = SSHTerminalSession(transport, initial_dir="/srv/my dir/it's")
     session.start()
+    assert session.wait_started()  # (start() returns at once: N4-H2)
     sent = transport.channels[0].sent
     assert sent[0].startswith(b"unset HISTFILE")
     assert sent[-1] == TH.remote_cd_command("/srv/my dir/it's")
@@ -382,7 +395,9 @@ def test_happy_ssh_session_cds_after_history_suppression():
 
 def test_edge_ssh_session_cds_without_history_suppression():
     transport = FakeTransport()
-    SSHTerminalSession(transport, suppress_history=False, initial_dir="/x").start()
+    session = SSHTerminalSession(transport, suppress_history=False, initial_dir="/x")
+    session.start()
+    assert session.wait_started()
     assert transport.channels[0].sent == [TH.remote_cd_command("/x")]
 
 
@@ -390,6 +405,7 @@ def test_sad_ssh_session_with_a_bad_dir_sends_no_cd():
     transport = FakeTransport()
     session = SSHTerminalSession(transport, suppress_history=False, initial_dir="/a\nb")
     session.start()
+    session.wait_started()
     assert transport.channels[0].sent == []
 
 
@@ -428,6 +444,9 @@ def test_happy_dock_opens_an_ssh_shell_in_the_remote_folder(dock):
     dock.add_ssh_session("box", transport)
     label = dock.open_ssh_shell_at("box", transport, "/srv/my dir")
     assert label and "box" in label
+    # (the shell opens in the background - start() returns at once, N4-H2 -
+    # and the dock's read timer takes it over)
+    assert _until(lambda: transport.channels and transport.channels[-1].sent)
     assert transport.channels[-1].sent[-1] == TH.remote_cd_command("/srv/my dir")
     # disconnecting the host removes the extra entry and closes its shell
     dock.remove_ssh_session("box")
@@ -550,7 +569,7 @@ def test_edge_without_a_terminal_dock_the_entry_is_disabled(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# the main window routes the request to the dock
+# the main window routes the request to the dock (Settings: the Terminal Panel)
 # --------------------------------------------------------------------------
 
 
@@ -575,8 +594,15 @@ def window(monkeypatch):
         shutil.rmtree(home, ignore_errors=True)
 
 
+@pytest.fixture()
+def in_the_panel(monkeypatch):
+    """Settings > Terminal: Open Terminal Here opens in the Terminal Panel
+    (a Terminal Pane is the default: tests/test_terminal_panes_open_here.py)."""
+    monkeypatch.setattr(TH, "open_in", lambda: TH.OPEN_IN_PANEL)
+
+
 @pytest.mark.skipif(not HAS_PROC, reason="needs /proc to read a process' cwd")
-def test_happy_main_window_opens_the_dock_in_the_local_folder(window, tmp_path):
+def test_happy_main_window_opens_the_dock_in_the_local_folder(window, tmp_path, in_the_panel):
     pane = window._panes[0]
     pane.navigate(str(tmp_path))
     APP.processEvents()
@@ -588,7 +614,7 @@ def test_happy_main_window_opens_the_dock_in_the_local_folder(window, tmp_path):
     assert _cwd_becomes(tab.session._pid, str(tmp_path))
 
 
-def test_happy_main_window_opens_an_ssh_shell_for_an_ssh_pane(window):
+def test_happy_main_window_opens_an_ssh_shell_for_an_ssh_pane(window, in_the_panel):
     transport = FakeTransport()
     backend = SshLikeRam(transport)
     backend.mkdir("/home")
@@ -597,7 +623,8 @@ def test_happy_main_window_opens_an_ssh_shell_for_an_ssh_pane(window):
     pane.navigate("/home/me and you")
     APP.processEvents()
     _action(pane, EMBEDDED).trigger()
-    assert transport.channels, "no shell was opened on the pane's transport"
+    assert _until(lambda: transport.channels and transport.channels[-1].sent), \
+        "no shell was opened on the pane's transport"
     assert transport.channels[-1].sent[-1] == TH.remote_cd_command("/home/me and you")
 
 

@@ -270,6 +270,15 @@ def test_sad_an_sftp_server_without_commands_still_gets_a_checksum(tmp_path):
 
 # -- Folder size: entries that cannot be stat'ed --------------------------------
 
+def _skip_when_root_ignores_the_mode(folder: Path) -> None:
+    """Skip when *folder* can be read and entered whatever its mode says:
+    root does (the distro CI ran its tests as root in a container), so a
+    folder that cannot be read cannot be made there."""
+    if os.access(folder, os.R_OK | os.X_OK):
+        pytest.skip("running as root: a folder's mode does not keep root out, so no "
+                    "unreadable folder can be made")
+
+
 def _unsearchable(tmp_path: Path) -> Path:
     """d/nox: a folder the user may list but not enter (r--): the names
     are there, their sizes are not."""
@@ -292,6 +301,7 @@ def test_sad_a_folder_without_search_permission_is_not_sized_as_exactly_zero(tmp
 
     folder = _unsearchable(tmp_path)
     try:
+        _skip_when_root_ignores_the_mode(folder / "nox")
         result = tree_size(LocalFS(), str(folder))
         row = rows_from_results([("d", result)])[0]
         assert row.incomplete
@@ -310,6 +320,7 @@ def test_sad_properties_of_such_a_folder_show_at_least(tmp_path):
     (folder / "big").write_bytes(b"z" * 100_000)
     os.chmod(folder, 0o644)
     try:
+        _skip_when_root_ignores_the_mode(folder)
         fs = LocalFS()
         dialog = PropertiesDialog(fs, str(folder), fs.stat(str(folder)))
         dialog.wait_for_size()
@@ -355,6 +366,7 @@ def test_sad_calculate_size_names_the_folder_it_could_not_read(tmp_path):
     (folder / "ok.txt").write_text("ok")
     os.chmod(folder / "locked", 0)
     try:
+        _skip_when_root_ignores_the_mode(folder / "locked")
         row = rows_from_results([("d", tree_size(LocalFS(), str(folder)))])[0]
     finally:
         os.chmod(folder / "locked", 0o755)

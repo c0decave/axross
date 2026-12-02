@@ -429,9 +429,12 @@ def _browse(tmp_path, monkeypatch, fls_text):
 
         def run_in_background(self, work, on_done=None, on_error=None):
             result = work()
-            start = time.monotonic()
+            # The GUI thread's own CPU time: what it worked, not how long a
+            # busy machine kept it from a CPU (a full parallel run: 32 s of
+            # wall time against a 1.3 s reference, the work unchanged).
+            start = time.thread_time()
             on_done(result)
-            gui.append(time.monotonic() - start)
+            gui.append(time.thread_time() - start)
 
         def notify(self, text):
             self.note = text
@@ -446,11 +449,12 @@ def _browse(tmp_path, monkeypatch, fls_text):
 
 def _one_pass_seconds(model) -> float:
     """How long one pass over the model's paths takes on this host now - the
-    least any filter has to do (the proxy reads every path once)."""
-    start = time.monotonic()
+    least any filter has to do (the proxy reads every path once) - CPU time
+    of this thread, as the dialog's work is measured."""
+    start = time.thread_time()
     for row in range(model.rowCount()):
         model.data(model.index(row, 0))
-    return time.monotonic() - start
+    return time.thread_time() - start
 
 
 def test_edge_a_listing_at_the_line_cap_opens_and_filters_without_freezing(tmp_path, monkeypatch):
@@ -465,9 +469,9 @@ def test_edge_a_listing_at_the_line_cap_opens_and_filters_without_freezing(tmp_p
     dialog, gui = _browse(tmp_path, monkeypatch, many)
     try:
         before = _one_pass_seconds(dialog.model)
-        start = time.monotonic()
+        start = time.thread_time()
         dialog.filter.setText("file199999")
-        filtered = time.monotonic() - start
+        filtered = time.thread_time() - start
         assert dialog.visible_entries() == [dialog.entries[199998]]
         reference = (before + _one_pass_seconds(dialog.model)) / 2
         assert sum(gui) + filtered < max(20, 10 * reference), (gui, filtered, reference)

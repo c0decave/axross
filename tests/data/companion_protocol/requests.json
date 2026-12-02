@@ -1,0 +1,1879 @@
+{
+  "description": "Requests and what the companion's check of their parameters says (docs/PROTOCOL.md, sections 4 and 7): 'ok', or the error code (and, for bad_request, the field). hello's versions are checked first: a hello without a common version is unsupported_protocol, whatever else it has. These are the checks only: an 'ok' request can still fail on the phone (permission_denied, not_found, ...) or in the session (unknown_token, auth_failed). Unknown parameters are ignored. Revision 1 (companion 0.1.2) adds backup.export's window and backup.ack.",
+  "cases": [
+    {
+      "name": "hello",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          2
+        ],
+        "client": "axross",
+        "client_version": "0.15.186",
+        "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee",
+        "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "hello with several versions",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          3,
+          2,
+          1
+        ],
+        "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee",
+        "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "hello without protocols",
+      "method": "hello",
+      "params": {
+        "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee",
+        "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+      },
+      "expect": "bad_request",
+      "field": "protocols"
+    },
+    {
+      "name": "hello with an empty list",
+      "method": "hello",
+      "params": {
+        "protocols": [],
+        "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee",
+        "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+      },
+      "expect": "bad_request",
+      "field": "protocols"
+    },
+    {
+      "name": "hello with a string version",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          "2"
+        ],
+        "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee",
+        "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+      },
+      "expect": "bad_request",
+      "field": "protocols"
+    },
+    {
+      "name": "hello with a long client name",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          2
+        ],
+        "client": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee",
+        "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+      },
+      "expect": "bad_request",
+      "field": "client"
+    },
+    {
+      "name": "hello of a version-1 client",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          1
+        ],
+        "client": "axross",
+        "client_version": "0.15.185"
+      },
+      "expect": "unsupported_protocol"
+    },
+    {
+      "name": "hello of version 1 only, with a nonce and a token id",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          1
+        ],
+        "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee",
+        "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+      },
+      "expect": "unsupported_protocol"
+    },
+    {
+      "name": "hello of version 7 only",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          7
+        ]
+      },
+      "expect": "unsupported_protocol"
+    },
+    {
+      "name": "hello without client_nonce",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          2
+        ],
+        "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+      },
+      "expect": "bad_request",
+      "field": "client_nonce"
+    },
+    {
+      "name": "hello without token_id",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          2
+        ],
+        "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee"
+      },
+      "expect": "bad_request",
+      "field": "token_id"
+    },
+    {
+      "name": "hello without either",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          2
+        ]
+      },
+      "expect": "bad_request",
+      "field": "client_nonce"
+    },
+    {
+      "name": "hello, client_nonce in capitals",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          2
+        ],
+        "client_nonce": "3DCDD07D15067A98EDB7285E0077180495EEE15A99A75FC773BCDF5F636A61EE",
+        "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+      },
+      "expect": "bad_request",
+      "field": "client_nonce"
+    },
+    {
+      "name": "hello, client_nonce of 63 characters",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          2
+        ],
+        "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61e",
+        "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+      },
+      "expect": "bad_request",
+      "field": "client_nonce"
+    },
+    {
+      "name": "hello, client_nonce of 65 characters",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          2
+        ],
+        "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee0",
+        "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+      },
+      "expect": "bad_request",
+      "field": "client_nonce"
+    },
+    {
+      "name": "hello, client_nonce not hex",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          2
+        ],
+        "client_nonce": "gdcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee",
+        "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+      },
+      "expect": "bad_request",
+      "field": "client_nonce"
+    },
+    {
+      "name": "hello, client_nonce a number",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          2
+        ],
+        "client_nonce": 12345,
+        "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+      },
+      "expect": "bad_request",
+      "field": "client_nonce"
+    },
+    {
+      "name": "hello, token_id of 64 characters (the token itself)",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          2
+        ],
+        "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee",
+        "token_id": "5afa13f17c48638a818cf4fd0800db3d4ef51302933a4313d3eac1dbabd6f91f"
+      },
+      "expect": "bad_request",
+      "field": "token_id"
+    },
+    {
+      "name": "hello, token_id in capitals",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          2
+        ],
+        "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee",
+        "token_id": "8C1B57B8B3A7A0C67DDECE853A774618"
+      },
+      "expect": "bad_request",
+      "field": "token_id"
+    },
+    {
+      "name": "hello, token_id not hex",
+      "method": "hello",
+      "params": {
+        "protocols": [
+          2
+        ],
+        "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee",
+        "token_id": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+      },
+      "expect": "bad_request",
+      "field": "token_id"
+    },
+    {
+      "name": "auth",
+      "method": "auth",
+      "params": {
+        "proof": "4d5175a6ce633fb1cf9140b86254209ff14aaf09a553f91df613cbb4e890d7f9"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "auth without proof",
+      "method": "auth",
+      "params": {},
+      "expect": "bad_request",
+      "field": "proof"
+    },
+    {
+      "name": "auth, proof in capitals",
+      "method": "auth",
+      "params": {
+        "proof": "4D5175A6CE633FB1CF9140B86254209FF14AAF09A553F91DF613CBB4E890D7F9"
+      },
+      "expect": "bad_request",
+      "field": "proof"
+    },
+    {
+      "name": "auth, proof of 63 characters",
+      "method": "auth",
+      "params": {
+        "proof": "4d5175a6ce633fb1cf9140b86254209ff14aaf09a553f91df613cbb4e890d7f"
+      },
+      "expect": "bad_request",
+      "field": "proof"
+    },
+    {
+      "name": "auth, proof not hex",
+      "method": "auth",
+      "params": {
+        "proof": "----------------------------------------------------------------"
+      },
+      "expect": "bad_request",
+      "field": "proof"
+    },
+    {
+      "name": "auth, proof a number",
+      "method": "auth",
+      "params": {
+        "proof": 1
+      },
+      "expect": "bad_request",
+      "field": "proof"
+    },
+    {
+      "name": "ping",
+      "method": "ping",
+      "params": {},
+      "expect": "ok"
+    },
+    {
+      "name": "status",
+      "method": "status",
+      "params": {},
+      "expect": "ok"
+    },
+    {
+      "name": "subscriptions",
+      "method": "subscriptions.list",
+      "params": {},
+      "expect": "ok"
+    },
+    {
+      "name": "contacts, defaults",
+      "method": "contacts.list",
+      "params": {},
+      "expect": "ok"
+    },
+    {
+      "name": "contacts, a page",
+      "method": "contacts.list",
+      "params": {
+        "offset": 1000,
+        "limit": 1000
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "contacts, limit 0",
+      "method": "contacts.list",
+      "params": {
+        "limit": 0
+      },
+      "expect": "bad_request",
+      "field": "limit"
+    },
+    {
+      "name": "contacts, limit 1001",
+      "method": "contacts.list",
+      "params": {
+        "limit": 1001
+      },
+      "expect": "bad_request",
+      "field": "limit"
+    },
+    {
+      "name": "contacts, negative offset",
+      "method": "contacts.list",
+      "params": {
+        "offset": -1
+      },
+      "expect": "bad_request",
+      "field": "offset"
+    },
+    {
+      "name": "contacts, fractional limit",
+      "method": "contacts.list",
+      "params": {
+        "limit": 10.5
+      },
+      "expect": "bad_request",
+      "field": "limit"
+    },
+    {
+      "name": "contact photo",
+      "method": "contacts.photo",
+      "params": {
+        "contact_id": 42
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "contact photo, full size",
+      "method": "contacts.photo",
+      "params": {
+        "contact_id": 42,
+        "size": "full"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "contact photo, id 0",
+      "method": "contacts.photo",
+      "params": {
+        "contact_id": 0
+      },
+      "expect": "bad_request",
+      "field": "contact_id"
+    },
+    {
+      "name": "contact photo, bad size",
+      "method": "contacts.photo",
+      "params": {
+        "contact_id": 42,
+        "size": "huge"
+      },
+      "expect": "bad_request",
+      "field": "size"
+    },
+    {
+      "name": "contact photo, id as string",
+      "method": "contacts.photo",
+      "params": {
+        "contact_id": "42"
+      },
+      "expect": "bad_request",
+      "field": "contact_id"
+    },
+    {
+      "name": "threads",
+      "method": "threads.list",
+      "params": {
+        "limit": 50
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "messages",
+      "method": "messages.list",
+      "params": {
+        "thread_id": 5
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "messages after a cursor",
+      "method": "messages.list",
+      "params": {
+        "thread_id": 5,
+        "limit": 500,
+        "before": {
+          "date": 1764150000000,
+          "kind": "sms",
+          "id": 123
+        }
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "64-bit ids",
+      "method": "messages.list",
+      "params": {
+        "thread_id": 9223372036854775807
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "messages without a thread",
+      "method": "messages.list",
+      "params": {},
+      "expect": "bad_request",
+      "field": "thread_id"
+    },
+    {
+      "name": "messages, limit 501",
+      "method": "messages.list",
+      "params": {
+        "thread_id": 5,
+        "limit": 501
+      },
+      "expect": "bad_request",
+      "field": "limit"
+    },
+    {
+      "name": "messages, bad cursor kind",
+      "method": "messages.list",
+      "params": {
+        "thread_id": 5,
+        "before": {
+          "date": 1,
+          "kind": "rcs",
+          "id": 1
+        }
+      },
+      "expect": "bad_request",
+      "field": "before"
+    },
+    {
+      "name": "messages, cursor not an object",
+      "method": "messages.list",
+      "params": {
+        "thread_id": 5,
+        "before": "abc"
+      },
+      "expect": "bad_request",
+      "field": "before"
+    },
+    {
+      "name": "search",
+      "method": "messages.search",
+      "params": {
+        "query": "dinner"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "search in a thread",
+      "method": "messages.search",
+      "params": {
+        "query": "50%_off",
+        "thread_id": 5,
+        "limit": 200
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "search, empty query",
+      "method": "messages.search",
+      "params": {
+        "query": ""
+      },
+      "expect": "bad_request",
+      "field": "query"
+    },
+    {
+      "name": "search, long query",
+      "method": "messages.search",
+      "params": {
+        "query": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+      },
+      "expect": "bad_request",
+      "field": "query"
+    },
+    {
+      "name": "search, limit 201",
+      "method": "messages.search",
+      "params": {
+        "query": "a",
+        "limit": 201
+      },
+      "expect": "bad_request",
+      "field": "limit"
+    },
+    {
+      "name": "get an SMS",
+      "method": "message.get",
+      "params": {
+        "kind": "sms",
+        "id": 123
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "get without kind",
+      "method": "message.get",
+      "params": {
+        "id": 123
+      },
+      "expect": "bad_request",
+      "field": "kind"
+    },
+    {
+      "name": "mark an SMS read",
+      "method": "message.mark_read",
+      "params": {
+        "kind": "sms",
+        "id": 123
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "mark a thread unread",
+      "method": "message.mark_read",
+      "params": {
+        "thread_id": 5,
+        "read": false
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "mark read, both a message and a thread",
+      "method": "message.mark_read",
+      "params": {
+        "kind": "sms",
+        "id": 1,
+        "thread_id": 5
+      },
+      "expect": "bad_request"
+    },
+    {
+      "name": "mark read, nothing",
+      "method": "message.mark_read",
+      "params": {},
+      "expect": "bad_request"
+    },
+    {
+      "name": "delete an MMS",
+      "method": "message.delete",
+      "params": {
+        "kind": "mms",
+        "id": 77
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "delete a thread",
+      "method": "message.delete",
+      "params": {
+        "thread_id": 5
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "send to one",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "Hi"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "send with a SIM and no report",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+1 (555) 521-5554",
+          "0049.170/1234567"
+        ],
+        "text": "Hi",
+        "sub_id": 2,
+        "delivery_report": false
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "send to a short code",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "7726"
+        ],
+        "text": "STOP"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "send to ten",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15550000000",
+          "+15550000001",
+          "+15550000002",
+          "+15550000003",
+          "+15550000004",
+          "+15550000005",
+          "+15550000006",
+          "+15550000007",
+          "+15550000008",
+          "+15550000009"
+        ],
+        "text": "Hi"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "send 5000 characters",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "send an emoji (a surrogate pair)",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "\ud83d\ude00"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "send, sub_id -1",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "Hi",
+        "sub_id": -1
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "send to eleven",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15550000000",
+          "+15550000001",
+          "+15550000002",
+          "+15550000003",
+          "+15550000004",
+          "+15550000005",
+          "+15550000006",
+          "+15550000007",
+          "+15550000008",
+          "+15550000009",
+          "+15550000010"
+        ],
+        "text": "Hi"
+      },
+      "expect": "too_many_recipients"
+    },
+    {
+      "name": "send to nobody",
+      "method": "sms.send",
+      "params": {
+        "recipients": [],
+        "text": "Hi"
+      },
+      "expect": "bad_request",
+      "field": "recipients"
+    },
+    {
+      "name": "send without recipients",
+      "method": "sms.send",
+      "params": {
+        "text": "Hi"
+      },
+      "expect": "bad_request",
+      "field": "recipients"
+    },
+    {
+      "name": "send to a name",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "Alice"
+        ],
+        "text": "Hi"
+      },
+      "expect": "bad_request",
+      "field": "recipients"
+    },
+    {
+      "name": "send to a USSD code",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "*100#"
+        ],
+        "text": "Hi"
+      },
+      "expect": "bad_request",
+      "field": "recipients"
+    },
+    {
+      "name": "send to two digits",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "12"
+        ],
+        "text": "Hi"
+      },
+      "expect": "bad_request",
+      "field": "recipients"
+    },
+    {
+      "name": "send to 21 digits",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "111111111111111111111"
+        ],
+        "text": "Hi"
+      },
+      "expect": "bad_request",
+      "field": "recipients"
+    },
+    {
+      "name": "send, plus in the middle",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "155+55215554"
+        ],
+        "text": "Hi"
+      },
+      "expect": "bad_request",
+      "field": "recipients"
+    },
+    {
+      "name": "send, the same number twice",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554",
+          "+1 555 521 5554"
+        ],
+        "text": "Hi"
+      },
+      "expect": "bad_request",
+      "field": "recipients"
+    },
+    {
+      "name": "send, a number not a string",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          15555215554
+        ],
+        "text": "Hi"
+      },
+      "expect": "bad_request",
+      "field": "recipients"
+    },
+    {
+      "name": "send, a recipient of 65 characters",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "                                                      15555215554"
+        ],
+        "text": "Hi"
+      },
+      "expect": "bad_request",
+      "field": "recipients"
+    },
+    {
+      "name": "send an empty text",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": ""
+      },
+      "expect": "bad_request",
+      "field": "text"
+    },
+    {
+      "name": "send without text",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ]
+      },
+      "expect": "bad_request",
+      "field": "text"
+    },
+    {
+      "name": "send 5001 characters",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": "too_large"
+    },
+    {
+      "name": "send a NUL",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "a\u0000b"
+      },
+      "expect": "bad_request",
+      "field": "text"
+    },
+    {
+      "name": "send an unpaired surrogate",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "a\ud800b"
+      },
+      "expect": "bad_request",
+      "field": "text"
+    },
+    {
+      "name": "send, sub_id -2",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "Hi",
+        "sub_id": -2
+      },
+      "expect": "bad_request",
+      "field": "sub_id"
+    },
+    {
+      "name": "send, delivery_report a string",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "Hi",
+        "delivery_report": "yes"
+      },
+      "expect": "bad_request",
+      "field": "delivery_report"
+    },
+    {
+      "name": "send with a client_ref",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "Hi",
+        "client_ref": "0b6f2c1e-7d4a-4e1b-9c3f-5a8e2d7b6c10"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "send, client_ref of 64 characters",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "Hi",
+        "client_ref": "A-z_9A-z_9A-z_9A-z_9A-z_9A-z_9A-z_9A-z_9A-z_9A-z_9A-z_9A-z_9abcd"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "send, client_ref of one character",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "Hi",
+        "client_ref": "_"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "send, client_ref of 65 characters",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "Hi",
+        "client_ref": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"
+      },
+      "expect": "bad_request",
+      "field": "client_ref"
+    },
+    {
+      "name": "send, empty client_ref",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "Hi",
+        "client_ref": ""
+      },
+      "expect": "bad_request",
+      "field": "client_ref"
+    },
+    {
+      "name": "send, client_ref with a space",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "Hi",
+        "client_ref": "a b"
+      },
+      "expect": "bad_request",
+      "field": "client_ref"
+    },
+    {
+      "name": "send, client_ref with a dot",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "Hi",
+        "client_ref": "a.b"
+      },
+      "expect": "bad_request",
+      "field": "client_ref"
+    },
+    {
+      "name": "send, client_ref not ASCII",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "Hi",
+        "client_ref": "r\u00e9f"
+      },
+      "expect": "bad_request",
+      "field": "client_ref"
+    },
+    {
+      "name": "send, client_ref a number",
+      "method": "sms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ],
+        "text": "Hi",
+        "client_ref": 42
+      },
+      "expect": "bad_request",
+      "field": "client_ref"
+    },
+    {
+      "name": "send status",
+      "method": "sms.status",
+      "params": {
+        "send_id": 3
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "send status by client_ref",
+      "method": "sms.status",
+      "params": {
+        "client_ref": "0b6f2c1e-7d4a-4e1b-9c3f-5a8e2d7b6c10"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "send status by both",
+      "method": "sms.status",
+      "params": {
+        "send_id": 3,
+        "client_ref": "0b6f2c1e-7d4a-4e1b-9c3f-5a8e2d7b6c10"
+      },
+      "expect": "bad_request",
+      "field": "client_ref"
+    },
+    {
+      "name": "send status by neither",
+      "method": "sms.status",
+      "params": {},
+      "expect": "bad_request",
+      "field": "send_id"
+    },
+    {
+      "name": "send status, malformed client_ref",
+      "method": "sms.status",
+      "params": {
+        "client_ref": "a/b"
+      },
+      "expect": "bad_request",
+      "field": "client_ref"
+    },
+    {
+      "name": "send status, send_id 0",
+      "method": "sms.status",
+      "params": {
+        "send_id": 0
+      },
+      "expect": "bad_request",
+      "field": "send_id"
+    },
+    {
+      "name": "MMS parts",
+      "method": "mms.parts",
+      "params": {
+        "id": 77
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "MMS part data",
+      "method": "mms.part_data",
+      "params": {
+        "part_id": 301
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "MMS part data, negative id",
+      "method": "mms.part_data",
+      "params": {
+        "part_id": -1
+      },
+      "expect": "bad_request",
+      "field": "part_id"
+    },
+    {
+      "name": "MMS send (not in this version)",
+      "method": "mms.send",
+      "params": {
+        "recipients": [
+          "+15555215554"
+        ]
+      },
+      "expect": "not_implemented"
+    },
+    {
+      "name": "subscribe",
+      "method": "subscribe",
+      "params": {
+        "events": [
+          "message.received",
+          "messages.changed"
+        ]
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "subscribe to nothing",
+      "method": "subscribe",
+      "params": {
+        "events": []
+      },
+      "expect": "bad_request",
+      "field": "events"
+    },
+    {
+      "name": "subscribe to an unknown event",
+      "method": "subscribe",
+      "params": {
+        "events": [
+          "sms.sent"
+        ]
+      },
+      "expect": "bad_request",
+      "field": "events"
+    },
+    {
+      "name": "unsubscribe from all",
+      "method": "unsubscribe",
+      "params": {},
+      "expect": "ok"
+    },
+    {
+      "name": "export everything",
+      "method": "backup.export",
+      "params": {},
+      "expect": "ok"
+    },
+    {
+      "name": "export one thread without MMS data",
+      "method": "backup.export",
+      "params": {
+        "thread_id": 5,
+        "include_mms_data": false
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "cancel an export",
+      "method": "backup.cancel",
+      "params": {
+        "export_id": 1
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "export with a window",
+      "method": "backup.export",
+      "params": {
+        "window": 8
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "export with the smallest window",
+      "method": "backup.export",
+      "params": {
+        "window": 1
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "export with the largest window",
+      "method": "backup.export",
+      "params": {
+        "window": 64
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "export with window 0",
+      "method": "backup.export",
+      "params": {
+        "window": 0
+      },
+      "expect": "bad_request",
+      "field": "window"
+    },
+    {
+      "name": "export with window 65",
+      "method": "backup.export",
+      "params": {
+        "window": 65
+      },
+      "expect": "bad_request",
+      "field": "window"
+    },
+    {
+      "name": "export with a string window",
+      "method": "backup.export",
+      "params": {
+        "window": "8"
+      },
+      "expect": "bad_request",
+      "field": "window"
+    },
+    {
+      "name": "ack",
+      "method": "backup.ack",
+      "params": {
+        "export_id": 1,
+        "seq": 0
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "ack a later seq",
+      "method": "backup.ack",
+      "params": {
+        "export_id": 1,
+        "seq": 41
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "ack without seq",
+      "method": "backup.ack",
+      "params": {
+        "export_id": 1
+      },
+      "expect": "bad_request",
+      "field": "seq"
+    },
+    {
+      "name": "ack with a negative seq",
+      "method": "backup.ack",
+      "params": {
+        "export_id": 1,
+        "seq": -1
+      },
+      "expect": "bad_request",
+      "field": "seq"
+    },
+    {
+      "name": "ack with a fractional seq",
+      "method": "backup.ack",
+      "params": {
+        "export_id": 1,
+        "seq": 1.5
+      },
+      "expect": "bad_request",
+      "field": "seq"
+    },
+    {
+      "name": "ack without export_id",
+      "method": "backup.ack",
+      "params": {
+        "seq": 0
+      },
+      "expect": "bad_request",
+      "field": "export_id"
+    },
+    {
+      "name": "ack with export_id 0",
+      "method": "backup.ack",
+      "params": {
+        "export_id": 0,
+        "seq": 0
+      },
+      "expect": "bad_request",
+      "field": "export_id"
+    },
+    {
+      "name": "restore begin",
+      "method": "backup.restore.begin",
+      "params": {
+        "sms_count": 1200,
+        "source": "backup-2026-11-26.jsonl"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "restore begin, no count",
+      "method": "backup.restore.begin",
+      "params": {},
+      "expect": "bad_request",
+      "field": "sms_count"
+    },
+    {
+      "name": "restore begin, too many",
+      "method": "backup.restore.begin",
+      "params": {
+        "sms_count": 1000001
+      },
+      "expect": "bad_request",
+      "field": "sms_count"
+    },
+    {
+      "name": "restore chunk",
+      "method": "backup.restore.chunk",
+      "params": {
+        "restore_id": 1,
+        "items": [
+          {
+            "kind": "sms",
+            "address": "+15555215554",
+            "date": 1764150000000,
+            "box": "inbox",
+            "body": "Hi"
+          }
+        ]
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "restore chunk, no items",
+      "method": "backup.restore.chunk",
+      "params": {
+        "restore_id": 1,
+        "items": []
+      },
+      "expect": "bad_request",
+      "field": "items"
+    },
+    {
+      "name": "restore chunk, 501 items",
+      "method": "backup.restore.chunk",
+      "params": {
+        "restore_id": 1,
+        "items": [
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {}
+        ]
+      },
+      "expect": "bad_request",
+      "field": "items"
+    },
+    {
+      "name": "restore end",
+      "method": "backup.restore.end",
+      "params": {
+        "restore_id": 1
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "an unknown method",
+      "method": "contacts.edit",
+      "params": {},
+      "expect": "unknown_method"
+    }
+  ]
+}

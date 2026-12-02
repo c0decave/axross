@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 from core import tags as T  # noqa: E402
 from core.local_fs import LocalFS  # noqa: E402
 
+from tests.bg_wait import wait_background  # noqa: E402
 APP = QApplication.instance() or QApplication([])
 
 
@@ -54,6 +55,7 @@ def test_happy_a_renamed_file_keeps_its_tags(tmp_path, store):
     dlg._find_edit.setText("report")
     dlg._replace_edit.setText("summary")
     dlg._apply()
+    wait_background()  # (it runs in the background since N5-H1)
     assert (folder / "summary.txt").exists()
     assert store.tags_of(fs.name, str(folder / "summary.txt")) == ["review"]
     assert store.tags_of(fs.name, str(folder / "report.txt")) == []
@@ -78,6 +80,7 @@ def test_edge_a_chain_of_renames_keeps_each_files_own_tags(tmp_path, store):
     dlg._replace_edit.setText("xx")
     assert dict(dlg._compute_new_names()) == {"x": "xx", "xx": "xxx"}
     dlg._apply()
+    wait_background()  # (it runs in the background since N5-H1)
     assert (folder / "xx").read_text() == "x" and (folder / "xxx").read_text() == "xx"
     assert store.tags_of(fs.name, str(folder / "xx")) == ["one"]
     assert store.tags_of(fs.name, str(folder / "xxx")) == ["two"]

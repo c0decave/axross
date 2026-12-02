@@ -133,6 +133,17 @@ class _SnapshotWorker(QObject):
             self.done.emit(None, str(exc))
 
 
+#: Snapshot threads that run, with their worker: they live until they end,
+#: whatever happens to the dialog that started them.
+_RUNNING: dict[QThread, "_SnapshotWorker"] = {}
+
+
+def _keep_until_finished(thread: QThread, worker: "_SnapshotWorker") -> None:
+    _RUNNING[thread] = worker
+    thread.finished.connect(thread.deleteLater)
+    thread.destroyed.connect(lambda _obj=None, t=thread: _RUNNING.pop(t, None))
+
+
 class DiskUsageDialog(QDialog):
     """Capacity table over all open connections."""
 
@@ -190,11 +201,20 @@ class DiskUsageDialog(QDialog):
         self._refresh_btn.setEnabled(False)
         self._status.setText(tr("measuring…"))
 
-        self._thread = QThread(self)
+        # Not a child of the dialog, and it ends with the snapshot by itself.
+        # deleteLater() releases the dialog's Python side at once (PyQt6): a
+        # dialog still open then - exec() returned early, as in the menu walk
+        # of tests/test_dialogs_fit_small_screen - lost its reject() and
+        # _on_snapshot(), the thread's event loop never quit, and the deferred
+        # delete destroyed the running child thread: "QThread: Destroyed while
+        # thread is still running", an abort in the next nested event loop.
+        self._thread = QThread()
         self._worker = _SnapshotWorker(self._backends, self._snapshot_fn)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.done.connect(self._on_snapshot)
+        self._worker.done.connect(self._thread.quit, Qt.ConnectionType.DirectConnection)
+        _keep_until_finished(self._thread, self._worker)
         self._thread.start()
 
     def _on_snapshot(self, snap: DashboardSnapshot | None, error: str) -> None:

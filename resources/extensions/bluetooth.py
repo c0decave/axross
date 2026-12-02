@@ -101,6 +101,28 @@ def seen_text(last_seen: float | None, now: float | None = None) -> str:
     return tr("{n} h ago").format(n=int(age // 3600))
 
 
+#: Service classes of a phone's messages: MAP's server (MAS) and Phone Book
+#: Access's (PSE).
+_MESSAGE_UUIDS = frozenset({"00001132-0000-1000-8000-00805f9b34fb",
+                            "0000112f-0000-1000-8000-00805f9b34fb"})
+
+
+def _has_messages_window() -> bool:
+    """Whether the Messages window is there (axross-amp ships the panel without it)."""
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec("ui.messages_window") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def is_phone(device: BT.Device) -> bool:
+    """Whether *device* is a phone the Messages window can read: it says it
+    is one, or it offers Message Access / Phone Book Access."""
+    return device.kind == "Phone" or bool(_MESSAGE_UUIDS & {str(u).lower() for u in device.uuids})
+
+
 def make_client(source: str = "bluez") -> BT.BluezClient:
     """The client of *source*: "bluez" (the system bus) or a Bumble
     transport name of a stick used directly ("usb:0"; core.bluetooth_direct).
@@ -433,9 +455,16 @@ class BluetoothPanel(QWidget):
                                        "automatically, test the connection, a test sound and "
                                        "the microphone of a headset."))
         self.test_button.clicked.connect(lambda: self.open_details(tab="connection"))
+        # A paired phone's SMS and contacts (MAP / PBAP): the Messages window.
+        self.messages_button = QPushButton(tr("Messages…"))
+        self.messages_button.setToolTip(tr("The phone's SMS and contacts over Bluetooth (Message "
+                                           "Access and Phone Book Access) in the Messages window"))
+        self.messages_button.clicked.connect(lambda: self.open_messages())
+        # axross-amp ships this panel without the Messages window.
+        self.messages_button.setVisible(_has_messages_window())
         for button in (self.pair_button, self.trust_button, self.connect_button,
                        self.disconnect_button, self.remove_button, self.output_button,
-                       self.details_button, self.test_button):
+                       self.details_button, self.test_button, self.messages_button):
             row.addWidget(button)
         row.addStretch(1)
         controls.addLayout(row)
@@ -723,6 +752,7 @@ class BluetoothPanel(QWidget):
         self.remove_button.setEnabled(idle)
         self.details_button.setEnabled(device is not None)
         self.test_button.setEnabled(device is not None)
+        self.messages_button.setEnabled(device is not None and device.paired and is_phone(device))
         waiting = self._waiter is not None and self._waiter.running
         self.output_button.setEnabled(idle and powered and not waiting
                                       and self._output_after_connect is None
@@ -835,6 +865,18 @@ class BluetoothPanel(QWidget):
         def closed(_result: int) -> None:
             self._details.pop(path, None)
         return closed
+
+    def open_messages(self):
+        """The selected phone's Messages window (ui.messages_window)."""
+        device = self.selected_device()
+        if device is None:
+            return None
+        try:
+            from ui.messages_window import open_for_bluetooth
+        except ImportError:  # a program exported without it (axross-amp)
+            return None
+
+        return open_for_bluetooth(device.address, device.display_name, device.path, self.window())
 
     def open_add_device(self):
         """The Add Device dialog (one at a time; a second call raises it)."""

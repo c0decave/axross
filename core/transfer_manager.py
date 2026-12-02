@@ -8,6 +8,7 @@ import os
 import stat as stat_module
 import threading
 import time
+import weakref
 from collections import OrderedDict
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -465,6 +466,34 @@ def _should_use_temp_file(backend: FileBackend) -> bool:
     return False
 
 
+#: Worker threads of managers that went without shutdown(), with their
+#: workers: kept until they end (_orphan_pool).
+_ORPHANED: list[tuple[TransferWorker, QThread]] = []
+
+
+def _orphan_pool(pool: list) -> None:
+    """Keep *pool*'s threads (their manager is being collected) until they
+    end, and tell their workers to stop. Called by the garbage collector,
+    on whatever thread runs it: only what may be called from any thread -
+    the workers' stop() and QThread.quit()/isFinished(), no parent changes."""
+    _ORPHANED[:] = [(w, t) for w, t in _ORPHANED if not _finished(t)]
+    for worker, thread in pool:
+        try:
+            worker.stop()
+            thread.quit()
+        except RuntimeError:  # the C++ side already gone
+            continue
+        if not _finished(thread):
+            _ORPHANED.append((worker, thread))
+
+
+def _finished(thread: QThread) -> bool:
+    try:
+        return thread.isFinished() or not thread.isRunning()
+    except RuntimeError:  # deleted
+        return True
+
+
 class TransferManager(QObject):
     """Manages file transfers between backends.
 
@@ -554,6 +583,15 @@ class TransferManager(QObject):
         self._pool: list[tuple[TransferWorker, QThread]] = []
         self._worker, self._thread = self._add_worker()
         self._ensure_workers(max_parallel)
+        # A manager that goes without shutdown() - its window destroyed
+        # without a close, its Python side collected - took its running
+        # worker threads with it, and Qt aborts the whole process for a
+        # QThread destroyed while it runs (a pytest worker died so in a test
+        # that only waited for a child process: an earlier test's window was
+        # collected meanwhile). The pool is handed over instead (see
+        # _orphan_pool); not at exit, where Qt is gone.
+        self._orphaned = weakref.finalize(self, _orphan_pool, self._pool)
+        self._orphaned.atexit = False
 
     def _add_worker(self) -> tuple[TransferWorker, QThread]:
         worker = TransferWorker(scheduler=self._scheduler, index=len(self._pool))

@@ -258,19 +258,40 @@ def test_sad_key_auth_needs_an_existing_key_file(dialog, tmp_path):
 
 
 # -------------------------------------------------------------------- e2e
-def test_happy_e2e_an_mtp_connection_is_saved_through_the_window(dialog):
+@pytest.mark.parametrize("keyring_delay", [0.0, 0.4], ids=["quick", "slow-keyring"])
+def test_happy_e2e_an_mtp_connection_is_saved_through_the_window(dialog, keyring_delay):
     """Typed and clicked like a user: protocol MTP, a name, a device label,
-    Save - the profile is in the profile store."""
+    Save - the profile is in the profile store. The save runs on the keyring
+    worker (ui.background_task.keyring_task) and is answered in place only
+    within KEYRING_WAIT_MS; past it - the first keyring use of a process
+    imports the keyring, slow under load - "Profile saved." comes later, and
+    the check right after the click saw nothing (it failed now and then in
+    the full run). So it waits for the save, inside the patch."""
+    from tests.bg_wait import wait_background
+    from ui import background_task as BT
+
     pick, warnings, dlg = dialog
     pick("mtp")
     dlg._profile_name.clear()
-    QTest.keyClicks(dlg._profile_name, "phone")
+    name = f"phone-{int(keyring_delay * 1000)}"  # (one per run: a stored name asks "Replace?")
+    QTest.keyClicks(dlg._profile_name, name)
     QTest.keyClicks(dlg._host, "pixel9")
-    with mock.patch.object(QMessageBox, "information") as saved:
+    real_add = dlg._profile_manager.add
+
+    def slow_add(*args, **kwargs):
+        import time
+
+        time.sleep(keyring_delay)  # (past KEYRING_WAIT_MS: the save goes on in the background)
+        return real_add(*args, **kwargs)
+
+    assert keyring_delay == 0 or keyring_delay * 1000 > BT.KEYRING_WAIT_MS
+    with mock.patch.object(QMessageBox, "information") as saved, \
+            mock.patch.object(dlg._profile_manager, "add", side_effect=slow_add):
         QTest.mouseClick(dlg._btn_save_profile, Qt.MouseButton.LeftButton)
+        assert wait_background()
     assert warnings == []
     saved.assert_called_once()
-    stored = dlg._profile_manager.get("phone")
+    stored = dlg._profile_manager.get(name)
     assert stored is not None and (stored.protocol, stored.host) == ("mtp", "pixel9")
 
 

@@ -61,8 +61,10 @@ MAIN_PLAIN = [
 ]
 TOOLS_PLAIN = [
     "agent", "analysis", "terminal", "find-files", "scripts", "console", "tag", "trash",
-    "media-player", "audio-settings", "treemap", "drives", "settings", "features",
+    "media-player", "audio-settings", "treemap", "drives", "android", "settings", "features",
 ]
+#: The command palette's button comes after Features (ui.main_window._add_findability_buttons).
+TOOLS_PLAIN.append("command-palette")
 PLAIN = {"axMainToolbar": MAIN_PLAIN, "axToolsToolbar": TOOLS_PLAIN}
 
 #: The grouped default, derived by hand from what each button does.
@@ -71,10 +73,11 @@ GROUPS = {
     "panes": ["shell", "split-h", "split-v", "close-pane", "toggle-layout", "equalize",
               "extract-pane", "terminal"],
     "files": ["copy-right", "move-right", "refresh", "duplicates", "find-index", "compare",
-              "disk-usage", "metadata", "pack", "find-files", "tag", "trash"],
+              "disk-usage", "metadata", "pack", "find-files", "tag", "trash",
+              "command-palette"],
     "media": ["thumbnails", "media-view", "media-player", "audio-settings"],
     "llm": ["agent", "analysis"],
-    "system": ["scripts", "console", "drives", "settings", "features"],
+    "system": ["scripts", "console", "drives", "android", "settings", "features"],
     "extensions": ["extensions", "treemap"],
 }
 MAIN_GROUPED = (GROUPS["connections"] + [SEP] + GROUPS["panes"] + [SEP] + GROUPS["files"])
@@ -520,7 +523,8 @@ def test_happy_e2e_drag_inside_a_group_and_the_next_start_keeps_it(stores) -> No
     _drag(tools, "features", "scripts")
     assert _raw(tools)[_raw(tools).index("features") + 1] == "scripts"
     stored = _session(stores)[TC.GROUP_ORDER_KEY]
-    assert stored == {"system": ["features", "scripts", "console", "drives", "settings"]}
+    assert stored == {"system": ["features", "scripts", "console", "drives", "android",
+                                 "settings"]}
     assert TO.ORDER_KEY not in _session(stores) or not _session(stores)[TO.ORDER_KEY]
     stores.close_windows()
     again = _open(stores)

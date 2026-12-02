@@ -325,12 +325,23 @@ class _LLMProfilesForm:
             self.model_combo.clear()
             self.model_combo.setEditText(p.model)
             self.key_edit.setText(self._new_keys.get(id(p), ""))
-            stored = id(p) in self._origin and bool(LP.get_api_key(self._origin[id(p)]))
-            self.key_edit.setPlaceholderText(
-                tr("stored in the keyring – type to replace")
-                if stored
-                else tr("none (most local servers need none)")
-            )
+            # Whether a key is stored: asked of the keyring on its worker (the
+            # read ran on the GUI thread at every selection)
+            self.key_edit.setPlaceholderText(tr("none (most local servers need none)"))
+            if id(p) in self._origin:
+                from ui import background_task
+
+                origin, shown = self._origin[id(p)], p
+
+                def placeholder(stored: bool) -> None:
+                    if stored and self._current is shown:
+                        self.key_edit.setPlaceholderText(
+                            tr("stored in the keyring – type to replace"))
+
+                background_task.keyring_task(
+                    self, lambda: bool(LP.get_api_key(origin)), placeholder,
+                    text=tr("Reading the API key (the keyring may ask to be unlocked)…"),
+                    title=tr("LLM Profiles"))
             self.temperature_spin.setValue(p.temperature)
             self.timeout_spin.setValue(int(p.timeout))
             self.max_tokens_spin.setValue(p.max_output_tokens)
@@ -454,9 +465,7 @@ class _LLMProfilesForm:
         self._store_form()
         profile = LP.LLMProfile(**{**self._current.__dict__})
         origin = self._origin.get(id(self._current))
-        key = self._new_keys.get(id(self._current)) or (
-            LP.get_api_key(origin) if origin is not None else ""
-        )
+        typed_key = self._new_keys.get(id(self._current))
         self._fetch_token += 1
         token = self._fetch_token
         self.status_label.setText(tr("Asking the server for its models…"))
@@ -469,6 +478,12 @@ class _LLMProfilesForm:
             from core.agent import AgentError, model_inventory
 
             try:
+                # (the stored key read on the keyring worker - in order with a
+                # save queued before - never on the GUI thread)
+                from ui import background_task
+
+                key = typed_key or (background_task.keyring_call(lambda: LP.get_api_key(origin))
+                                    if origin is not None else "")
                 done(token, model_inventory(profile, key), "")
             except AgentError as exc:
                 done(token, None, tr("Listing models failed: {error}").format(error=str(exc)))
@@ -594,33 +609,53 @@ class _LLMProfilesForm:
                 self, tr("LLM Profiles"), tr("The profiles could not be saved:") + f"\n{exc}"
             )
             return False
+        # The keys move on the keyring worker, in order (never on the GUI
+        # thread: a locked keyring held the window); a key not stored is said.
         # Read every key that moves before any entry is touched: two profiles
         # may swap names.
-        keys: dict[int, str] = {}
-        for p in self._settings.profiles:
-            origin = self._origin.get(id(p))
-            typed = self._new_keys.get(id(p))
-            if typed:
-                keys[id(p)] = typed
-            elif origin is not None and origin != p.name:
-                keys[id(p)] = LP.get_api_key(origin)
+        profiles = [(id(p), p.name, self._origin.get(id(p)), self._new_keys.get(id(p)))
+                    for p in self._settings.profiles]
         stale = set(self._deleted) | {
-            self._origin[id(p)]
-            for p in self._settings.profiles
-            if id(p) in self._origin and self._origin[id(p)] != p.name
+            origin for _pid, name, origin, _typed in profiles
+            if origin is not None and origin != name
         }
-        for name in stale:
-            LP.delete_api_key(name)
-        for p in self._settings.profiles:
-            key = keys.get(id(p))
-            if key and not LP.store_api_key(p.name, key):
+
+        from ui import api_keys
+
+        def move_keys() -> list[str]:
+            try:
+                keys: dict[int, str] = {}
+                for pid, name, origin, typed in profiles:
+                    if typed:
+                        keys[pid] = typed
+                    elif origin is not None and origin != name:
+                        keys[pid] = LP.get_api_key(origin)
+                for name in stale:
+                    LP.delete_api_key(name)
+                return [name for pid, name, _origin, _typed in profiles
+                        if keys.get(pid) and not LP.store_api_key(name, keys[pid])]
+            finally:
+                # The keys the docks kept are read anew (after these writes:
+                # the keyring worker runs in order).
+                api_keys.forget()
+
+        def said(not_stored: list[str]) -> None:
+            for name in not_stored:
                 QMessageBox.warning(
                     self,
                     tr("LLM Profiles"),
                     tr("The API key of {name} could not be stored: no usable keyring.").format(
-                        name=p.name
+                        name=name
                     ),
                 )
+
+        from ui import background_task
+
+        api_keys.forget()
+        background_task.keyring_task(
+            self, move_keys, said, write=True,
+            failed=lambda exc: said([name for _pid, name, _o, _t in profiles]),
+            text=tr("Saving the API keys in the keyring…"), title=tr("LLM Profiles"))
         self._origin = {id(p): p.name for p in self._settings.profiles}
         self._deleted.clear()
         self._new_keys.clear()

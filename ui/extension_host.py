@@ -530,6 +530,29 @@ class ExtensionHost(QObject):
     def loaded_ids(self) -> list[str]:
         return list(self._loaded)
 
+    def actions(self, ext_id: str) -> list[QAction]:
+        """The menu entries the loaded extension *ext_id* registered (its
+        own and its panels' show/hide entries); [] when it is not loaded."""
+        entry = self._loaded.get(ext_id)
+        if entry is None:
+            return []
+        api = entry[1]
+        return [a for a in api._reg.actions
+                if a is not api._pause_action and not sip.isdeleted(a)]
+
+    def context_action(self, ext_id: str, label: str):
+        """``(api, callback)`` of the right-click entry *label* the loaded
+        extension *ext_id* registered (the pane's double-click calls the
+        media player's "Play in Media Player"), or None."""
+        entry = self._loaded.get(ext_id)
+        if entry is None:
+            return None
+        api = entry[1]
+        for registered, callback, _applies, _suffixes, _icon in api._reg.context:
+            if registered == label:
+                return api, callback
+        return None
+
     def is_live(self, api: ExtensionAPI) -> bool:
         """*api*'s extension is loaded, and not reloaded since: a callback
         to it may run. Every call into an extension that comes later than

@@ -332,22 +332,31 @@ class TerminalRegressionTests(unittest.TestCase):
         finally:
             session.close()
 
+    @staticmethod
+    def _reaped_soon(pid: int, timeout: float = 10.0) -> bool:
+        """The child is reaped - by close()'s reaper thread - within
+        *timeout*: never left <defunct>. (No waitpid here: that would reap
+        it in the reaper's place.)"""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if not os.path.exists(f"/proc/{pid}"):
+                return True
+            time.sleep(0.02)
+        return not os.path.exists(f"/proc/{pid}")
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "needs /proc")
     def test_close_reaps_child_process_and_does_not_leave_zombie(self) -> None:
         # happy path: a real shell session, properly cleaned up. Pre-fix
         # close() called waitpid(WNOHANG) once — if SIGTERM had not yet
         # been processed, the child stayed <defunct> until the worker
-        # exited. We now block briefly and escalate to SIGKILL so the
-        # child is reaped before close() returns.
+        # exited. A reaper thread now waits for it (off the GUI thread,
+        # release review P2-M1) and escalates to SIGKILL if need be.
         session = LocalTerminalSession()
         session.start()
         pid = session._pid
         self.assertIsNotNone(pid)
         session.close()
-        # After close, the pid should be fully reaped — no zombie.
-        # waitpid(pid, WNOHANG) on a reaped child raises ChildProcessError;
-        # if the child is still a zombie, it would return (pid, status).
-        with self.assertRaises(ChildProcessError):
-            os.waitpid(pid, os.WNOHANG)
+        self.assertTrue(self._reaped_soon(pid), f"shell {pid} left behind")
 
     def test_close_is_idempotent_when_called_twice(self) -> None:
         # edge: close() may be called from finally-blocks and explicit
@@ -382,11 +391,15 @@ class TerminalRegressionTests(unittest.TestCase):
         t0 = time.monotonic()
         session.close()
         elapsed = time.monotonic() - t0
-        # The grace window is 0.5s; with SIGKILL escalation the call
-        # should return well under 2s even on a heavily loaded CI box.
-        self.assertLess(elapsed, 2.0)
-        with self.assertRaises(ChildProcessError):
-            os.waitpid(pid, os.WNOHANG)
+        # The waiting and the escalation run on a reaper thread: close()
+        # returns at once (it slept 0.5 s on the GUI thread, P2-M1).
+        self.assertLess(elapsed, 0.5)
+        if os.path.isdir("/proc/self"):
+            self.assertTrue(self._reaped_soon(pid), f"child {pid} left behind")
+        else:
+            time.sleep(4.0)
+            with self.assertRaises(ChildProcessError):
+                os.waitpid(pid, os.WNOHANG)
 
     def test_close_without_start_is_safe(self) -> None:
         # sad: close() before start() — no fds, no child — must not
@@ -652,7 +665,10 @@ class ProfileRegressionTests(unittest.TestCase):
                 mgr.add(ConnectionProfile(name="a", host="h"))
                 # Force save() to hit a simulated chmod/rename failure.
                 with mock.patch("core.profiles.os.replace", side_effect=OSError("disk full")):
-                    mgr.save()  # no raise
+                    # (not reported: a main window an earlier test left listening
+                    # opened its "Not saved" box for the rest of the worker)
+                    result = mgr.save(report_failure=False)  # no raise
+                assert not result
 
 
 class ConnectionManagerRegressionTests(unittest.TestCase):
@@ -1300,7 +1316,9 @@ class TextEditorRegressionTests(unittest.TestCase):
 
             dialog = TextEditorDialog(fs, path)
             dialog._editor.setPlainText("updated")
-            dialog._save_file()
+            from tests.bg_wait import saved
+
+            saved(dialog)  # (checked and written in the background)
 
             self.assertEqual(Path(path).read_text(encoding="utf-8"), "updated")
             leftovers = list(Path(tmpdir).glob(".note.txt.edit-*.tmp"))
@@ -1359,7 +1377,9 @@ class TextEditorRegressionTests(unittest.TestCase):
                 return original_rename(src, dst)
 
             with mock.patch.object(fs, "rename", side_effect=flaky_rename):
-                dialog._save_file()
+                from tests.bg_wait import saved
+
+                saved(dialog)  # (checked and written in the background)
             self.assertEqual(
                 Path(path).read_text(encoding="utf-8"),
                 "new-content",
@@ -1387,9 +1407,23 @@ class ConnectionDialogRegressionTests(unittest.TestCase):
         def _get_password(name: str) -> str | None:
             return password_store.get(name)
 
+        from core.credentials import proxy_entry
+
         def _store_password(name: str, value: str) -> bool:
+            # (the save writes every secret by its keyring entry: the proxy
+            # password's is proxy_entry(name))
+            for profile_name in ("old", "new"):
+                if name == proxy_entry(profile_name):
+                    proxy_store[profile_name] = value
+                    return True
             password_store[name] = value
             return True
+
+        def _read_entry_strict(name: str) -> str | None:
+            for profile_name in ("old", "new"):
+                if name == proxy_entry(profile_name):
+                    return proxy_store.get(profile_name)
+            return password_store.get(name)
 
         def _delete_password(name: str) -> bool:
             password_store.pop(name, None)
@@ -1412,6 +1446,7 @@ class ConnectionDialogRegressionTests(unittest.TestCase):
                 mock.patch("core.profiles.PROFILES_FILE", Path(tmpdir) / "profiles.json"),
                 mock.patch("core.profiles.get_password", side_effect=_get_password),
                 mock.patch("core.profiles.store_password", side_effect=_store_password),
+                mock.patch("core.profiles.read_entry_strict", side_effect=_read_entry_strict),
                 mock.patch("core.profiles.delete_password", side_effect=_delete_password),
                 mock.patch("core.profiles.get_proxy_password", side_effect=_get_proxy_password),
                 mock.patch("core.profiles.store_proxy_password", side_effect=_store_proxy_password),
@@ -1437,6 +1472,9 @@ class ConnectionDialogRegressionTests(unittest.TestCase):
                 dialog = ConnectionDialog(manager, profile=old_profile)
                 dialog._profile_name.setText("new")
                 dialog._save_profile()
+                from tests.bg_wait import wait_background
+
+                self.assertTrue(wait_background())  # (saved on the keyring worker)
 
                 self.assertIsNone(manager.get("old"))
                 self.assertIsNotNone(manager.get("new"))

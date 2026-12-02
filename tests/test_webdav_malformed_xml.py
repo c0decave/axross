@@ -17,6 +17,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+pytest.importorskip("requests")   # (the webdav extra: not in every system)
+
 from core import webdav_client as W  # noqa: E402
 
 GOOD = (

@@ -655,7 +655,9 @@ class AnalysisDock(QDockWidget):
                 )
             )
             return
-        request = self._llm_request(ask=True)
+        self._llm_request(ask=True, then=lambda request: self._enqueue_with(targets, request))
+
+    def _enqueue_with(self, targets: list[Target], request) -> None:
         if request is None:  # declined, or no profile: the offer stays as it was
             if self._offer is not None:
                 self.body.setHtml(f"<p>{_esc(self._offer_label)}</p>")
@@ -749,8 +751,12 @@ class AnalysisDock(QDockWidget):
     def analyse_with_llm(self) -> None:
         if self._target is None:
             return
-        request = self._llm_request(ask=True)
-        if request is None:
+        target = self._target
+        self._llm_request(ask=True, then=lambda request: self._analyse_with(request, target))
+
+    def _analyse_with(self, request, target: Target) -> None:
+        # (another file chosen while the key was read: that one was not asked about)
+        if request is None or self._target is not target:
             return
         self._token += 1
         token = self._latest_llm = self._token
@@ -762,20 +768,26 @@ class AnalysisDock(QDockWidget):
             token, self._target, False, request, front=True, options=self._options()
         )
 
-    def _llm_request(self, *, ask: bool) -> dict | None:
-        """The worker request for the active profile, with its key from the keyring.
+    def _llm_request(self, *, ask: bool, then) -> None:
+        """*then(request)* with the worker request for the active profile and
+        its key from the keyring (read on the keyring worker and kept after:
+        ui.api_keys - it was read on the GUI thread at every send);
+        *then(None)* at once when there is none (declined, no profile). A
+        Cancel of a slow keyring read calls nothing.
 
         Asks first when the profile sends files to a remote host it has no
         consent for; consent is for that host only.
         """
         profile = self._profile
         if profile is None:
-            return None
+            then(None)
+            return
         if ask and profile.needs_consent():
             host = profile.host() or profile.resolved_endpoint()
             go, remember = self._confirm_remote(profile, host)
             if not go:
-                return None
+                then(None)
+                return
             if remember:
                 settings = self._load_settings()
                 stored = settings.profile(profile.name)
@@ -789,12 +801,11 @@ class AnalysisDock(QDockWidget):
                             "Could not remember the consent for %s", profile.name, exc_info=True
                         )
                 profile.consent()
-        try:
-            key = self._key_lookup(profile.name) or ""
-        except Exception:
-            log.exception("API key lookup failed for %s", profile.name)
-            key = ""
-        return LP.worker_request(profile, key)
+        from ui import api_keys
+
+        lookup = None if self._key_lookup is LP.get_api_key else self._key_lookup
+        api_keys.with_key(self, profile.name, lambda key: then(LP.worker_request(profile, key)),
+                          lookup=lookup)
 
     # -- answers ---------------------------------------------------------------
     def _on_started(self, token: int) -> None:

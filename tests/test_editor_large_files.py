@@ -8,9 +8,10 @@ the window 27 s after it opened and every keypress 5 s: a line that long,
 not wrapped, is laid out whole again and again.
 
 Now the highlighter is detached from a text above the cap (and from one
-without a language), a tab sets its language before its text, and a file
-with a very long line opens wrapped - read-only, with a note and an Edit
-Anyway button, when the line is long enough to make typing slow.
+without a language), a tab sets its language before its text, and a very
+long line is folded into one mark (ui.editor_text) with a note and a Show
+Anyway button: shown all the same it is wrapped - and read-only, with an
+Edit Anyway button, when the line is long enough to make typing slow.
 """
 
 from __future__ import annotations
@@ -132,29 +133,45 @@ def _one_line(chars: int) -> str:
     return "[" + unit * (chars // len(unit)) + "]\n"
 
 
-def test_happy_a_long_line_opens_wrapped_and_writable(window, tmp_path):
+def test_happy_a_long_line_opens_folded_and_shown_anyway_wrapped_and_writable(window, tmp_path):
     from ui import editor_window as EW
 
     path = tmp_path / "wide.txt"
-    path.write_text(_one_line(EW.WRAP_LINE_CHARS + 1000))
+    text = _one_line(EW.WRAP_LINE_CHARS + 1000)
+    path.write_text(text)
     assert not window.wrap_action.isChecked()
     tab = window.open_file(LocalFS(), str(path))
+    APP.processEvents()
+    # (folded: one mark in the document, the line whole in what is saved)
+    assert tab.editor.document().characterCount() < 100
+    assert "\n".join(tab.blocks()) == text
+    assert not tab.read_only and not tab.long_line_note.isHidden()
+    assert "1" in tab.long_line_label.text()  # the line it is about
+    tab.show_anyway_button.click()
+    assert tab.editor.toPlainText() == text
     assert tab.editor.lineWrapMode() == QPlainTextEdit.LineWrapMode.WidgetWidth
-    assert not tab.read_only and tab.long_line_note.isHidden()
+    assert not tab.read_only and tab.long_line_note.isHidden() and not tab.is_modified()
     window._set_wrap(False)  # wrapping off for the others: this one stays wrapped
     assert tab.editor.lineWrapMode() == QPlainTextEdit.LineWrapMode.WidgetWidth
 
 
-def test_edge_a_very_long_line_opens_read_only_with_edit_anyway(window, tmp_path):
+def test_edge_a_very_long_line_shown_anyway_is_read_only_with_edit_anyway(window, tmp_path):
     from ui import editor_window as EW
 
     path = tmp_path / "huge.txt"
-    path.write_text("short\n" + _one_line(EW.READ_ONLY_LINE_CHARS + 1000))
+    text = "short\n" + _one_line(EW.READ_ONLY_LINE_CHARS + 1000)
+    path.write_text(text)
     tab = window.open_file(LocalFS(), str(path))
+    APP.processEvents()
+    assert not tab.read_only  # (folded: the other lines are edited as ever)
+    assert not tab.long_line_note.isHidden()
+    assert "2" in tab.long_line_label.text()  # the line it is about
+    assert "\n".join(tab.blocks()) == text
+    tab.show_anyway_button.click()
     assert tab.read_only
     assert tab.editor.lineWrapMode() == QPlainTextEdit.LineWrapMode.WidgetWidth
     assert not tab.long_line_note.isHidden()
-    assert "2" in tab.long_line_label.text()  # the line it is about
+    assert "2" in tab.long_line_label.text()
     tab.edit_anyway_button.click()
     assert not tab.read_only and not tab.editor.isReadOnly()
     assert tab.long_line_note.isHidden()

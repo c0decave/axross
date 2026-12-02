@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import importlib.metadata as md
+import importlib.util
 import re
 import sys
 import tomllib
@@ -102,6 +103,8 @@ def test_sad_every_unguarded_import_is_declared():
         for top, guarded in third_party_imports(path.read_text("utf-8")):
             if guarded or _distributions(top) & (BASE | EXTRA):
                 continue
+            if importlib.util.find_spec(top) is None:
+                continue        # not installed here (a system without the extra): its distribution cannot be looked up
             undeclared.setdefault(top, []).append(str(path.relative_to(ROOT)))
     assert undeclared == {}, undeclared
 

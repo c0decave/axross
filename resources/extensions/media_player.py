@@ -113,7 +113,7 @@ EXTENSION = {
     "description": "A panel that plays MP3, WAV, Ogg Vorbis, FLAC, Opus, AAC and more: playlist "
     "with drag & drop, M3U load/save and the last list restored, seeking, shuffle and repeat, "
     "volume with mute, keyboard control, tags and cover, a 10-band equalizer with presets that "
-    "folds away, and animated visualizations - spectrum, mirrored, radial, line and polar "
+    "folds away, and animated visualizations – spectrum, mirrored, radial, line and polar "
     "spectrum, waterfall, oscilloscope, stereo scope, VU meter, starfield - a click switches "
     "between, in colour schemes (or your own colours) with bar count, smoothing, peak fall and "
     "frame rate, fullscreen like a screensaver or detached into a window of any size; the "

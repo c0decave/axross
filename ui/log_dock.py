@@ -13,6 +13,7 @@ import threading
 import weakref
 from collections import deque
 
+from PyQt6 import sip
 from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import (
@@ -85,6 +86,14 @@ class _LogSignalBridge(QObject):
         return records, dropped
 
 
+def _detach_handler(handler: logging.Handler) -> None:
+    """Take *handler* off the root logger and close it (any thread)."""
+    root = logging.getLogger()
+    if handler in root.handlers:
+        root.removeHandler(handler)
+    handler.close()
+
+
 class _QtLogHandler(logging.Handler):
     """Logging handler that emits records via a Qt signal."""
 
@@ -97,8 +106,10 @@ class _QtLogHandler(logging.Handler):
         if self._closed:
             return
         bridge = self._bridge_ref()
-        if bridge is None:
-            self._closed = True
+        # (only a Qt object can be deleted under its wrapper: sip.isdeleted()
+        # raised TypeError for any other bridge, out of the logging call)
+        if bridge is None or (isinstance(bridge, sip.simplewrapper) and sip.isdeleted(bridge)):
+            self._closed = True  # (its dock deleted without shutdown())
             return
         try:
             msg = self.format(record)
@@ -271,7 +282,13 @@ class LogDock(QDockWidget):
         from core import log_config
 
         log_config.attach_filters(self._handler)  # a burst of one record: one line
-        self.destroyed.connect(lambda _obj=None: self.shutdown())
+        # The dock collected without shutdown(): its handler leaves the root
+        # logger. A finalizer over the handler, not a Python slot on the
+        # dock's own destroyed signal (that called self.shutdown() inside
+        # the deletion); a dock whose C++ side is deleted first
+        # has a handler that closes itself (_QtLogHandler.emit).
+        self._finalizer = weakref.finalize(self, _detach_handler, self._handler)
+        self._finalizer.atexit = False
 
         # Attach to root logger to capture all messages
         root = logging.getLogger()

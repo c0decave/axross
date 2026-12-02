@@ -1018,7 +1018,9 @@ class TransferWorker(QObject):
             and not job.resume
             and not job.temp_path
             and not job.verify_checksum
-            and job.use_temp_file
+            # A backend whose writes do not stream (no temp-file route) but
+            # whose batch writes temp names and renames them (ADB) counts.
+            and (job.use_temp_file or getattr(target, "batch_uploads_atomic", False))
             and job.source_mtime
             and copy_mode(job.source_mode) is not None
             and job.status is TransferStatus.PENDING

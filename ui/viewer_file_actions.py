@@ -24,12 +24,15 @@ import logging
 from collections.abc import Callable
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QMimeData, QObject, QPoint, Qt, QUrl
+from PyQt6.QtCore import QEvent, QObject, QPoint, Qt
 from PyQt6.QtGui import QDrag
 from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 from core.i18n import tr
 
 log = logging.getLogger("ui.viewer_file_actions")
+
+#: A delete or move to the trash from a viewer, at most (s).
+DELETE_TIMEOUT_S = 120.0
 
 
 def owning_pane(widget: QWidget | None):
@@ -65,13 +68,18 @@ def start_file_drag(source: QWidget, backend, path: str, pane) -> Qt.DropAction:
     pane = live_pane(pane)
     if pane is None:
         return Qt.DropAction.IgnoreAction
-    from core.local_fs import LocalFS
     from ui.file_pane import TRANSFER_MIME_TYPE, drag_pixmap
+    from ui.remote_drag import drag_mime
 
-    mime = QMimeData()
+    # A remote file reaches another program as its local copy, fetched in
+    # the background once it asks (ui.remote_drag).
+    item = next((i for i in pane._model_items() if pane._safe_item_path(i, warn=False) == path),
+                None)  # noqa: SLF001
+    size = item.size if item is not None else 0
+    mtime = item.modified if item is not None else None
+    mime = drag_mime(backend, [(path, _name(backend, path), size, mtime)],
+                     say=getattr(pane, "status_message", None), parent=source)
     mime.setData(TRANSFER_MIME_TYPE, pane._encode_transfer_payload([path]))  # noqa: SLF001
-    if isinstance(backend, LocalFS):
-        mime.setUrls([QUrl.fromLocalFile(path)])
     drag = QDrag(source)
     drag.setMimeData(mime)
     drag.setPixmap(drag_pixmap([_name(backend, path)], dirs=0))
@@ -83,11 +91,13 @@ def start_file_drag(source: QWidget, backend, path: str, pane) -> Qt.DropAction:
     return result
 
 
-def delete_file(parent: QWidget, backend, path: str, pane, *, permanent: bool = False) -> bool:
+def delete_file(parent: QWidget, backend, path: str, pane, *, permanent: bool = False,
+                then=None) -> bool | None:
     """Ask, then move *path* to the trash - as Del in the pane does - or,
     with *permanent* (Shift+Del) or where the connection has no trash,
-    delete it for good after a question that says so. True when it is
-    gone; the pane is refreshed."""
+    delete it for good after a question that says so - in the background.
+    False when it was not asked for (a No); else None, and *then(gone)*
+    once it has ended (the pane is refreshed)."""
     from core import trash as T
     from ui.file_pane import _shown_name
     from ui.plain_text import as_written
@@ -109,7 +119,7 @@ def delete_file(parent: QWidget, backend, path: str, pane, *, permanent: bool = 
         if answer is None or (parent is not None and sip.isdeleted(parent)):
             return False
         if answer == ST.DELETE:
-            return delete_file(parent, backend, path, pane, permanent=True)
+            return delete_file(parent, backend, path, pane, permanent=True, then=then)
     else:
         if to_trash:
             title = tr("Move to Trash")
@@ -136,28 +146,39 @@ def delete_file(parent: QWidget, backend, path: str, pane, *, permanent: bool = 
     what = (tr("move {path} to the trash") if to_trash else tr("delete {path}")).format(path=path)
     if not confirm_production(parent, backend, what):
         return False
-    from ui.off_gui import run_off_gui
+    # A server round trip: in the background (a wait held every key and
+    # click while the server answered, release review 0.15.186, N5-H1);
+    # *then(True)* once it is gone. A delete under way cannot be taken back:
+    # the note's Cancel only hides it, and how it ended is said either way.
+    from ui import background_task
 
-    try:
-        # A server round trip: off the GUI thread.
-        if to_trash:
-            run_off_gui(lambda: T.trash(backend, path))
-        else:
-            run_off_gui(lambda: backend.remove(path))
-    except OSError as exc:
+    def removed(_result) -> None:
+        log.info("%s: %s", "Trashed" if to_trash else "Deleted", path)
+        live = live_pane(pane)
+        if live is not None:
+            live.refresh_after_change()
+        if then is not None:
+            then(True)
+
+    def failed(exc: BaseException) -> None:
         log.error("%s failed for %s: %s", "Trash" if to_trash else "Delete", path, exc)
-        failed = (tr("Could not move {name} to the trash:\n{error}") if to_trash
-                  else tr("Could not delete {name}:\n{error}"))
+        text = (tr("Could not move {name} to the trash:\n{error}") if to_trash
+                else tr("Could not delete {name}:\n{error}"))
         QMessageBox.warning(
-            None if sip.isdeleted(parent) else parent, title,
-            as_written(failed.format(name=shown, error=str(exc))),
+            None if parent is None or sip.isdeleted(parent) else parent, title,
+            as_written(text.format(name=shown, error=str(exc))),
         )
-        return False
-    log.info("%s: %s", "Trashed" if to_trash else "Deleted", path)
-    pane = live_pane(pane)
-    if pane is not None:
-        pane.refresh_after_change()
-    return True
+        if then is not None:
+            then(False)
+
+    work = (lambda: T.trash(backend, path)) if to_trash else (lambda: backend.remove(path))
+    task = background_task.start(
+        parent, work, removed, failed=failed, write=True, timeout=DELETE_TIMEOUT_S,
+        text=(tr("Moving {name} to the trash…") if to_trash else tr("Deleting {name}…")).format(
+            name=shown), title=title)
+    if task is None and then is not None:
+        then(False)
+    return None
 
 
 class MoveWatch(QObject):

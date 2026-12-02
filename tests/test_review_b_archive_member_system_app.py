@@ -82,9 +82,20 @@ def test_happy_a_recognised_document_goes_to_the_system_app(tmp_path, opened, na
     assert opened == [str(path)]
 
 
-def test_sad_open_with_asks_first_for_anything_else(tmp_path, opened, monkeypatch):
+def test_sad_a_program_by_its_content_is_never_handed_over_even_after_a_yes(
+        tmp_path, opened, monkeypatch):
+    # (review 0.15.186 N-L5: a PE, ELF, "#!" script or desktop entry is refused
+    # by its content - it went to xdg-open after the user's yes)
     path = tmp_path / "setup"
     path.write_bytes(PE)
+    monkeypatch.setattr(FP, "_ask_system_app", lambda parent, name, what: True)
+    assert FP.open_local_file_in_viewer(None, str(path), view="system") == ""
+    assert opened == []
+
+
+def test_sad_open_with_asks_first_for_anything_else(tmp_path, opened, monkeypatch):
+    path = tmp_path / "setup"
+    path.write_bytes(b"\x00\x13\x37 unknown data " * 20)
     asked = []
     monkeypatch.setattr(FP, "_ask_system_app", lambda parent, name, what: asked.append(
         (name, what)) or False)

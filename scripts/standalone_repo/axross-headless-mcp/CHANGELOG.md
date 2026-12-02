@@ -4,6 +4,22 @@ What changed in each release of axross-headless-mcp. The code is axross's MCP
 server (https://github.com/c0decave/axross), written out by axross's
 `scripts/export_standalone.py mcp`; its version is axross's.
 
+## 0.15.186 - 2026-12-02
+
+The MCP server's part of axross 0.15.186: `list_remote_profiles` reads no
+secret (`needs_secret` is `null` where only a keyring entry could tell),
+names each profile's `protocol_name` and every protocol axross has a backend
+for (`protocols`), comes in pages (`offset`, `limit`, `next_offset`,
+`total`) and says `incomplete` when the profile file could not be read
+whole. A profile whose stored name differs from its `name`, or holds
+control, invisible or bidi characters, is neither listed nor opened; in an
+agent sandbox only profiles of allowed hosts are counted. A cancel, a
+time-out or a close gives a remote-profile connect up and frees its slot at
+once; given-up connects count toward the limits (8 open profiles, 32
+connects) until their thread ends, and a cancel after the connect
+registered its connection returns it. `reboot_device` can restart a phone
+into fastbootd (`fastboot`) and into recovery's sideload mode (`sideload`).
+
 ## 0.15.185 - 2026-11-23
 
 The MCP server's part of axross 0.15.185: the file tools on an ADB profile

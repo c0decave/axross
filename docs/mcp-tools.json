@@ -5044,11 +5044,26 @@
         "readOnlyHint": true,
         "title": "List connection profiles"
       },
-      "description": "List the saved connection profiles and whether open_remote_profile can open each.\nUse when: finding the name to pass to open_remote_profile.\nInstead: list_backends for what is open now.\nRequires: --mcp-tools remote.\nBehavior: read-only; no network, no keyring, never a secret. Time limit: 15 s.\nReturns: {profiles: [{name, protocol, host, port, username, auth_type, store_password (a password is kept), production, open_as (its backend id when open), openable, reason}]}, by name.",
+      "description": "List saved connection profiles, whether open_remote_profile can open each.\nUse when: the name for open_remote_profile.\nInstead: list_backends for what is open.\nRequires: --mcp-tools remote.\nBehavior: read-only; no network/keyring/secret; skips misnamed profiles. Time limit: 15 s.\nReturns: {profiles: [{name, protocol(_name), host, port, username, auth_type, store_password, production, open_as, openable, reason, needs_secret}], next_offset, total, left_out, incomplete, protocols}.",
       "group": "remote",
       "input_schema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "max_profiles": {
+            "default": 1000,
+            "description": "Return at most this many; next_offset is null after the last.",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "description": "Profiles to skip; pass the previous call's next_offset to continue.",
+            "maximum": 10000000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "mutating": false,
@@ -5073,6 +5088,12 @@
                 "name": {
                   "type": "string"
                 },
+                "needs_secret": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
                 "open_as": {
                   "type": [
                     "string",
@@ -5093,6 +5114,12 @@
                 },
                 "protocol": {
                   "type": "string"
+                },
+                "protocol_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "reason": {
                   "type": "string"
@@ -5117,6 +5144,34 @@
                 "open_as",
                 "openable",
                 "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "protocols": {
+            "items": {
+              "properties": {
+                "credential": {
+                  "type": "string"
+                },
+                "default_port": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "is_local": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "protocol": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "protocol",
+                "name"
               ],
               "type": "object"
             },
@@ -6987,11 +7042,13 @@
           },
           "mode": {
             "default": "system",
-            "description": "system: Android; recovery; bootloader (fastboot).",
+            "description": "system: Android; recovery; bootloader (fastboot); fastboot: fastbootd (userspace fastboot); sideload: recovery waiting for adb sideload.",
             "enum": [
               "system",
               "recovery",
-              "bootloader"
+              "bootloader",
+              "fastboot",
+              "sideload"
             ],
             "type": "string"
           }

@@ -23,9 +23,9 @@ from PyQt6 import sip
 EXTENSION = {
     "name": "System Information",
     "version": "1.0",
-    "description": "A window with everything about this computer's hardware - CPU, memory, "
+    "description": "A window with everything about this computer's hardware – CPU, memory, "
     "disks, graphics and displays, network, sound, USB, PCI, battery, sensors, firmware, OS "
-    "and virtualisation - as a dashboard with live gauges and a page per area; search, copy "
+    "and virtualisation – as a dashboard with live gauges and a page per area; search, copy "
     "and save a report with serial numbers and addresses hidden.",
     "author": "axross",
 }

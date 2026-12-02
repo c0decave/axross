@@ -272,22 +272,49 @@ def test_edge_a_label_switched_to_plain_text_shows_the_original_again():
         "<qt style='white-space:pre-wrap'>a &lt;b&gt;</qt>"  # only our own marker
 
 
-def test_happy_a_text_view_still_shows_a_real_local_image(tmp_path):
-    from PyQt6.QtGui import QImage, QTextDocument
+def test_sad_a_text_view_loads_no_local_file_not_even_a_real_picture(tmp_path, monkeypatch):
+    # (review 0.15.186 N-M1: it loaded regular files up to 32 MB - procfs ones
+    # say size 0, /proc/self/pagemap ended axross - after a stat on the GUI thread)
     from PyQt6.QtCore import QUrl
+    from PyQt6.QtGui import QImage, QTextDocument
     from PyQt6.QtWidgets import QTextBrowser
 
     picture = tmp_path / "pic.png"
     image = QImage(7, 5, QImage.Format.Format_ARGB32)
     image.fill(0xFF00FF00)
     assert image.save(str(picture))
+    import os as _os
+
+    stats = []
+    real_stat = _os.stat
+    monkeypatch.setattr(_os, "stat", lambda p, *a, **k: (stats.append(p), real_stat(p, *a, **k))[1])
     view = QTextBrowser()
-    loaded = view.loadResource(QTextDocument.ResourceType.ImageResource.value,
-                               QUrl.fromLocalFile(str(picture)))
-    assert loaded is not None and not loaded.isNull()
-    size = (loaded.width(), loaded.height()) if isinstance(loaded, QImage) \
-        else (QImage.fromData(loaded).width(), QImage.fromData(loaded).height())
-    assert size == (7, 5)
+    for target in (QUrl.fromLocalFile(str(picture)), QUrl.fromLocalFile("/proc/self/environ"),
+                   QUrl("file://attacker.invalid/share/x.png"), QUrl("pic.png")):
+        for kind in (QTextDocument.ResourceType.ImageResource,
+                     QTextDocument.ResourceType.StyleSheetResource,
+                     QTextDocument.ResourceType.HtmlResource):
+            got = view.loadResource(kind.value, target)
+            if isinstance(got, QImage):
+                assert (got.width(), got.height()) == (1, 1), target
+            else:
+                assert bytes(got).strip() == b"", target
+    assert stats == [], "a stat on the GUI thread"
+    # (data: URLs as before: Qt's document decodes them)
+    doc = view.document()
+    url = QUrl("data:image/png;base64," + __import__("base64").b64encode(
+        picture.read_bytes()).decode())
+    got = doc.resource(QTextDocument.ResourceType.ImageResource.value, url)
+    assert got is not None and got.width() == 7  # (a QPixmap or QImage of the picture)
+
+
+def test_e2e_a_procfs_picture_never_ends_axross():
+    assert_survives("""
+        from PyQt6.QtWidgets import QTextBrowser, QTextEdit
+        for cls in (QTextEdit, QTextBrowser):
+            v = cls(); v.setMarkdown("![x](/proc/self/pagemap)"); v.show(); pump()
+            v.setHtml("<img src='/proc/self/pagemap'>"); pump()
+    """)
 
 
 def test_sad_a_text_view_refuses_devices_fifos_and_huge_files(tmp_path, monkeypatch):

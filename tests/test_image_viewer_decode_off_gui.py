@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from core import previews as P  # noqa: E402
 from core.local_fs import LocalFS  # noqa: E402
+from tests.bg_wait import decoded  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 
@@ -58,9 +59,12 @@ def test_happy_open_and_next_decode_off_the_gui_thread_without_a_png(tmp_path):
             mock.patch.object(P, "thumbnail", side_effect=AssertionError("PNG round trip")):
         dlg = ImageViewerDialog(LocalFS(), paths[0], siblings=paths)
         try:
+            # (decoded in the background: N6-M1)
+            assert decoded(dlg)
             assert dlg._original is not None and dlg._original.width() == 640
             dlg._idx = 1
             dlg._load_current()
+            assert decoded(dlg)
             assert dlg._original.pixelColor(0, 0) == QColor(40, 90, 160)
         finally:
             dlg.close()
@@ -75,5 +79,6 @@ def test_sad_a_refused_picture_is_still_said_and_closes_the_viewer(tmp_path):
     with mock.patch.object(P, "decode_image", side_effect=P.PreviewTooLarge("bomb")), \
             mock.patch.object(QMessageBox, "warning") as warning:
         dlg = ImageViewerDialog(LocalFS(), paths[0], siblings=paths)
+        assert decoded(dlg)  # (the refusal is said once the decode has ended)
     assert "bomb" in warning.call_args.args[2]
     dlg.deleteLater()

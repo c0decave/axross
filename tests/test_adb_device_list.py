@@ -30,6 +30,7 @@ if not adb.ADB_SHELL_AVAILABLE:  # pragma: no cover - optional dependency
 from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from core import adb_server  # noqa: E402
+from tests.bg_wait import wait_background  # noqa: E402
 from tests.fake_adb_server import FakeAdbServer  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -48,7 +49,8 @@ def dialog(tmp_path):
         dlg._adb_mode.setCurrentIndex(dlg._adb_mode.findData("usb"))
         with mock.patch.object(adb_server, "discover",
                                return_value=adb_server.Discovery("none")):
-            APP.processEvents()  # the first look at USB lists the phones
+            APP.processEvents()  # the first look at USB lists the phones (in the background)
+            wait_background()
         assert dlg._adb_discovery is not None
         dlg._adb_discovery = None
         yield dlg
@@ -79,6 +81,7 @@ def _closed_port() -> int:
 def test_happy_the_device_list_shows_the_adb_servers_phones_with_their_states(dialog, server):
     assert not dialog._adb_devices_row.isHidden()
     dialog._refresh_adb_devices()
+    assert wait_background()  # (the list is filled in the background: an adb server start)
     combo = dialog._adb_devices
     items = [combo.itemText(i) for i in range(combo.count())]
     assert items == ["any connected device", "R58M12ABCDE - Pixel 7 (ready)",
@@ -98,9 +101,11 @@ def test_happy_the_device_list_shows_the_adb_servers_phones_with_their_states(di
 
 def test_happy_refresh_lists_again_and_keeps_the_chosen_serial(dialog, server):
     dialog._refresh_adb_devices()
+    assert wait_background()
     dialog._on_adb_device_chosen(1)
     server.devices.append(("SECOND01", "device", None, "usb:1-5 model:Tab"))
     dialog._adb_refresh.click()
+    assert wait_background()
     combo = dialog._adb_devices
     assert combo.count() == 5
     assert combo.currentData() == "R58M12ABCDE"

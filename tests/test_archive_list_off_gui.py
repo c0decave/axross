@@ -64,13 +64,26 @@ def _wait(pane, timeout=10.0):
 
 
 def test_happy_background_shows_at_once_and_fills_later(zip_path):
-    patch, threads = _slow_listing(0.4)
-    with patch:
-        start = time.perf_counter()
-        pane = AP.ArchivePaneWidget(str(zip_path), background=True)
-        assert time.perf_counter() - start < 0.2
-        assert pane.loading and pane._status_label.text() == "Reading the archive…"
-        assert pane._tree.model().rowCount() == 0
+    """The constructor returns while the listing is still held on its worker
+    (an event, not a sleep: "returned within 0.2 s of a 0.4 s listing" failed
+    on a loaded machine without a bug), and the tree fills once it is let go."""
+    release = threading.Event()
+    threads: list[str] = []
+    real = AP.list_archive
+
+    def held(path, **kw):
+        threads.append(threading.current_thread().name)
+        assert release.wait(10), "the test never let the listing go (the window waited for it)"
+        return real(path, **kw)
+
+    with mock.patch.object(AP, "list_archive", held):
+        try:
+            pane = AP.ArchivePaneWidget(str(zip_path), background=True)
+            # (back here with the listing unfinished: the window never waited for it)
+            assert pane.loading and pane._status_label.text() == "Reading the archive…"
+            assert pane._tree.model().rowCount() == 0
+        finally:
+            release.set()
         assert _wait(pane)
     assert pane._status_label.text() == "Ready"
     assert "2 entries" in pane._header_label.text()

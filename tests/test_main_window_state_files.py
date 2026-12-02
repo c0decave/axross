@@ -16,6 +16,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -305,6 +306,8 @@ class LayoutOnStartTest(_WindowStateTest):
         ]
         lookup = dict(profiles or {})
         self.watch(mock.patch.object(win._profile_manager, "get", side_effect=lookup.get))
+        # (asked first, without the keyring: is the connection there at all?)
+        self.watch(mock.patch.object(win._profile_manager, "peek", side_effect=lookup.get))
         with mock.patch("pathlib.Path.home", return_value=self.home):
             self.restored = win.restore_layout_on_start()
         if show:
@@ -454,6 +457,11 @@ class LayoutOnStartTest(_WindowStateTest):
             lambda profile, pw, kp, on_success, on_failure: on_success(LocalFS())
         )
         placeholder.reconnect_button.click()
+        # (the profile's secrets are read on the keyring worker first)
+        end = time.monotonic() + 10
+        while not self.async_connects.called and time.monotonic() < end:
+            self.app.processEvents()
+            time.sleep(0.01)
         self.app.processEvents()
         self.async_connects.assert_called_once()
         self.assertIs(self.async_connects.call_args.args[0], prod)

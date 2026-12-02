@@ -5,12 +5,11 @@ image MIME. Decoding routes through :mod:`core.previews` so the
 MAX_INPUT_SIZE, MAX_DIMENSION, and allocation-limit guards from
 Defense Layer 2 apply to every image the user opens.
 
-The viewer is intentionally local-only: remote images have to be
-downloaded first before the MIME allowlist in ``core.previews``
-will touch them. That's the same gate as the thumbnail cache —
-keeps the image decoders away from attacker-controlled bytes
-until the user explicitly triggers ``open_externally`` or
-downloads the file.
+The decoder reads local files only (core.previews' gate). An image on
+any other backend is opened by the user on purpose and decoded from a
+private copy (core.remote_open, fetched with progress and Cancel by
+ui.remote_fetch), through the same gates and caps as a local file; the
+copy goes as soon as the picture is decoded.
 """
 
 from __future__ import annotations
@@ -43,6 +42,13 @@ from ui.icon_provider import set_window_icon
 
 log = logging.getLogger("ui.image_viewer")
 
+#: The decode of one picture, at most (s).
+DECODE_TIMEOUT_S = 120.0
+
+
+class _DecodeCancelled(Exception):
+    """The decode's note was cancelled."""
+
 
 class ImageViewerDialog(QDialog):
     """Show a single image, with keyboard-driven zoom / pan / rotate.
@@ -50,10 +56,10 @@ class ImageViewerDialog(QDialog):
     Parameters
     ----------
     backend : FileBackend
-        Must be local (previews is gated on ``is_local`` so the image
-        decoder is never fed attacker-controlled remote bytes).
+        The backend of *path*: a local one is decoded in place, any other
+        from a private copy (*prefetched*, else fetched for each picture).
     path : str
-        Absolute local path to the image.
+        The image's path on *backend*.
     siblings : list[str] | None
         Other image paths in the same directory, for Prev/Next. If
         None, Prev/Next are disabled.
@@ -61,6 +67,9 @@ class ImageViewerDialog(QDialog):
         The pane the images belong to (default: the pane *parent* lies
         in). Delete refreshes it, and a drag out of the viewer moves or
         copies as if it started there; without one there is no drag.
+    prefetched : dict | None
+        ``{path: core.remote_open.PrivateCopy}`` already fetched (the
+        pane's first picture); the viewer removes them.
     """
 
     def __init__(
@@ -71,6 +80,7 @@ class ImageViewerDialog(QDialog):
         parent=None,
         *,
         source_pane=None,
+        prefetched: dict | None = None,
     ) -> None:
         super().__init__(parent)
         # The decoding child (core.image_worker) starts while the window is built.
@@ -97,6 +107,14 @@ class ImageViewerDialog(QDialog):
         #: The file whose picture (or reason) is on screen: Del and a drag
         #: take it, not the next one still being decoded.
         self._shown_path = ""
+        #: A file of another backend (a server, a phone, the RAM workspace)
+        #: is decoded from a private copy (core.remote_open), fetched with
+        #: progress and Cancel (ui.remote_fetch) - the same viewer as for a
+        #: local file. {path: PrivateCopy} fetched and not yet decoded; the
+        #: pane hands over the first one.
+        self._copies: dict = dict(prefetched or {})
+        self._fetch_job = None
+        self._closed = False
 
         self.setWindowTitle(tr("Image Viewer"))
         VW.allow_maximize(self)
@@ -109,6 +127,12 @@ class ImageViewerDialog(QDialog):
         """Whether an image is shown; a viewer whose first image failed to
         decode said why and is not shown."""
         return self._original is not None
+
+    @property
+    def opening(self) -> bool:
+        """Whether its first picture is still on its way (decoded or fetched
+        in the background): it is shown, and a failure closes it, said."""
+        return self._original is None and (self._loading or self._fetch_job is not None)
 
     # ------------------------------------------------------------------
     # UI
@@ -301,7 +325,60 @@ class ImageViewerDialog(QDialog):
     def done(self, result: int) -> None:  # noqa: D401 - Qt override
         # Every close (button, Esc, title-bar [x]) ends here while visible.
         VW.save_window_state(self, "image")
+        self._closed = True
+        self._drop_copies()
         super().done(result)
+
+    def _drop_copies(self) -> None:
+        """Stop a fetch on its way and remove the copies not yet decoded."""
+        job, self._fetch_job = self._fetch_job, None
+        if job is not None:
+            job.cancel()
+        copies, self._copies = self._copies, {}
+        for copy in copies.values():
+            copy.cleanup()
+
+    def _needs_copy(self) -> bool:
+        """Whether the decoder needs a copy of this backend's files (it reads
+        local files only: core.previews)."""
+        return not P._is_local_backend(self._backend)
+
+    def _fetch(self, path: str) -> None:
+        """Fetch *path* (a file of another backend) for the decoder; the
+        picture shown stays until it is there. A fetch for another picture
+        still on its way is cancelled."""
+        from ui.remote_fetch import fetch_then
+
+        if self._fetch_job is not None:
+            self._fetch_job.cancel()
+        name = path.rsplit("/", 1)[-1]
+        self._info.setText(tr("Fetching {name}…").format(name=_shown(name)))
+        self._fetch_job = fetch_then(
+            self, self._backend, path, name, None,
+            lambda _local, copy, p=path: self._fetched(p, copy),
+            limit=P.MAX_INPUT_SIZE,  # the decoder's own cap, as for a local picture
+            failed=lambda exc, p=path: self._fetch_failed(p, exc))
+
+    def _wanted(self, path: str) -> bool:
+        siblings = self._siblings
+        return bool(siblings) and siblings[min(self._idx, len(siblings) - 1)] == path
+
+    def _fetched(self, path: str, copy) -> None:
+        self._fetch_job = None
+        if sip.isdeleted(self) or self._closed or not self._wanted(path):
+            copy.cleanup()  # closed, or stepped on meanwhile
+            return
+        old = self._copies.pop(path, None)
+        if old is not None:
+            old.cleanup()
+        self._copies[path] = copy
+        self._load_current()
+
+    def _fetch_failed(self, path: str, exc: BaseException) -> None:
+        self._fetch_job = None
+        if sip.isdeleted(self) or self._closed or not self._wanted(path):
+            return
+        self._failed(tr("Cannot Preview"), f"{path}\n\n{exc}")
 
     # ------------------------------------------------------------------
     # Loading
@@ -314,28 +391,48 @@ class ImageViewerDialog(QDialog):
             return
         path = self._siblings[self._idx]
         self.metadata_panel.set_target(self._backend, path)
+        if self._needs_copy() and path not in self._copies:
+            self._fetch(path)
+            return
         # Decode through core.previews so MAX_INPUT_SIZE / MAX_DIMENSION
         # gates apply - decode_image, the full-window decode: the thumbnail
         # path it used before encoded the picture as a PNG to decode it
         # again (11.8 s of a 14 s open for a 4000x3000 photo), and capped it
-        # at 2048 px. Off the GUI thread (ui.off_gui): a QImage may be made
-        # on a worker; each open and each Prev / Next held the window.
-        from ui.off_gui import run_off_gui
+        # at 2048 px. In the background (a QImage may be made on a worker):
+        # a wait held each open and each Prev / Next, and the keys typed in
+        # it - a second Next - were lost (release review 0.15.186, N6-M1).
+        # Next / Prev meanwhile is kept, and the newest is shown afterwards.
+        from ui import background_task
 
-        backend = self._backend
+        backend, source = self._backend, path
+        copy = self._copies.pop(path, None)
+        if copy is not None:  # a file of another backend: its private copy
+            from core.local_fs import LocalFS
+
+            backend, source = LocalFS(), copy.path
         self._loading = True
-        try:
-            img = run_off_gui(lambda: P.decode_image(backend, path))
-        except Exception as exc:  # noqa: BLE001 - handled below, once it is known whether it counts
-            img, failure = None, exc
-        else:
-            failure = None
-        finally:
+
+        def ended(img, failure) -> None:
             self._loading = False
-        if sip.isdeleted(self):
-            # Gone during the wait (run_off_gui holds a close of the
-            # window; a parent's deletion is not a close): nothing to show.
-            return
+            if copy is not None:
+                copy.cleanup()  # decoded: the pixels are all the viewer keeps
+            if sip.isdeleted(self):
+                return
+            self._decoded(path, img, failure)
+
+        task = background_task.start(
+            self, lambda: P.decode_image(backend, source), lambda img: ended(img, None),
+            failed=lambda exc: ended(None, exc),
+            on_cancel=lambda: ended(None, _DecodeCancelled()),
+            timeout=DECODE_TIMEOUT_S, text=tr("Decoding the picture…"), title=tr("Image Viewer"))
+        if task is None:
+            self._loading = False
+            if copy is not None:
+                copy.cleanup()
+
+    def _decoded(self, path: str, img, failure) -> None:
+        """The decode of *path* has ended: shown - or, when another picture
+        was asked for meanwhile, that one is loaded instead."""
         if self._reload_pending or not self._siblings or \
                 self._siblings[min(self._idx, len(self._siblings) - 1)] != path:
             # What was decoded is no longer what is to be shown.
@@ -355,6 +452,12 @@ class ImageViewerDialog(QDialog):
             self._failed(tr("Cannot Preview"), f"{path}\n\n{exc}")
             return
         except P.PreviewDecodeFailed as exc:
+            self._failed(tr("Decode Failed"), f"{path}\n\n{exc}")
+            return
+        except _DecodeCancelled:
+            self._failed(tr("Not Shown"), f"{path}\n\n" + tr("Decoding it was cancelled."))
+            return
+        except (TimeoutError, OSError) as exc:
             self._failed(tr("Decode Failed"), f"{path}\n\n{exc}")
             return
         if img is None or img.isNull():
@@ -483,13 +586,12 @@ class ImageViewerDialog(QDialog):
     def delete_current(self, permanent: bool = False) -> None:
         """Move the shown image to the trash (*permanent*: delete it), after
         a question, and go on with the next."""
-        # The delete waits for the server (run_off_gui): the viewer may be
-        # gone once it is through.
+        # The delete runs in the background: the viewer may be gone once it
+        # is through.
         path = self.current_path()
-        if VFA.delete_file(self, self._backend, path, self._pane,
-                           permanent=permanent) \
-                and not sip.isdeleted(self):
-            self._moved_away(path)
+        VFA.delete_file(self, self._backend, path, self._pane, permanent=permanent,
+                        then=lambda gone: gone and not sip.isdeleted(self)
+                        and self._moved_away(path))
 
     def _after_drag(self, path: str, action) -> None:
         # A drop accepted as a move has not moved anything yet: the file

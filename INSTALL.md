@@ -58,11 +58,80 @@ Base install pulls only what the always-available protocols need:
 | Package         | Version  | Purpose                                        |
 |-----------------|----------|------------------------------------------------|
 | PyQt6           | ≥ 6.6    | GUI framework                                  |
-| paramiko        | ≥ 3.4    | SSH / SFTP / SCP                               |
+| paramiko        | ≥ 5.0    | SSH / SFTP / SCP                               |
 | PySocks         | ≥ 1.7    | SOCKS4 / SOCKS5 proxy                          |
 | keyring         | ≥ 25.0   | OS secret store for passwords                  |
+| Pillow          | ≥ 13.0.0 | image previews and thumbnails                  |
+| Pygments        | ≥ 2.20.0 | syntax highlighting in the editor              |
+| cryptography    | ≥ 50.0.0 | encrypted overlay, certificates                |
+| watchdog        | ≥ 6.0    | local panes see changes at once                |
 
 FTP, Telnet, IMAP use only the Python standard library — no extra deps.
+
+## Linux distributions (the system's Python libraries)
+
+axross installs and runs with the Python libraries of Debian 13 (trixie) and Fedora 44 and 45, so that a
+distribution can package it. The floors in `pyproject.toml` are security floors for pip and higher than
+what these systems ship; a distribution package lowers them in its build (see
+[Security floors](#security-floors)). Nothing comes from PyPI:
+
+```bash
+# Debian 13
+sudo apt install python3 python3-pip python3-setuptools python3-wheel \
+    python3-pyqt6 python3-pyqt6.qtsvg python3-pyqt6.qtmultimedia python3-pyqt6.qtpdf qt6-svg-plugins \
+    python3-paramiko python3-socks python3-keyring python3-pil python3-pygments \
+    python3-cryptography python3-watchdog
+# Fedora 44 / 45
+sudo dnf install python3 python3-pip python3-setuptools python3-wheel python3-pyqt6 \
+    python3-paramiko python3-pysocks python3-keyring python3-pillow python3-pygments \
+    python3-cryptography python3-watchdog
+
+# axross itself, from the source tree or an sdist: no dependencies, the system's build tools
+# (--no-deps: pip does not hold the system's libraries against pyproject's security floors)
+sudo python3 -m pip install --no-deps --no-build-isolation --no-index --break-system-packages .
+```
+
+A distribution package of axross does the same in its build and installs
+`packaging/linux/` (desktop entry, AppStream metadata, icon) and an empty file
+`/etc/axross/no-update-check` (axross-markdown: `/etc/axross-markdown/no-update-check`): the package
+manager updates the program, so axross does not ask GitHub at start (Help > Check for Updates still
+asks and says so). A missing optional library is then named with the distribution's package
+(`sudo apt install python3-boto3`), not with pip, which cannot add to a system Python.
+
+`tools/distro-test.sh` does all of this in a fresh Debian or Fedora container and runs a part of the
+test suite and a headless smoke test on it (`--profile core` with nothing but the libraries above,
+`--profile full` with every optional module the distribution has); the `distro-native` workflow of
+c0decave/axross-packaging runs it on Debian 13 and Fedora 44 and 45.
+
+Optional features whose libraries these systems do not package are off, with a message that names
+the library. SMB (smbprotocol), Azure (azure-storage-blob, azure-storage-file-share), ADB (adb-shell),
+TFTP (tftpy) and SNMP (pysnmp 7) are packaged by Fedora only; MAC vendors (manuf), WHOIS (ipwhois), the
+Bluetooth stick without BlueZ (bumble), file analysis (sift), Matrix end-to-end encryption (vodozemac)
+and the voice packages (faster-whisper, ctranslate2; Fedora 45 has piper-tts 1.4, the extra asks for
+1.8) by neither. 7z archives need py7zr 1.0 (Debian 13 has 0.22, which axross names and does not use; Fedora has none); PDF metadata removal needs pypdf 5.0 (Fedora 44 has 4.2). zstd archives need Python 3.14 (Fedora) or backports.zstd (not packaged; Debian 13 has
+Python 3.13); OMEMO needs omemo 2.x (Debian 13 has 1.2).
+
+PyQt6 6.12 ships no QtPdf (Riverbank's separate `PyQt6-Pdf` has it; Debian's `python3-pyqt6.qtpdf`
+too): without it a PDF opens in the generic viewer and the message names the package.
+
+### Security floors
+
+The floors in `pyproject.toml` - what pip installs - are the first releases free of the security
+advisories known for each library (Pillow 13.0.0, pypdf 6.21.4, urllib3 2.8.0, cryptography 50.0.0,
+paramiko 5.0, ...; to build: setuptools 84.1.0, wheel 0.46.2). The table is `ADVISORY_FLOORS` in
+`core/dep_floors.py`; the one-file builds lock these or newer releases (`build/requirements-bundle.in`),
+`python -m core.dep_floors` prints the table for an installation and `python -m security.dep_floor_audit`
+asks OSV whether the floors are clean.
+
+A version number says little about a distribution's library, though: Debian's
+`python3-pil 11.1.0-5+deb13u3` carries the fixes of a newer Pillow, because the distributions backport
+security fixes into the versions they ship. So the distribution packages lower the floors to what
+Debian 13 and Fedora 44/45 ship (paramiko 3.5, Pillow 11.1, cryptography 43, Pygments 2.18, pypdf 5.0,
+urllib3 2.3, requests 2.32.3, dulwich 0.22.7, pymongo 4.10, dnspython 2.7, setuptools 78.1.1, wheel
+0.45) in their own build: `upstream-patches/axross-0003-distro-floors.patch` of c0decave/axross-packaging,
+which its `distro-native` workflow applies. A library older than its floor that pip did not install for
+axross (`--no-deps`, or an extra not asked for that came with something else) is named at start, in the
+log and in the status bar; a distribution's own libraries never are.
 
 ## Optional protocol extras
 

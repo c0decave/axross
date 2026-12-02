@@ -21,10 +21,10 @@ from core.credentials import (
     get_secret,
     profile_name_problem,
     proxy_entry,
+    read_entry_strict,
     secret_entry,
     store_password,
     store_proxy_password,
-    store_secret,
 )
 from core.secure_storage import locked_store_update
 
@@ -446,6 +446,10 @@ class ConnectionProfile:
     # don't leak through ``~/.bash_history``. Users running their own
     # boxes can flip this off per-profile to keep normal history.
     suppress_shell_history: bool = True
+    # What the terminal's shell keeps of its history (core.shell_history):
+    # "off", "session" or "full"; "" follows Settings > Terminal. Overrides
+    # suppress_shell_history, which is kept for older files (False: full).
+    shell_history: str = ""
 
     # Terminal theme name (matches keys in ``ui.terminal_widget.TERMINAL_THEMES``).
     # Empty string keeps the dock default. Valid: Dark / Solarized-Dark
@@ -467,10 +471,13 @@ class ConnectionProfile:
             return get_password(self.name)
         return None
 
-    def set_password(self, password: str) -> None:
-        """Store password in keyring."""
+    def set_password(self, password: str) -> bool:
+        """Store password in keyring; False when the keyring refused it
+        (it said nothing: "Profile saved." was shown with the password lost,
+        N4-M4)."""
         if self.store_password:
-            store_password(self.name, password)
+            return store_password(self.name, password)
+        return True
 
     def get_proxy_password(self) -> str | None:
         """Retrieve proxy password from keyring."""
@@ -480,10 +487,11 @@ class ConnectionProfile:
             return get_proxy_password(self.name)
         return None
 
-    def set_proxy_password(self, password: str) -> None:
-        """Store proxy password in keyring."""
+    def set_proxy_password(self, password: str) -> bool:
+        """Store proxy password in keyring; False when the keyring refused it."""
         if self.store_proxy_password:
-            store_proxy_password(self.name, password)
+            return store_proxy_password(self.name, password)
+        return True
 
     def tls_mode(self) -> str:
         """IMAP, POP3 and LDAP: ``"tls"`` (implicit TLS), ``"starttls"``
@@ -690,6 +698,8 @@ class ConnectionProfile:
         # case (default True is implicit).
         if not self.suppress_shell_history:
             d["suppress_shell_history"] = False
+        if self.shell_history:
+            d["shell_history"] = self.shell_history
         if self.terminal_theme:
             d["terminal_theme"] = self.terminal_theme
         if self.production:
@@ -888,6 +898,13 @@ class ConnectionProfile:
                 "suppress_shell_history",
                 default=True,
             ),
+            # The older key, written out (a file of an earlier version or one
+            # made by hand): True asked for no history, False for the shell's own.
+            shell_history=(d.get("shell_history")
+                           if d.get("shell_history") in ("off", "session", "full")
+                           else "off" if d.get("suppress_shell_history") is True
+                           else "full" if d.get("suppress_shell_history") is False
+                           else ""),
             terminal_theme=_string("terminal_theme"),
             production=_boolean("production"),
         )
@@ -1161,10 +1178,17 @@ class ProfileManager:
     def list_names(self) -> list[str]:
         return sorted(self._profiles.keys())
 
-    def add(self, profile: ConnectionProfile, *, report_failure: bool = True) -> SaveResult:
-        """Store *profile* (its secrets in the keyring) and save the file.
-        Raises ValueError for a name that cannot be used and RuntimeError
-        when the keyring refused a secret; returns the save's result."""
+    def add(self, profile: ConnectionProfile, *, report_failure: bool = True,
+            password: str | None = None, proxy_password: str | None = None) -> SaveResult:
+        """Store *profile* (its secrets in the keyring) and save the file -
+        all or nothing: the secrets first (*password* and *proxy_password*
+        too, when given and the profile keeps them), each entry's old value
+        read before; a refused one, or a file not written, puts back what
+        was written (release review 0.15.186, N4-M4: a save refused partway
+        left the new secrets next to the old file). Entries the profile no
+        longer has are deleted only once all is written. Raises ValueError
+        for a name that cannot be used and RuntimeError when the keyring
+        refused a secret (nothing changed); returns the save's result."""
         problem = profile_name_problem(profile.name)
         if not problem and profile.name == LOCAL_SHELL_NAME and profile.name not in self._profiles:
             # "local" is the local shell in terminal bookmarks and saved
@@ -1179,19 +1203,105 @@ class ProfileManager:
             raise ValueError(tr("The profile name {name} cannot be used: it {problem}. "
                                 "Choose another name.").format(name=repr(profile.name),
                                                                problem=tr(problem)))
-        failed_secret_fields = self._sync_sensitive_fields(
-            profile, self._foreign_entries(profile.name)
-        )
-        if failed_secret_fields:
-            failed = ", ".join(sorted(failed_secret_fields))
-            raise RuntimeError(f"Could not store secret fields in keyring: {failed}")
-        self._profiles[profile.name] = profile
-        self._secrets_unread.discard(profile.name)  # the caller's object is complete
+        name = profile.name
+        foreign = self._foreign_entries(name)
+        # What is to be written: (what it is, its keyring entry, the value).
+        writes = []
+        if password and profile.store_password:
+            writes.append(("password", name, password))
+        if proxy_password and profile.store_proxy_password:
+            writes.append(("proxy password", proxy_entry(name), proxy_password))
+        for field_name in SENSITIVE_PROFILE_FIELDS:
+            value = getattr(profile, field_name, "")
+            if value:
+                writes.append((field_name, secret_entry(name, field_name), value))
+        # Every old value read first - with a read that raises: an entry that
+        # cannot be read now cannot be put back later, so nothing is written
+        # (an unreadable entry was taken for an absent one and deleted).
+        old: dict[str, str | None] = {}
+        for what, entry, _value in writes:
+            try:
+                old[entry] = read_entry_strict(entry)
+            except Exception as exc:  # noqa: BLE001 - said; nothing written
+                raise RuntimeError(f"Could not store secret fields in keyring: the {what} "
+                                   f"already there could not be read ({exc}); nothing was "
+                                   f"changed") from exc
+        undo: list = []
+        failed = ""
+        for what, entry, value in writes:
+            if old[entry] == value:
+                continue
+            if not store_password(entry, value):
+                failed = what
+                break
+            undo.append((entry, old[entry]))
+        if failed:
+            left = self._roll_back(undo)
+            raise RuntimeError(f"Could not store secret fields in keyring: {failed}" + left)
+        previous = self._profiles.get(name)
+        was_unread = name in self._secrets_unread
+        self._profiles[name] = profile
+        self._secrets_unread.discard(name)  # the caller's object is complete
+        try:
+            result = self.save(report_failure=report_failure)
+        except BaseException:
+            left = self._roll_back(undo)
+            self._profiles_put_back(name, previous, was_unread)
+            if left:
+                log.error("Profile %s not saved%s", name, left)
+            raise
+        if not result:
+            # The file is as it was: so is the keyring. (The profile stays
+            # in this session, its secrets in its fields.)
+            left = self._roll_back(undo)
+            if left:
+                result = SaveResult(False, result.error, (result.reason or "") + left,
+                                    result.reported)
+            return result
+        # Only now: the entries this profile no longer has.
+        for field_name in SENSITIVE_PROFILE_FIELDS:
+            if not getattr(profile, field_name, "") and secret_entry(name, field_name) not in foreign:
+                delete_secret(name, field_name)
         if not profile.store_password:
-            delete_password(profile.name)
-        if not profile.store_proxy_password and proxy_entry(profile.name) not in self._profiles:
-            delete_proxy_password(profile.name)
-        return self.save(report_failure=report_failure)
+            delete_password(name)
+        if not profile.store_proxy_password and proxy_entry(name) not in self._profiles:
+            delete_proxy_password(name)
+        return result
+
+    def _profiles_put_back(self, name: str, previous, was_unread: bool) -> None:
+        if previous is None:
+            self._profiles.pop(name, None)
+        else:
+            self._profiles[name] = previous
+        if was_unread:
+            self._secrets_unread.add(name)
+
+    @staticmethod
+    def _roll_back(undo: list) -> str:
+        """Put back what add() wrote, newest first: each entry's old value,
+        or none where there was none. "" when all is back, else the
+        sentence that says which entries now hold a new secret - checked,
+        not assumed (a keyring locked half-way kept the new password)."""
+        left = []
+        for entry, old in reversed(undo):
+            try:
+                ok = delete_password(entry) if old is None else store_password(entry, old)
+            except Exception:  # noqa: BLE001 - said below; the rest still put back
+                log.exception("The keyring entry %s could not be put back", entry)
+                ok = False
+            if old is None and not ok:
+                # (a delete that found nothing to delete is fine)
+                try:
+                    ok = read_entry_strict(entry) is None
+                except Exception:  # noqa: BLE001 - unknown: said
+                    ok = False
+            if not ok:
+                left.append(entry)
+        undo.clear()
+        if not left:
+            return ""
+        return ("; and the keyring now holds a part of the new secrets - they could not be "
+                "put back: " + ", ".join(left))
 
     def remove(self, name: str, *, report_failure: bool = True) -> SaveResult:
         if name in self._profiles:
@@ -1226,20 +1336,6 @@ class ProfileManager:
             if value is not None:
                 setattr(profile, field_name, value)
         return profile
-
-    @staticmethod
-    def _sync_sensitive_fields(
-        profile: ConnectionProfile, foreign: set[str] = frozenset()
-    ) -> list[str]:
-        failed_fields: list[str] = []
-        for field_name in SENSITIVE_PROFILE_FIELDS:
-            value = getattr(profile, field_name, "")
-            if value:
-                if not store_secret(profile.name, field_name, value):
-                    failed_fields.append(field_name)
-            elif secret_entry(profile.name, field_name) not in foreign:
-                delete_secret(profile.name, field_name)
-        return failed_fields
 
     @staticmethod
     def _delete_sensitive_fields(profile_name: str, foreign: set[str] = frozenset()) -> None:

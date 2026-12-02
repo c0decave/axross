@@ -35,7 +35,7 @@ EXTENSION = {
     "version": "1.1",
     "description": "axross's own small games in a window: Byte Chase (a maze chase), Tilt Maze (the same "
     "on an isometric board, with a jump), Rockfall (dig for crystals under falling rocks) and Trail "
-    "Runner (riders that leave walls) - generated levels, best scores kept.",
+    "Runner (riders that leave walls) – generated levels, best scores kept.",
     "author": "axross",
 }
 

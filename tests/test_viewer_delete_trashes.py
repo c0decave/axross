@@ -85,7 +85,7 @@ def test_happy_del_moves_the_shown_file_to_the_trash(tmp_path, home, asked):
 
     fs = LocalFS()
     pic = _picture(tmp_path / "pics", "Tom & Jerry.png")
-    assert VFA.delete_file(None, fs, str(pic), None) is True
+    assert _deleted(VFA, None, fs, str(pic), None) is True
     assert not pic.exists()
     entries = T.list_trash(fs)
     assert [e.original_path for e in entries] == [str(pic)]
@@ -99,7 +99,7 @@ def test_happy_shift_del_deletes_permanently_after_its_own_question(tmp_path, ho
 
     fs = LocalFS()
     pic = _picture(tmp_path / "pics", "a.png")
-    assert VFA.delete_file(None, fs, str(pic), None, permanent=True) is True
+    assert _deleted(VFA, None, fs, str(pic), None, permanent=True) is True
     assert not pic.exists()
     assert T.list_trash(fs) == []
     (title, text), = asked
@@ -111,10 +111,21 @@ def test_edge_without_a_trash_del_asks_for_a_permanent_delete(tmp_path, home, as
 
     fs = _NoTrashFS()
     pic = _picture(tmp_path / "pics", "a.png")
-    assert VFA.delete_file(None, fs, str(pic), None) is True
+    assert _deleted(VFA, None, fs, str(pic), None) is True
     assert not pic.exists()
     (title, text), = asked
     assert "permanent" in (title + text).lower()
+
+
+def _deleted(VFA, *args, **kwargs) -> bool:
+    """delete_file() and its end: it runs in the background now - None
+    at once, *then(gone)* once the trash or the delete is done."""
+    gone: list[bool] = []
+    started = VFA.delete_file(*args, then=gone.append, **kwargs)
+    if started is not None:
+        return started
+    _wait(lambda: gone)
+    return bool(gone and gone[0])
 
 
 def _wait(cond, timeout: float = 10.0) -> bool:
@@ -138,7 +149,7 @@ def test_happy_image_viewer_del_trashes_and_shift_del_deletes(tmp_path, home, mo
 
     calls = []
     monkeypatch.setattr(VFA, "delete_file",
-                        lambda parent, backend, path, pane, *, permanent=False:
+                        lambda parent, backend, path, pane, *, permanent=False, then=None:
                         calls.append(permanent) or False)
     pics = [str(_picture(tmp_path / "pics", n)) for n in ("a.png", "b.png")]
     dlg = ImageViewerDialog(LocalFS(), pics[0], siblings=pics)
@@ -164,7 +175,7 @@ def test_happy_media_viewer_del_trashes_and_shift_del_deletes(tmp_path, home, mo
 
     calls = []
     monkeypatch.setattr(VFA, "delete_file",
-                        lambda parent, backend, path, pane, *, permanent=False:
+                        lambda parent, backend, path, pane, *, permanent=False, then=None:
                         calls.append(permanent) or False)
     monkeypatch.setattr(MV.MediaViewerDialog, "current_path", lambda self: "/x/a.png")
     _picture(tmp_path / "pics", "a.png")
@@ -210,7 +221,7 @@ def test_safety_del_on_a_share_says_where_the_trash_is(tmp_path, home, asked, mo
     fs = _ShareFS()
     pic = _picture(tmp_path / "pics", "a.png")
     assert T.shared_trash_folder(fs) is not None
-    assert VFA.delete_file(None, fs, str(pic), None) is True
+    assert _deleted(VFA, None, fs, str(pic), None) is True
     assert not pic.exists()
     (title, question, folder), = shared
     assert "a.png" in question and folder == T.shared_trash_folder(fs)
@@ -225,7 +236,7 @@ def test_safety_on_a_share_delete_permanently_asks_its_own_question(tmp_path, ho
     monkeypatch.setattr(ST, "ask_move_to_shared_trash", lambda *a: ST.DELETE)
     fs = _ShareFS()
     pic = _picture(tmp_path / "pics", "a.png")
-    assert VFA.delete_file(None, fs, str(pic), None) is True
+    assert _deleted(VFA, None, fs, str(pic), None) is True
     assert not pic.exists()
     assert T.list_trash(fs) == []
     (title, text), = asked
@@ -250,5 +261,5 @@ def test_edge_a_private_trash_asks_the_plain_question(tmp_path, home, asked, mon
     monkeypatch.setattr(ST, "ask_move_to_shared_trash",
                         lambda *a: pytest.fail("a private trash is no share's"))
     pic = _picture(tmp_path / "pics", "b.png")
-    assert VFA.delete_file(None, LocalFS(), str(pic), None) is True
+    assert _deleted(VFA, None, LocalFS(), str(pic), None) is True
     assert len(asked) == 1

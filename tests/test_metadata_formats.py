@@ -6,6 +6,7 @@ ICC kept; pixels identical), sad (damaged / hostile input) and edge cases.
 
 from __future__ import annotations
 
+import functools
 import io
 import os
 import struct
@@ -457,7 +458,7 @@ def test_sad_broken_pdf_is_an_error_not_a_crash(tmp_path, monkeypatch):
 
 
 def test_happy_pypdf_removes_info_xmp_and_old_revisions(tmp_path):
-    pytest.importorskip("pypdf")
+    K.need_pypdf_cleaning()
     from pypdf import PdfReader
 
     src = K.write(tmp_path / "doc.pdf", K.pdf_bytes(incremental=True))
@@ -477,7 +478,7 @@ def test_happy_pypdf_removes_info_xmp_and_old_revisions(tmp_path):
 def test_edge_pypdf_cleaning_uses_no_deprecated_call(tmp_path):
     # pypdf 6 deprecated remove_orphans (gone in 7.0); the cleaner must
     # pick the keyword the installed pypdf understands.
-    pytest.importorskip("pypdf")
+    K.need_pypdf_cleaning()
     import warnings
 
     src = K.write(tmp_path / "doc.pdf", K.pdf_bytes(incremental=True))
@@ -487,8 +488,49 @@ def test_edge_pypdf_cleaning_uses_no_deprecated_call(tmp_path):
     assert K.MARK not in (tmp_path / "clean.pdf").read_bytes()
 
 
+def test_sad_cleaning_works_with_a_pypdf_that_needs_the_info_while_compressing(tmp_path, monkeypatch):
+    """Measured on Debian 13 (pypdf 5.4): every PDF failed with "'NoneType' object has
+    no attribute 'indirect_reference'" - pypdf 5.0 to 6.6 read the Info's object number
+    in compress_identical_objects, and the cleaner had removed the Info before it. Here
+    any pypdf behaves like those: the Info must still be there when it compresses."""
+    K.need_pypdf_cleaning()
+    from pypdf import PdfWriter
+
+    real = PdfWriter.compress_identical_objects
+
+    # (wraps: the cleaner asks the signature which keywords this pypdf takes -
+    # without it pypdf 7 was handed the old names it removed)
+    @functools.wraps(real)
+    def like_pypdf_5(self, *args, **kwargs):
+        assert self._info is not None, "the Info was removed before compress_identical_objects"
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(PdfWriter, "compress_identical_objects", like_pypdf_5)
+    src = K.write(tmp_path / "doc.pdf", K.pdf_bytes(incremental=True))
+    dst = tmp_path / "clean.pdf"
+    MF.pdf_clean(str(src), str(dst))
+    assert K.MARK not in dst.read_bytes()
+    assert MF.pdf_fields(str(dst))[0] == []
+
+
+def test_edge_a_value_the_info_points_to_is_dropped_with_it(tmp_path):
+    """The Info is emptied before the unreferenced objects are dropped and removed after:
+    an object only the Info pointed at (an indirect /Keywords) goes too."""
+    K.need_pypdf_cleaning()
+    from pypdf import PdfReader
+
+    src = K.write(tmp_path / "doc.pdf", K.pdf_bytes(indirect_info=True))
+    assert "SECRETKEYWORDS" in _values(MF.pdf_fields(str(src))[0])
+    dst = tmp_path / "clean.pdf"
+    MF.pdf_clean(str(src), str(dst))
+    out = dst.read_bytes()
+    assert b"SECRETKEYWORDS" not in out and K.MARK not in out
+    assert not PdfReader(str(dst)).metadata
+    assert "/Info" not in PdfReader(str(dst)).trailer
+
+
 def test_sad_pypdf_refuses_an_encrypted_pdf(tmp_path):
-    pytest.importorskip("pypdf")
+    K.need_pypdf_cleaning()
     from tests.media_testkit import encrypted_pdf_bytes
 
     src = K.write(tmp_path / "locked.pdf", encrypted_pdf_bytes())
@@ -595,3 +637,44 @@ def test_edge_the_fixture_colour_profile_is_stable_across_seconds():
     first = K.icc_profile()
     time.sleep(1.05)
     assert K.icc_profile() == first
+
+
+def _fake_pypdf(monkeypatch, *, setter: bool, compress: bool, version: str = "4.2.0") -> None:
+    import types
+
+    class Writer:
+        metadata = property(lambda self: None, (lambda self, value: None) if setter else None)
+
+    if compress:
+        Writer.compress_identical_objects = lambda self, **kwargs: None
+    module = types.ModuleType("pypdf")
+    module.PdfWriter, module.PdfReader, module.__version__ = Writer, object, version
+    monkeypatch.setitem(sys.modules, "pypdf", module)
+
+
+def test_sad_a_pypdf_before_5_reads_but_does_not_clean_and_says_so(tmp_path, monkeypatch):
+    """Fedora 44 ships pypdf 4.2: PdfWriter.metadata cannot be set there. The answer is "unavailable"
+    with the version, never "the PDF could not be rewritten: property 'metadata' ... no setter"."""
+    from core import metadata_tools as MT
+
+    _fake_pypdf(monkeypatch, setter=False, compress=False)
+    problem = MF.pypdf_cleaning_problem()
+    assert "pypdf 5.0 or newer" in problem and "installed: 4.2.0" in problem
+    src = K.write(tmp_path / "doc.pdf", K.pdf_bytes())
+    with pytest.raises(MF.Unavailable, match="pypdf 5.0 or newer"):
+        MF.pdf_clean(str(src), str(tmp_path / "out.pdf"))
+    assert not (tmp_path / "out.pdf").exists()
+    cap = MT.capabilities()[MF.PDF]
+    assert cap.read and not cap.remove and "5.0" in cap.reason
+
+
+def test_happy_a_pypdf_that_can_clean_has_no_problem(monkeypatch):
+    _fake_pypdf(monkeypatch, setter=True, compress=True, version="5.0.0")
+    assert MF.pypdf_cleaning_problem() == ""
+    _fake_pypdf(monkeypatch, setter=True, compress=False)      # a setter without compress_identical_objects
+    assert MF.pypdf_cleaning_problem() != ""
+
+
+def test_edge_no_pypdf_at_all_is_a_problem_not_an_exception(monkeypatch):
+    monkeypatch.setitem(sys.modules, "pypdf", None)
+    assert MF.pypdf_cleaning_problem() == "pypdf is not installed"

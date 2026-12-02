@@ -29,6 +29,7 @@ from PyQt6.QtCore import QTimer  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QInputDialog, QMessageBox  # noqa: E402
 
 from core.local_fs import LocalFS  # noqa: E402
+from tests.bg_wait import wait_background  # noqa: E402
 from models.file_item import FileItem  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -69,13 +70,21 @@ class SlowFS(LocalFS):
 
 
 def _ticks_during(fn):
+    """*fn()* returns at once - its backend calls run in the background
+    (ui.background_task, release review 0.15.186, N5-H1) - and the window
+    ticks while they are waited for; (its value, the ticks)."""
+    from tests.bg_wait import wait_background
+
     ticks = []
     timer = QTimer()
     timer.setInterval(20)
     timer.timeout.connect(lambda: ticks.append(1))
     timer.start()
     try:
+        began = time.monotonic()
         value = fn()
+        assert time.monotonic() - began < SlowFS.delay, "it waited for the backend here"
+        assert wait_background(15)
     finally:
         timer.stop()
     return value, len(ticks)
@@ -124,8 +133,10 @@ def test_happy_encrypt_and_decrypt_keep_the_window_live(pane, tmp_path):
 def test_sad_a_wrong_passphrase_is_still_said(pane, tmp_path):
     with _passphrases("pw", "pw"), mock.patch.object(QMessageBox, "information"):
         pane._encrypt_selected_file(FileItem(name="secret.txt"))
+        wait_background(15)
     with _passphrases("wrong"), mock.patch.object(QMessageBox, "warning") as warning:
         pane._decrypt_selected_file(FileItem(name="secret.txt.axenc"))
+        wait_background(15)
     warning.assert_called_once()
     assert "Wrong passphrase" in warning.call_args.args[2]
 
@@ -135,6 +146,7 @@ def test_sad_an_existing_ciphertext_is_still_asked_about(pane, tmp_path):
     with _passphrases("pw", "pw"), mock.patch.object(
             QMessageBox, "question", return_value=QMessageBox.StandardButton.No) as question:
         pane._encrypt_selected_file(FileItem(name="secret.txt"))
+        wait_background(15)
     question.assert_called_once()
     assert (tmp_path / "secret.txt.axenc").read_bytes() == b"older"
 
@@ -151,7 +163,7 @@ def test_happy_show_link_target_reads_off_the_gui_thread(pane, tmp_path):
     with mock.patch.object(QMessageBox, "information") as info:
         _none, ticks = _ticks_during(pane._show_link_target)
     assert info.call_args.args[2] == f"link -> {tmp_path / 'secret.txt'}"
-    assert ticks >= 1 and pane._backend.threads == ["off-gui"]
+    assert ticks >= 1 and pane._backend.threads == ["background-task"]
 
 
 def test_happy_the_hex_editor_saves_off_the_gui_thread(tmp_path):

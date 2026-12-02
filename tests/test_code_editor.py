@@ -33,7 +33,9 @@ pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from core.local_fs import LocalFS  # noqa: E402
+from tests.bg_wait import wait_background  # noqa: E402
 from core.text_document import TextDocument  # noqa: E402
+from tests.bg_wait import searched  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 FS = LocalFS()
@@ -259,10 +261,12 @@ def test_happy_tabs_modified_marker_and_save(window, tmp_path):
     assert window.tabs.tabText(window.tabs.indexOf(ta)).endswith("*")
     window.tabs.setCurrentWidget(ta)
     window.save_current()
+    assert wait_background()  # (the save runs in the background)
     assert a.read_text() == "print(1)\n# x"
     assert not window.tabs.tabText(window.tabs.indexOf(ta)).endswith("*")
     _type_at_end(tb, "!")
     window.save_all()
+    assert wait_background()
     assert b.read_text() == "bee\n!"
     assert ta.editor.language == "Python"
 
@@ -297,11 +301,11 @@ def test_happy_find_and_replace_with_regex(window, tmp_path):
     window.show_find(replace=True)
     bar.find_edit.setText("c.t")
     bar.regex.setChecked(True)
-    assert bar.find_next()
+    assert searched(bar, bar.find_next())
     assert tab.editor.textCursor().selectedText() == "cat"
     bar.case.setChecked(False)
     bar.replace_edit.setText("dog")
-    assert bar.replace_all() == 3
+    assert searched(bar, bar.replace_all()) == 3
     assert tab.editor.toPlainText() == "dog hat dog\ndog bat\n"
 
 
@@ -314,7 +318,7 @@ def test_happy_case_and_whole_word(window, tmp_path):
     bar.case.setChecked(True)
     bar.whole_word.setChecked(True)
     bar.replace_edit.setText("X")
-    assert bar.replace_all() == 1
+    assert searched(bar, bar.replace_all()) == 1
     assert window.current_tab().editor.toPlainText() == "Cat X concat\n"
 
 
@@ -325,7 +329,7 @@ def test_sad_an_invalid_regex_is_said(window, tmp_path):
     bar = window.find_bar
     bar.regex.setChecked(True)
     bar.find_edit.setText("(unclosed")
-    assert not bar.find_next()
+    assert not searched(bar, bar.find_next())
     assert "regex" in bar.message.text().lower()
 
 
@@ -341,6 +345,9 @@ def test_sad_closing_a_modified_tab_asks_and_cancel_keeps_it(window, tmp_path):
     with mock.patch("ui.editor_window.QMessageBox.question",
                     return_value=QMessageBox.StandardButton.Save):
         window.close_tab(window.tabs.indexOf(tab))
+        # (the tab closes once its save, in the background, has written it)
+        assert wait_background()
+        APP.processEvents()
     assert window.tabs.count() == 0 and p.read_text() == "x\ny"
 
 
@@ -351,8 +358,10 @@ def test_sad_a_conflict_asks_before_overwriting(window, tmp_path):
     p.write_text("changed elsewhere\n")
     _type_at_end(tab, "y")
     with mock.patch("ui.editor_window.QMessageBox.question",
-                    return_value=QMessageBox.StandardButton.No):
+                    return_value=QMessageBox.StandardButton.No) as asked:
         window.save_current()
+        assert wait_background()  # (the question comes after the check, in the background)
+    asked.assert_called_once()
     assert p.read_text() == "changed elsewhere\n"
 
 
@@ -384,9 +393,11 @@ def test_edge_line_ending_and_encoding_menus(window, tmp_path):
     window.set_newline("\r\n")
     assert window.tabs.tabText(window.tabs.indexOf(tab)).endswith("*")
     window.save_current()
+    assert wait_background()
     assert p.read_bytes() == b"a\r\nb\r\n"
     window.set_encoding("utf-16")
     window.save_current()
+    assert wait_background()
     assert p.read_bytes().decode("utf-16") == "a\r\nb\r\n"
     assert "CRLF" in window.eol_label.text() and "UTF-16" in window.encoding_label.text().upper()
 
@@ -436,6 +447,7 @@ def test_e2e_edit_from_the_pane_opens_a_tab_and_refreshes_after_save(tmp_path):
         assert tab.editor.language == "Python"
         _type_at_end(tab, "y = 2\n")
         editor.save_current()
+        assert wait_background()
         assert (folder / "code.py").read_text() == "x = 1\ny = 2\n"
 
         def size_of_code():
@@ -515,8 +527,9 @@ def test_edge_replace_all_leaves_nbsp_and_line_separators_alone(window, tmp_path
     bar = window.find_bar
     bar.find_edit.setText("x")
     bar.replace_edit.setText("y")
-    assert bar.replace_all() == 1
+    assert searched(bar, bar.replace_all()) == 1
     window.save_current()
+    assert wait_background()
     assert path.read_bytes() == "a b c y\n".encode()
 
 
@@ -528,6 +541,7 @@ def test_e2e_a_utf16_file_with_a_cut_last_byte_opens_in_a_tab(window, tmp_path):
     assert tab is not None and not warned.called
     _type_at_end(tab, "!")
     window.save_current()
+    assert wait_background()
     assert path.read_bytes() == b"\xff\xfeh\x00i\x00\n!"
 
 
@@ -834,13 +848,13 @@ def test_happy_find_selects_the_match_after_an_emoji(window, tmp_path):
     bar = window.find_bar
     window.show_find()
     bar.find_edit.setText("needle")
-    assert bar.find_next()
+    assert searched(bar, bar.find_next())
     assert tab.editor.textCursor().selectedText() == "needle"
     first = tab.editor.textCursor().selectionStart()
-    assert bar.find_next()  # on to the second one, past two more emoji
+    assert searched(bar, bar.find_next())  # on to the second one, past two more emoji
     assert tab.editor.textCursor().selectedText() == "needle"
     assert tab.editor.textCursor().selectionStart() > first
-    assert bar.find_next(backwards=True)
+    assert searched(bar, bar.find_next(backwards=True))
     assert tab.editor.textCursor().selectionStart() == first
 
 
@@ -852,9 +866,9 @@ def test_happy_replace_one_after_an_emoji_replaces_the_match(window, tmp_path):
     window.show_find(replace=True)
     bar.find_edit.setText("cat")
     bar.replace_edit.setText("dog")
-    assert bar.find_next()
-    bar.replace_one()
-    bar.replace_one()
+    assert searched(bar, bar.find_next())
+    searched(bar, bar.replace_one())
+    searched(bar, bar.replace_one())
     assert tab.editor.toPlainText() == "\U0001f600 dog \U0001f600 dog\n"
 
 
@@ -867,8 +881,8 @@ def test_edge_replace_one_replaces_a_match_across_a_line_break(window, tmp_path)
     bar.regex.setChecked(True)
     bar.find_edit.setText(r"a\nb")
     bar.replace_edit.setText("X")
-    assert bar.find_next()
-    bar.replace_one()
+    assert searched(bar, bar.find_next())
+    searched(bar, bar.replace_one())
     assert tab.editor.toPlainText() == "X\nc\n"
 
 
@@ -881,8 +895,8 @@ def test_edge_replace_one_with_a_no_break_space_in_the_match(window, tmp_path):
     window.show_find(replace=True)
     bar.find_edit.setText("one two")
     bar.replace_edit.setText("three")
-    assert bar.find_next()
-    bar.replace_one()
+    assert searched(bar, bar.find_next())
+    searched(bar, bar.replace_one())
     assert tab.editor.toPlainText() == "three\n"
 
 
@@ -893,7 +907,7 @@ def test_sad_find_after_an_emoji_that_is_not_there_says_not_found(window, tmp_pa
     bar = window.find_bar
     window.show_find()
     bar.find_edit.setText("missing")
-    assert not bar.find_next()
+    assert not searched(bar, bar.find_next())
     assert bar.message.text() == "Not found"
     assert not tab.editor.textCursor().hasSelection()
 
@@ -967,7 +981,17 @@ def test_happy_save_on_closing_the_main_window_writes_before_the_teardown(
     with mock.patch("ui.editor_window.QMessageBox.question",
                     return_value=QMessageBox.StandardButton.Save), \
             mock.patch.object(TextDocument, "save", save):
-        assert win.close() is True
+        # (the save runs in the background: the editor closes once it is
+        # written, and the quit goes on by itself then)
+        win.show()
+        assert win.close() is False
+        import time as _time
+
+        end = _time.monotonic() + 10
+        while win.isVisible() and _time.monotonic() < end:
+            QApplication.processEvents()
+            _time.sleep(0.01)
+        assert not win.isVisible()
     assert (tmp_path / "a.txt").read_text() == "kept\nmore"
     assert torn_down_at_save == [False]
 

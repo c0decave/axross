@@ -23,6 +23,7 @@ import errno
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -204,11 +205,19 @@ def test_sad_the_import_names_each_cause_and_no_class_names(manager, boxes, tmp_
 
     class Window(QWidget):
         _profile_manager = manager
+        # (the report, after the profiles were added on the keyring worker)
+        _profiles_imported = MW.MainWindow._profiles_imported
 
     window = Window()
     with mock.patch.object(QFileDialog, "getOpenFileName",
                            staticmethod(lambda *a, **k: (str(source), ""))):
         MW.MainWindow._import_profiles_json(window)
+        from ui import background_task as BT
+
+        end = time.monotonic() + 10
+        while BT.RUNNING and time.monotonic() < end:
+            QApplication.processEvents()
+            time.sleep(0.01)
     report = boxes[-1][2]
     assert "keyring unavailable" not in report
     assert "ValueError" not in report

@@ -46,8 +46,11 @@ def test_happy_the_image_viewer_opens_a_pgm(tmp_path):
     img = QImage(32, 16, QImage.Format.Format_Grayscale8)
     img.fill(QColor("gray"))
     assert img.save(str(path), "PGM")
+    from tests.bg_wait import decoded
+
     with mock.patch("ui.image_viewer.QMessageBox") as box:
         dlg = ImageViewerDialog(LocalFS(), str(path), siblings=[str(path)])
+        assert decoded(dlg)  # (in the background since release review 0.15.186, N6-M1)
     try:
         assert not box.warning.called
         assert dlg.loaded

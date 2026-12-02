@@ -19,6 +19,7 @@ Driven end to end against a real ``rsync --daemon`` on 127.0.0.1.
 
 from __future__ import annotations
 
+import os
 import shutil
 import socket
 import subprocess
@@ -30,6 +31,16 @@ import pytest
 
 RSYNC = shutil.which("rsync")
 pytestmark = pytest.mark.skipif(not RSYNC, reason="rsync binary not installed")
+
+
+def _as_the_test_user() -> str:
+    """rsyncd's module lines that keep it the user who wrote the files. As
+    root it serves a module as "nobody" (its default uid), and nobody may
+    not delete what root wrote: every removal ended in code 23,
+    "Permission denied" (the distro CI ran its tests as root)."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return ""
+    return f"uid = {os.geteuid()}\ngid = {os.getegid()}\n"
 
 
 def _free_port() -> int:
@@ -59,7 +70,7 @@ def rsyncd():
     conf.write_text(
         f"pid file = {tmp}/pid\nuse chroot = no\nmotd file = {motd}\n"
         f"address = 127.0.0.1\nport = {port}\n"
-        f"[mod]\npath = {data}\nread only = no\n"
+        f"[mod]\npath = {data}\nread only = no\n" + _as_the_test_user()
     )
     daemon = subprocess.Popen(
         [RSYNC, "--daemon", "--no-detach", f"--config={conf}"],

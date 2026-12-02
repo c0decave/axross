@@ -93,7 +93,7 @@ def test_happy_each_section_says_where_the_tool_is(name):
     german = json.loads((Path(__file__).resolve().parents[1] / "resources/i18n/de.json")
                         .read_text(encoding="utf-8"))
     # The menu entries' catalogue keys carry their letter.
-    menu_keys = {"Duplicate Finder…": "&Duplicate Finder…", "Disk Usage…": "Dis&k Usage…"}
+    menu_keys = {"Duplicate Finder…": "Duplicate &Finder…", "Disk Usage…": "Dis&k Usage…"}
     for heading, needle in where.items():
         if name == "USAGE_de.md":
             needle = german.get(menu_keys.get(needle, needle), needle).replace("&", "")
@@ -119,7 +119,9 @@ def test_sad_media_player_and_bluetooth_name_the_way_they_are_switched_on(name):
         m = re.search(r"- \*\*%s\*\* \(([^)]*)\)" % tool, text)
         assert m, (name, tool)
         assert "verwalten" not in m.group(1) and "Manage" not in m.group(1), (name, m.group(0))
-    assert "Tools → Bluetooth" in text and "Extensions → Media Player" in text, name
+    # Tools → Devices → Bluetooth since Tools has submenus (UX audit of 2026-11-26).
+    assert re.search(r"Tools → (Devices|Geräte) → Bluetooth", text), name
+    assert "Extensions → Media Player" in text, name
 
 
 def test_edge_the_named_menu_entries_exist_in_the_code():
@@ -134,7 +136,8 @@ def test_edge_the_named_menu_entries_exist_in_the_code():
     arcade = (ROOT / "resources" / "extensions" / "arcade.py").read_text(encoding="utf-8")
     assert 'add_menu_action(tr("Arcade…")' in arcade
     english = _text("USAGE.md")
-    for path in ("View → Duplicate Index & History…", "View → Disk Usage…",
-                 "View → Scheduled Jobs…", "Tools → Run Active Pane Diagnostics…",
+    # The tools of View moved to Tools (UX audit of 2026-11-26, M1).
+    for path in ("Tools → Duplicate Index & History…", "Tools → Disk Usage…",
+                 "Tools → Scheduled Jobs…", "Tools → Run Active Pane Diagnostics…",
                  "Tools → Recovery Scan…", "Help → Scripting Guide"):
         assert path in " ".join(english.split()), path

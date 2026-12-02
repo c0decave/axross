@@ -174,10 +174,12 @@ def test_happy_the_audio_and_video_button_sits_beside_the_media_player(win) -> N
     action = _by_icon(win)["audio-settings"]
     assert action is win._av_settings_action
     assert "Audio & Video Settings" in action.toolTip()
-    # In the menus as well, as the same action (Tools, beside the other
-    # entries that open Settings on their page).
+    # In the menus as well, as the same action (Tools ▸ Audio ▸, beside the
+    # Audio Mixer).
     tools_menu = next(a.menu() for a in win.menuBar().actions() if a.text() == "&Tools")
-    assert action in tools_menu.actions()
+    audio = next(a.menu() for a in tools_menu.actions()
+                 if a.menu() is not None and a.menu().objectName() == "axToolsAudioMenu")
+    assert action in audio.actions()
     assert action.text().replace("&&", "\0").replace("&", "").replace("\0", "&") == \
         "Audio & Video Settings…"
 

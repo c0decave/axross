@@ -155,8 +155,9 @@ MODEM_CANDIDATES = (
 )
 #: An APK path ``pm path`` prints (``/data/app/~~x==/com.x-y==/base.apk``).
 APK_PATH_RE = re.compile(r"/[A-Za-z0-9._~+=,@\-]+(?:/[A-Za-z0-9._~+=,@\-]+)*\.apk")
-#: reboot's targets.
-REBOOT_MODES = ("system", "recovery", "bootloader")
+#: reboot's targets: fastboot is fastbootd (userspace fastboot), sideload
+#: recovery waiting for ``adb sideload`` (init handles both, Android 10+).
+REBOOT_MODES = ("system", "recovery", "bootloader", "fastboot", "sideload")
 
 #: SMS boxes: the URI of each and the ``type`` column's value.
 SMS_BOXES = {"all": ("content://sms", None), "inbox": ("content://sms/inbox", 1),
@@ -778,6 +779,39 @@ class AndroidTools:
             out = bytes(out).decode("utf-8", "replace")
         return int(result.returncode), out
 
+    def run_many(self, *commands, timeout: float = QUERY_TIMEOUT,
+                 cap: int = OUTPUT_CAP) -> list[tuple[int, str]]:
+        """:meth:`run` of each argument vector of *commands*, in order -
+        at the same time where the shell says so (``parallel_exec_safe``:
+        core.adb_client's session, where each command is a stream of its
+        own): ``pm`` and ``dumpsys`` each wait a while for the system
+        server, side by side the phone answers all in the time of one."""
+        if len(commands) < 2 or not getattr(self.shell, "parallel_exec_safe", False):
+            return [self.run(*argv, timeout=timeout, cap=cap) for argv in commands]
+        import threading
+
+        self.check()
+        results: list = [None] * len(commands)
+
+        def one(i: int, argv) -> None:
+            try:
+                results[i] = (True, self.run(*argv, timeout=timeout, cap=cap))
+            except BaseException as exc:  # noqa: BLE001 - raised in the caller's thread
+                results[i] = (False, exc)
+
+        threads = [threading.Thread(target=one, args=(i, argv), name="axross-device-query",
+                                    daemon=True) for i, argv in enumerate(commands)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            # Each command has its time-out (and the call's deadline): no
+            # join waits longer than that.
+            thread.join()
+        for ok, value in results:
+            if not ok:
+                raise value
+        return [value for _ok, value in results]
+
     def getprops(self, names) -> dict[str, str]:
         """The values of the properties *names*, one ``getprop NAME`` each in
         one command, split by a random line no value can know (a full
@@ -892,6 +926,11 @@ class AndroidTools:
     # -- apps -----------------------------------------------------------------
     def _package_lines(self, *flags: str) -> list[str]:
         _status, out = self.run("pm", "list", "packages", *flags)
+        return self._package_lines_of(out, flags)
+
+    @staticmethod
+    def _package_lines_of(out: str, flags) -> list[str]:
+        """The ``package:`` lines of a ``pm list packages FLAGS`` answer."""
         lines = [line.strip() for line in out.replace("\r", "").split("\n")]
         found = [line for line in lines if line.startswith("package:")]
         if not found and any(word in out.lower()
@@ -900,8 +939,12 @@ class AndroidTools:
         return found
 
     def _package_set(self, *flags: str) -> set[str]:
+        return self._package_set_of(self._package_lines(*flags))
+
+    @staticmethod
+    def _package_set_of(lines: list[str]) -> set[str]:
         out = set()
-        for line in self._package_lines(*flags):
+        for line in lines:
             entry = _package_entry(line)
             if entry is not None:
                 out.add(entry["package"])
@@ -917,15 +960,24 @@ class AndroidTools:
         offset = check_int(args, "offset", 0, 0, 1_000_000)
         which = {"all": [], "user": ["-3"], "system": ["-s"]}[kind]
         lines = None
-        for extra in (["-i", "-U", "--show-versioncode"], ["-i", "-U"], ["-i"], []):
+        extras = (["-i", "-U", "--show-versioncode"], ["-i", "-U"], ["-i"], [])
+        # The three lists side by side (run_many); an older pm that refuses
+        # an option is asked again with fewer.
+        queries = [("pm", "list", "packages", *which, *extras[0]), ("pm", "list", "packages", "-d")]
+        if kind == "all":
+            queries.append(("pm", "list", "packages", "-s"))
+        answers = self.run_many(*queries)
+        disabled = self._package_set_of(self._package_lines_of(answers[1][1], ("-d",)))
+        system = (self._package_set_of(self._package_lines_of(answers[2][1], ("-s",)))
+                  if kind == "all" else set())
+        for n, extra in enumerate(extras):
             try:
-                lines = self._package_lines(*which, *extra)
+                lines = (self._package_lines_of(answers[0][1], (*which, *extra)) if n == 0
+                         else self._package_lines(*which, *extra))
                 break
             except DeviceRefused as exc:
                 if "unknown option" not in str(exc).lower() or not extra:
                     raise
-        system = self._package_set("-s") if kind == "all" else set()
-        disabled = self._package_set("-d")
         apps = []
         for line in lines or []:
             entry = _package_entry(line)
@@ -948,6 +1000,11 @@ class AndroidTools:
 
     def _apk_paths(self, package: str) -> list[str]:
         _status, out = self.run("pm", "path", package)
+        return self._apk_paths_of(out)
+
+    @staticmethod
+    def _apk_paths_of(out: str) -> list[str]:
+        """The APK paths of a ``pm path`` answer."""
         paths = []
         for line in out.replace("\r", "").split("\n"):
             line = line.strip()
@@ -1017,10 +1074,16 @@ class AndroidTools:
 
     def app_info(self, args: dict) -> dict:
         package = check_package(args.get("package"))
-        paths = self._installed(package)
-        _status, out = self.run("dumpsys", "package", package, cap=4 * 1024 * 1024)
+        # pm path, dumpsys and the disabled list side by side (run_many).
+        (_s1, listed), (_s2, out), (_s3, off) = self.run_many(
+            ("pm", "path", package), ("dumpsys", "package", package),
+            ("pm", "list", "packages", "-d"), cap=4 * 1024 * 1024)
+        paths = self._apk_paths_of(listed)
+        if not paths:
+            raise DeviceRefused(f"{package} is not installed on the device (list_apps lists the "
+                                "installed ones)")
         info = parse_dumpsys_package(out, package)
-        disabled = package in self._package_set("-d")
+        disabled = package in self._package_set_of(self._package_lines_of(off, ("-d",)))
         return {"package": package, "apk_paths": paths, "enabled": not disabled, **info}
 
     def start_app(self, args: dict) -> dict:
@@ -1326,13 +1389,51 @@ class AndroidTools:
                 ids.append(match.group(1))
         if not ids and "No result found" not in out and out.strip():
             raise DeviceRefused(f"the SMS store gave no rows: {_first_error(out)}")
-        messages = []
-        for ident in ids[offset:offset + limit]:
-            message = self._sms_row(ident, body_cap)
-            if message is not None:
-                messages.append(message)
+        messages = [m for m in self._sms_rows(ids[offset:offset + limit], body_cap) if m is not None]
         return {"box": box, "count": len(ids), "offset": offset, "messages": messages,
                 "truncated": offset + limit < len(ids)}
+
+    _ROW_START_RE = re.compile(r"(?:^|\n)Row: ([0-9]{1,7}) _id=([0-9]{1,12}), thread_id=")
+
+    def _sms_rows(self, idents: list[str], body_cap: int) -> list:
+        """The messages *idents* (row ids, digits only), in that order - one
+        ``content query`` for all of them (``--where "_id IN (...)"``): each
+        query starts a Java VM on the phone, half a second; 50 messages one
+        by one took half a minute. The answer is taken only when it reads as
+        exactly one row per id, numbered 0, 1, 2 ... in order, each id once:
+        a message's text can hold a line that looks like the start of a row,
+        and then the rows are asked one by one, as before, each answer one
+        row of its own (:meth:`_sms_row`)."""
+        if not idents:
+            return []
+        if len(idents) == 1:
+            return [self._sms_row(idents[0], body_cap)]
+        cap = OUTPUT_CAP
+        _status, out = self.run("content", "query", "--uri", "content://sms", "--where",
+                                f"_id IN ({','.join(idents)})", "--projection",
+                                "_id:thread_id:date:date_sent:read:type:address:body", cap=cap)
+        text = out.replace("\r", "").strip("\n")
+        starts = list(self._ROW_START_RE.finditer(text))
+        found = [m.group(2) for m in starts]
+        if (len(out.encode("utf-8", "replace")) >= cap or len(starts) != len(idents)
+                or [int(m.group(1)) for m in starts] != list(range(len(starts)))
+                or sorted(found) != sorted(idents) or len(set(found)) != len(found)):
+            return [self._sms_row(ident, body_cap) for ident in idents]
+        rows: dict[str, str] = {}
+        for n, m in enumerate(starts):
+            begin = m.start() + (1 if text[m.start()] == "\n" else 0)
+            end = starts[n + 1].start() if n + 1 < len(starts) else len(text)
+            row = text[begin:end]
+            rows[m.group(2)] = "Row: 0 " + row[len(f"Row: {m.group(1)} "):]
+        return [self._sms_from(ident, rows[ident].strip("\n"), body_cap) for ident in idents]
+
+    def read_sms(self, ident: int, max_body: int = SMS_BODY_MAX) -> dict | None:
+        """The message with the row id *ident* (as list_sms gives one), None
+        when there is none (core.messages_adb reads a conversation so)."""
+        if isinstance(ident, bool) or not isinstance(ident, int) or ident < 0:
+            raise ValueError("ident must be a row id")
+        return self._sms_row(str(ident), check_int({"max_body": max_body}, "max_body",
+                                                   SMS_BODY_DEFAULT, 1, SMS_BODY_MAX))
 
     _SMS_ROW_RE = re.compile(
         r"Row: 0 _id=([0-9]+), thread_id=(\S*), date=(\S*), date_sent=(\S*), read=(\S*), "
@@ -1342,7 +1443,10 @@ class AndroidTools:
         _status, out = self.run("content", "query", "--uri", "content://sms", "--where", f"_id={ident}",
                                 "--projection", "_id:thread_id:date:date_sent:read:type:address:body",
                                 cap=256 * 1024)
-        text = out.replace("\r", "").strip("\n")
+        return self._sms_from(ident, out.replace("\r", "").strip("\n"), body_cap)
+
+    def _sms_from(self, ident: str, text: str, body_cap: int) -> dict | None:
+        """The message *ident* from its row *text* (``Row: 0 _id=...``)."""
         match = self._SMS_ROW_RE.match(text)
         if match is None or match.group(1) != ident:
             return None
@@ -1936,7 +2040,9 @@ def tool_definitions(device_requires: str = DEVICE_REQUIRES) -> list[dict]:
              "Returns: {rebooting, mode, note}."),
          "properties": {
              "mode": {"type": "string", "enum": list(REBOOT_MODES), "default": "system",
-                      "description": "system: Android; recovery; bootloader (fastboot)."}},
+                      "description": "system: Android; recovery; bootloader (fastboot); fastboot: "
+                                     "fastbootd (userspace fastboot); sideload: recovery "
+                                     "waiting for adb sideload."}},
          "required": [],
          "annotations": _annotations("Reboot the Android device", read_only=False, destructive=True,
                                      idempotent=False),

@@ -105,16 +105,24 @@ def test_sad_a_second_member_keeps_the_first_members_file(win, archive):
     assert win._archive_member_tempdirs == []
 
 
+def _tabs(editor, count: int, seconds: float = 10.0) -> bool:
+    """(the text is read in the background) the editor holds *count* tabs within *seconds*."""
+    end = time.monotonic() + seconds
+    while editor.tabs.count() < count and time.monotonic() < end:
+        _settle(0.05)
+    return editor.tabs.count() == count
+
+
 def test_edge_a_text_member_keeps_its_file_while_its_tab_is_open(win, archive):
     win._archive_open_member(archive, "one.txt", view="text")
     _settle()
     editor = win._editor()
-    assert editor.tabs.count() == 1
+    assert _tabs(editor, 1)
     first_tab = editor.tabs.widget(0)
     first_path = first_tab.path
     win._archive_open_member(archive, "two.txt", view="text")
     _settle()
-    assert editor.tabs.count() == 2
+    assert _tabs(editor, 2)
     assert os.path.isfile(first_path)
     assert first_tab.read_only  # an archive member is shown, not edited
     editor.close_tab(editor.tabs.indexOf(first_tab))

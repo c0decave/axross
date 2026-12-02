@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QByteArray, Qt, QTimer
+from PyQt6.QtCore import QByteArray, QEvent, QObject, Qt, QTimer
 from PyQt6.QtGui import QAction, QColor, QKeySequence, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QSplitter,
     QTabBar,
     QToolBar,
+    QToolButton,
     QWidget,
 )
 
@@ -93,6 +94,12 @@ log = logging.getLogger(__name__)
 #: 4 MiB as well): enough for the batch of a move of a few thousand files.
 #: A larger batch is read whole before it is undone (core.undo.complete_batch).
 UNDO_JOURNAL_EVENTS = 20000
+#: Diagnostics or a recovery scan of a pane's folder, at most (s).
+DIAGNOSTICS_TIMEOUT_S = 600.0
+#: A FUSE unmount when its pane closes or axross quits, at most (s).
+FUSE_UNMOUNT_AT_CLOSE_S = 60.0
+#: How long Quit waits for the keyring's writes before it asks again (s).
+KEYRING_QUIT_WAIT_S = 30.0
 
 
 def _under_any(path: str, roots: set[str]) -> bool:
@@ -303,6 +310,34 @@ def _decode_window_state(value) -> bytes | None:
         return None
 
 
+#: _quick_connect_profile's stored password not read yet.
+_UNREAD = object()
+
+#: The most panes ``axross PATH ...`` opens: up to this many PATHs get a
+#: pane each; more are shown by folder - a pane per folder, its PATHs
+#: selected (``axross -- *``: one pane) - and folders past this many are
+#: left out, which the status line says.
+COMMAND_LINE_PANES = 8
+#: The room one pane needs on the screen (px): the command line adds no
+#: more panes than fit beside the ones there.
+COMMAND_LINE_PANE_WIDTH = 300
+
+
+def command_line_groups(paths: list[str], most: int = COMMAND_LINE_PANES
+                        ) -> tuple[list[list[str]], int]:
+    """The panes that show the absolute *paths* - each a list of paths of
+    one folder - and how many paths are left out (no file system is
+    touched): a pane per path for at most *most* of them, else a pane per
+    folder in the order of the paths, at most *most*."""
+    if len(paths) <= most:
+        return [[path] for path in paths], 0
+    by_folder: dict[str, list[str]] = {}
+    for path in paths:
+        by_folder.setdefault(os.path.dirname(path) or path, []).append(path)
+    groups = list(by_folder.values())
+    return groups[:most], sum(len(group) for group in groups[most:])
+
+
 def _defer_while_alive(widgets, fn) -> None:
     """Run *fn* on the next event-loop pass unless one of *widgets* was
     deleted meanwhile. PyQt6's singleShot has no context-object form, and a
@@ -435,6 +470,19 @@ class _Translated(str):
     parts): not looked up in the catalogue a second time."""
 
 
+class _DockCloseWatch(QObject):
+    """Calls *closed()* when the dock it watches gets a close event."""
+
+    def __init__(self, parent, closed) -> None:
+        super().__init__(parent)
+        self._closed = closed
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt override
+        if event.type() == QEvent.Type.Close:
+            self._closed()
+        return False
+
+
 class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWindow):
     """Main application window with file panes."""
 
@@ -451,6 +499,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         _desktop_font_size()  # before a stored zoom changes the font
 
         self._panes: list[FilePaneWidget] = []
+        #: The FUSE mounts of closed panes being unmounted in the background
+        #: (or whose unmount failed): Quit waits for them or asks (N7-L5).
+        self._unmounting: list[dict] = []
         self._terminal_panes: list[TerminalPaneWidget] = []
         # Remote panes of a restored layout, waiting for Reconnect.
         self._pane_placeholders: list[DisconnectedPanePlaceholder] = []
@@ -532,9 +583,14 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         # the menus built at run time (ui.mnemonics; UX review round 7).
         from ui import mnemonics as _mnemonics
 
+        from ui.menu_tips import show_tooltips
+
         for _top in self.menuBar().actions():
             if _top.menu() is not None:
                 _mnemonics.install(_top.menu())
+                # Their tooltips shown, also in the submenus built at run time
+                # (UX audit of 2026-11-26, H3).
+                show_tooltips(_top.menu())
         # A sign-in that shows a code in the browser asks for it here (Dropbox).
         from ui import auth_prompt as _auth_prompt
 
@@ -572,6 +628,13 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         self._reconnect_timer.setInterval(RECONNECT_INTERVAL_MS)
         self._reconnect_timer.timeout.connect(self._check_connections)
         self._reconnect_timer.start()
+        # How the phone changes ended that axross left to finish when it quit
+        # last ("Quit, Let It Finish"; ui.android_hub) - said once it runs.
+        _left = QTimer(self)
+        _left.setSingleShot(True)
+        # (a method, not a lambda: see deleteLater)
+        _left.timeout.connect(self._report_left_phone_changes)
+        _left.start(1500)
 
         # Track which panes received transfers for auto-refresh
         self._transfer_target_panes: set[FilePaneWidget] = set()
@@ -628,6 +691,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         self.extension_host.load_enabled()
         # The tool buttons need the docks and the extension host.
         self._add_tool_buttons(self._tools_toolbar)
+        self._add_findability_buttons(self._tools_toolbar)
         self._setup_toolbar_reorder()
         self._fit_toolbars()
 
@@ -661,6 +725,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         self._menu_icon(connect_action, "connection-manager")
 
         ssh_menu = file_menu.addMenu(tr("Import SSH &Config"))
+        self._menu_icon(ssh_menu.menuAction(), "key")
         ssh_default_action = ssh_menu.addAction(tr("From ~/.ssh/config"))
         ssh_default_action.triggered.connect(self._import_ssh_config)
         ssh_file_action = ssh_menu.addAction(tr("From File…"))
@@ -710,24 +775,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         undo_action.setShortcut(QKeySequence("Ctrl+Z"))
         undo_action.setToolTip(tr("Reverse the most recent move or trash"))
         undo_action.triggered.connect(self._undo_last_operation)
-        edit_menu.addSeparator()
-        # Alt+F7 is the commander file managers' Find; Ctrl+F stays the
-        # pane filter and Ctrl+Shift+F Find in Index.
-        self._find_files_action = edit_menu.addAction(tr("&Find Files…"))
-        self._find_files_action.setObjectName("axFindFilesAction")
-        self._find_files_action.setShortcuts([QKeySequence("Alt+F7"), QKeySequence("Ctrl+Alt+F")])
-        self._find_files_action.setToolTip(
-            tr("Search folders on any open connection by name, type, content and inside archives")
-        )
-        self._find_files_action.triggered.connect(lambda _checked=False: self._open_find_files())
-        self._index_folder_action = edit_menu.addAction(tr("&Index Active Folder…"))
-        self._index_folder_action.setToolTip(
-            tr("Record names, sizes and dates below the active pane's folder in the offline "
-               "index, for Find in Index and Find Files")
-        )
-        self._index_folder_action.triggered.connect(
-            lambda _checked=False: self._index_active_folder()
-        )
+        # Find Files and Index Active Folder are in the Search menu (below).
         edit_menu.addSeparator()
         # Every preference in one window (ui.settings_dialog). The menu
         # role puts it into the application menu on macOS.
@@ -771,6 +819,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         # Layout-preset submenu + cycle hotkey. The submenu lists each
         # preset; the hotkey rotates through them in PRESET_ORDER.
         layout_menu = view_menu.addMenu(tr("La&yout Preset"))
+        self._menu_icon(layout_menu.menuAction(), "toggle-layout")
         from ui.layout_presets import PRESET_ORDER, preset_label
 
         for preset_name in PRESET_ORDER:
@@ -795,6 +844,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         from PyQt6.QtGui import QActionGroup
 
         theme_menu = view_menu.addMenu(tr("Th&eme"))
+        self._menu_icon(theme_menu.menuAction(), "theme")
         theme_group = QActionGroup(theme_menu)
         theme_group.setExclusive(True)
         self._theme_actions: dict[str, QAction] = {}
@@ -828,6 +878,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         view_menu.addSeparator()
 
         self._dock_view_menu = view_menu.addMenu(tr("P&anels"))
+        self._menu_icon(self._dock_view_menu.menuAction(), "window-dock")
         self._dock_view_menu.aboutToShow.connect(self._sync_mail_dock_view_actions)
         # The keyboard way between the window's areas - the panes, the
         # Transfers panel, every other panel in view. Tab in a file list
@@ -841,16 +892,6 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         self._prev_area_action.triggered.connect(lambda _c=False: self.focus_next_area(False))
 
         view_menu.addSeparator()
-
-        tagged_action = view_menu.addAction(tr("Tagged &Files…"))
-        tagged_action.setObjectName("axTaggedFilesAction")
-        self._tagged_action = tagged_action  # the toolbar shows it too
-        tagged_action.setToolTip(tr("Every tag and the files that carry it"))
-        tagged_action.triggered.connect(self._show_tagged_files)
-        find_action = view_menu.addAction(tr("Find in Inde&x…"))
-        self._find_index_action = find_action
-        find_action.setShortcut(QKeySequence("Ctrl+Shift+F"))
-        find_action.triggered.connect(self._open_metadata_search)
 
         self._view_media_action = view_menu.addAction(tr("&View Media…"))
         self._view_media_action.setToolTip(
@@ -867,36 +908,92 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         )
         self._menu_icon(self._view_selected_media_action, "media-view")
 
-        cas_action = view_menu.addAction(tr("&Duplicate Finder…"))
+        view_menu.addSeparator()
+
+        self._bookmarks_menu = view_menu.addMenu(tr("&Bookmarks"))
+        self._menu_icon(self._bookmarks_menu.menuAction(), "bookmark")
+        self._rebuild_bookmarks_menu()
+
+        # Search menu: every way to find files in one place - they were
+        # spread over Edit, View and Tools (UX audit of 2026-11-26, M1).
+        search_menu = menubar.addMenu(tr("&Search"))
+        search_menu.setObjectName("axSearchMenu")
+        # Alt+F7 is the commander file managers' Find; Ctrl+F stays the
+        # pane filter and Ctrl+Shift+F Find in Index.
+        self._find_files_action = search_menu.addAction(tr("&Find Files…"))
+        self._find_files_action.setObjectName("axFindFilesAction")
+        self._find_files_action.setShortcuts([QKeySequence("Alt+F7"), QKeySequence("Ctrl+Alt+F")])
+        self._find_files_action.setToolTip(
+            tr("Search folders on any open connection by name, type, content and inside archives")
+        )
+        self._find_files_action.triggered.connect(lambda _checked=False: self._open_find_files())
+        self._menu_icon(self._find_files_action, "find-files")
+        find_action = search_menu.addAction(tr("Find in Inde&x…"))
+        find_action.setObjectName("axFindInIndexAction")
+        self._find_index_action = find_action
+        find_action.setShortcut(QKeySequence("Ctrl+Shift+F"))
+        find_action.setToolTip(tr("Search the offline index of names, sizes and dates – also "
+                                  "of connections that are closed"))
+        find_action.triggered.connect(self._open_metadata_search)
+        self._index_folder_action = search_menu.addAction(tr("&Index Active Folder…"))
+        self._index_folder_action.setToolTip(
+            tr("Record names, sizes and dates below the active pane's folder in the offline "
+               "index, for Find in Index and Find Files")
+        )
+        self._index_folder_action.triggered.connect(
+            lambda _checked=False: self._index_active_folder()
+        )
+        self._network_search_action = search_menu.addAction(tr("Find on &Network Hosts (SMB)…"))
+        self._network_search_action.setToolTip(
+            tr("Your files on many SMB hosts at once – host list, addresses or CIDR, one login, read only")
+        )
+        self._network_search_action.triggered.connect(self._show_network_search)
+        self._menu_icon(self._network_search_action, "globe")
+        search_menu.addSeparator()
+        tagged_action = search_menu.addAction(tr("&Tagged Files…"))
+        tagged_action.setObjectName("axTaggedFilesAction")
+        self._tagged_action = tagged_action  # the toolbar shows it too
+        tagged_action.setToolTip(tr("Every tag and the files that carry it"))
+        tagged_action.triggered.connect(self._show_tagged_files)
+
+        # The Tools menu, made here and put on the menu bar after Workspace
+        # (below): its first section are the tools that were in View -
+        # they open windows of their own (UX audit M1).
+        tools_menu = QMenu(tr("&Tools"), self)
+        tools_menu.setObjectName("axToolsMenu")
+        cas_action = tools_menu.addAction(tr("Duplicate &Finder…"))
+        cas_action.setObjectName("axDuplicateFinderAction")
         cas_action.setShortcut(QKeySequence("Ctrl+Shift+D"))
+        cas_action.setToolTip(tr("Files with the same content, on any open connection"))
         cas_action.triggered.connect(self._open_cas_duplicates)
         self._menu_icon(cas_action, "duplicates")
 
-        cas_history_action = view_menu.addAction(tr("Duplicate Index && History…"))
+        cas_history_action = tools_menu.addAction(tr("Duplicate Index && History…"))
         cas_history_action.setToolTip(tr("Every scan of the duplicate index; remove or clear it"))
         cas_history_action.triggered.connect(self._open_cas_history)
         self._menu_icon(cas_history_action, "duplicates")  # its window's icon
 
-        disk_action = view_menu.addAction(tr("Dis&k Usage…"))
-        self._disk_usage_action = disk_action
-        disk_action.setToolTip(tr("Capacity of every open connection"))
-        disk_action.triggered.connect(self._open_disk_usage)
-
-        compare_action = view_menu.addAction(tr("Compare Pa&nes…"))
+        compare_action = tools_menu.addAction(tr("&Compare Panes…"))
         compare_action.setObjectName("axCompareAction")
         self._compare_action = compare_action
+        compare_action.setShortcut(QKeySequence("Ctrl+Alt+C"))
         compare_action.setToolTip(tr("Diff the active pane's tree against the target pane's"))
         compare_action.triggered.connect(self._open_compare_panes)
 
-        sched_action = view_menu.addAction(tr("Scheduled &Jobs…"))
+        disk_action = tools_menu.addAction(tr("Dis&k Usage…"))
+        disk_action.setObjectName("axDiskUsageAction")
+        self._disk_usage_action = disk_action
+        disk_action.setShortcut(QKeySequence("Ctrl+Alt+U"))
+        disk_action.setToolTip(tr("Capacity of every open connection"))
+        disk_action.triggered.connect(self._open_disk_usage)
+
+        sched_action = tools_menu.addAction(tr("Scheduled &Jobs…"))
+        sched_action.setObjectName("axScheduledJobsAction")
+        sched_action.setShortcut(QKeySequence("Ctrl+Alt+J"))
         sched_action.setToolTip(tr("Run scripts on a recurring schedule"))
         sched_action.triggered.connect(self._open_scheduler)
         self._menu_icon(sched_action, "clock")
-
-        view_menu.addSeparator()
-
-        self._bookmarks_menu = view_menu.addMenu(tr("&Bookmarks"))
-        self._rebuild_bookmarks_menu()
+        tools_menu.addSeparator()
 
         # Pane menu
         pane_menu = menubar.addMenu(tr("&Pane"))
@@ -923,6 +1020,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         equalize_action = pane_menu.addAction(tr("&Equalize Pane Sizes"))
         equalize_action.setShortcut(QKeySequence("Ctrl+Shift+E"))
         equalize_action.triggered.connect(self._equalize_pane_sizes)
+        equalize_action.setObjectName("axEqualizeAction")
         self._equalize_action = equalize_action
 
         pane_menu.addSeparator()
@@ -941,6 +1039,10 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         self._extract_pane_action = extract_action
 
         pane_menu.addSeparator()
+        # Pane > Open Terminal: a stand-in for the toolbar's action
+        # (_setup_toolbar), added in _setup_menu_mirrors - with this menu's
+        # own letter, the key shown stays the window action's (one owner).
+        self._pane_menu_terminal_slot = pane_menu.addSeparator()
 
         # The active pane's phone, when it is an ADB connection (ui.android_device).
         self._android_device_action = pane_menu.addAction(tr("Android &Device…"))
@@ -950,6 +1052,15 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             lambda _checked=False: self._open_android_device())
         self._menu_icon(self._android_device_action, "android")
         pane_menu.aboutToShow.connect(self._sync_android_device_action)
+        # The active pane's selected file in the SQLite browser (ui.sqlite_browser).
+        self._sqlite_browser_action = pane_menu.addAction(tr("Open as S&QLite Database"))
+        self._sqlite_browser_action.setObjectName("axSqliteBrowserAction")
+        self._sqlite_browser_action.setToolTip(
+            tr("Tables, rows, schema and a SQL editor for the selected database file"))
+        self._sqlite_browser_action.triggered.connect(
+            lambda _checked=False: self._open_sqlite_browser())
+        self._menu_icon(self._sqlite_browser_action, "database")
+        pane_menu.aboutToShow.connect(self._sync_sqlite_browser_action)
 
         pane_menu.addSeparator()
 
@@ -961,15 +1072,10 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
 
         self._build_workspace_menu(menubar)
 
-        # Tools menu
-        tools_menu = menubar.addMenu(tr("&Tools"))
-        tools_menu.setObjectName("axToolsMenu")
-        self._network_search_action = tools_menu.addAction(tr("&Find on Network Hosts (SMB)…"))
-        self._network_search_action.setToolTip(
-            tr("Your files on many SMB hosts at once – host list, addresses or CIDR, one login, read only")
-        )
-        self._network_search_action.triggered.connect(self._show_network_search)
-        self._menu_icon(self._network_search_action, "globe")
+        # Tools menu (made above, with the tools that were in View); the
+        # entries below are grouped into sections and submenus at its end
+        # (ui.menu_layout.group_tools_menu).
+        menubar.addMenu(tools_menu)
         diag_action = tools_menu.addAction(tr("Run Active Pane &Diagnostics…"))
         diag_action.triggered.connect(self._run_active_pane_diagnostics)
         self._menu_icon(diag_action, "diagnostics")
@@ -977,6 +1083,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         recovery_action.triggered.connect(self._run_recovery_scan)
         self._menu_icon(recovery_action, "recovery")
         editor_action = tools_menu.addAction(tr("Text &Editor"))
+        editor_action.setObjectName("axTextEditorAction")
+        # Not Ctrl+Alt+E: that is AltGr+E, the euro sign, on a German Windows keyboard.
+        editor_action.setShortcut(QKeySequence("Ctrl+Alt+W"))
         editor_action.setToolTip(
             tr("The editor window: new files, local files and every file opened for editing")
         )
@@ -1082,6 +1191,24 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             lambda _checked=False: self._open_extension_window("bundled:system_info",
                                                                "System Information"))
         self._menu_icon(self._system_info_action, "system-info")
+        # Android phones (ui.android_hub): the active pane's phone, else every phone
+        # this computer sees - over ADB, in fastboot, in sideload. The toolbar shows it too.
+        self._android_devices_action = tools_menu.addAction(tr("Android Device…"))
+        self._android_devices_action.setObjectName("axAndroidDevicesAction")
+        self._android_devices_action.setShortcut(QKeySequence("Ctrl+Alt+A"))
+        self._android_devices_action.triggered.connect(
+            lambda _checked=False: self._open_android_devices())
+        self._menu_icon(self._android_devices_action, "android")
+        # A phone's SMS and contacts (ui.messages_window): over USB with the
+        # companion app, or Bluetooth.
+        self._messages_action = tools_menu.addAction(tr("Messages…"))
+        self._messages_action.setObjectName("axMessagesAction")
+        self._messages_action.setShortcut(QKeySequence("Ctrl+Alt+M"))
+        self._messages_action.setToolTip(
+            tr("A phone's SMS and contacts – read, write and send – over USB (ADB) or "
+               "Bluetooth"))
+        self._messages_action.triggered.connect(lambda _checked=False: self._open_messages())
+        self._menu_icon(self._messages_action, "chat")
         metadata_settings_action = tools_menu.addAction(tr("&Metadata Settings…"))
         metadata_settings_action.setToolTip(
             tr("How Remove Metadata writes (in place or a cleaned copy) and whether it asks first")
@@ -1090,9 +1217,14 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             lambda _checked=False: self._show_metadata_settings()
         )
         self._menu_icon(metadata_settings_action, "metadata")
+        from ui.menu_layout import group_tools_menu
+
+        group_tools_menu(self, tools_menu)
 
         # Extensions menu: three fixed entries; loaded extensions add theirs
-        # below (ui.extension_host). Manage opens Settings > Extensions.
+        # below (ui.extension_host), and every extension that is switched
+        # off is listed at the end (ui.extension_offers, filled when the menu
+        # opens). Manage opens Settings > Extensions.
         self.extensions_menu = menubar.addMenu(tr("E&xtensions"))
         self.extensions_menu.setObjectName("axExtensionsMenu")
         manage_ext_action = self.extensions_menu.addAction(tr("&Manage Extensions…"))
@@ -1104,6 +1236,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         reload_ext_action = self.extensions_menu.addAction(tr("&Reload Extensions"))
         self._reload_ext_action = reload_ext_action  # the extension tools go below it
         reload_ext_action.triggered.connect(lambda _checked=False: self.extension_host.reload())
+        self.extensions_menu.aboutToShow.connect(self._refresh_extension_offers)
 
         # Help menu
         help_menu = menubar.addMenu(tr("&Help"))
@@ -1126,6 +1259,21 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         shortcuts_action.setShortcut(QKeySequence("Ctrl+F1"))
         shortcuts_action.triggered.connect(self._show_shortcuts)
         self._menu_icon(shortcuts_action, "keyboard")
+        # Every command, found by typing (ui.command_palette); the toolbar
+        # shows it too.
+        self._command_palette_action = help_menu.addAction(tr("&Command Palette…"))
+        self._command_palette_action.setObjectName("axCommandPaletteAction")
+        self._command_palette_action.setShortcut(QKeySequence("Ctrl+K"))
+        self._command_palette_action.setToolTip(
+            tr("Find any command by typing: menus, toolbar, the right-click commands, Settings"))
+        self._command_palette_action.triggered.connect(
+            lambda _checked=False: self.open_command_palette())
+        self._menu_icon(self._command_palette_action, "command-palette")
+        whats_new_action = help_menu.addAction(tr("&What's New…"))
+        whats_new_action.setObjectName("axWhatsNewAction")
+        whats_new_action.setToolTip(tr("The new features of this version, each with Show Me"))
+        whats_new_action.triggered.connect(lambda _checked=False: self.show_whats_new())
+        self._menu_icon(whats_new_action, "whats-new")
         help_menu.addSeparator()
         features_action = help_menu.addAction(tr("&Features…"))
         features_action.setObjectName("axFeaturesAction")
@@ -1209,10 +1357,36 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         manager_btn.setToolTip(tr("Open connection manager (Ctrl+Shift+N)"))
         manager_btn.triggered.connect(self._on_connect)
 
-        shell_btn = toolbar.addAction(tr("Shell"))
-        shell_btn.setToolTip(tr("Open inline terminal pane (Ctrl+Shift+T)"))
+        # One vocabulary for the terminals: Terminal Pane (a pane of the
+        # workspace), Terminal Panel (the dock), External Terminal (UX audit M5).
+        # Open Terminal: a new Terminal Pane where the focused pane is - its
+        # folder, on its SSH connection; a focused terminal is opened again.
+        # (its letter: View's T is Show Trash's; the Pane menu's stand-in
+        # has Open &Terminal)
+        shell_btn = toolbar.addAction(tr("Open Termi&nal"))
+        shell_btn.setObjectName("axNewTerminalPaneAction")
+        shell_btn.setToolTip(tr("Open Terminal: a new Terminal Pane in the focused pane's "
+                                "folder, on its SSH connection (Ctrl+Shift+T)"))
         shell_btn.setShortcut(QKeySequence("Ctrl+Shift+T"))
-        shell_btn.triggered.connect(self._open_shell_pane)
+        shell_btn.triggered.connect(lambda _checked=False: self._open_terminal_for_focus())
+        # Its arrow: a shell on a host picked from a list, and the Shell
+        # History of the terminals started from now on.
+        from ui.shell_history_menu import add_history_menu
+
+        shell_menu = QMenu(self)
+        shell_menu.setToolTipsVisible(True)
+        pick = shell_menu.addAction(tr("Terminal Pane on &Host…"))
+        pick.setObjectName("axTerminalOnHostAction")
+        self._menu_icon(pick, "server")
+        pick.setToolTip(tr("A Terminal Pane on this computer or on one of the open SSH "
+                           "connections, picked from a list"))
+        pick.triggered.connect(lambda _checked=False: self._open_shell_pane())
+        shell_menu.addSeparator()
+        add_history_menu(shell_menu)
+        shell_btn.setMenu(shell_menu)
+        shell_tool = toolbar.widgetForAction(shell_btn)
+        if isinstance(shell_tool, QToolButton):
+            shell_tool.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
 
         # Same toggle as View > Panels > Bookmark Sidebar. No shortcut of
         # its own: F12 belongs to the dock's toggleViewAction and a second
@@ -1274,7 +1448,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         refresh_btn.setShortcut(QKeySequence("Ctrl+R"))
         refresh_btn.triggered.connect(self._refresh_active)
 
-        # The shortcut belongs to View > Duplicate Finder; one owner per key.
+        # The shortcut belongs to Tools > Duplicate Finder; one owner per key.
         dupes_btn = toolbar.addAction(tr("Duplicate Finder"))
         dupes_btn.setToolTip(tr("Duplicate Finder (Ctrl+Shift+D)"))
         dupes_btn.triggered.connect(self._open_cas_duplicates)
@@ -1350,8 +1524,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 "View the images, PDFs and videos of this folder",
             ),
             (self._find_index_action, "find-index", "Find in the offline index (Ctrl+Shift+F)"),
-            (self._compare_action, "compare", "Compare the two panes"),
-            (self._disk_usage_action, "disk-usage", "Disk usage of this folder"),
+            (self._compare_action, "compare", "Compare the two panes (Ctrl+Alt+C)"),
+            (self._disk_usage_action, "disk-usage",
+             "Disk usage of every open connection (Ctrl+Alt+U)"),
             (
                 self._metadata_action,
                 "metadata",
@@ -1390,7 +1565,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             (self._analysis_dock.toggleViewAction(), "analysis",
              _Translated(tr("{title}: what the selected file is (Ctrl+Shift+I)").format(
                  title=tr(ANALYSIS_DOCK_TITLE)))),
-            (self._terminal_dock.toggleViewAction(), "terminal", "Terminal panel"),
+            (self._terminal_dock.toggleViewAction(), "terminal",
+             "Terminal Panel: shells at the bottom of the window (Open Terminal Here opens "
+             "there when Settings ▸ Terminal says so)"),
             (self._find_files_action, "find-files", "Find Files (Alt+F7)"),
             (self._scripts_dock.toggleViewAction(), "scripts",
              "Scripts: the saved scripts and the script editor"),
@@ -1412,6 +1589,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 buttons.append((self._av_settings_action, "audio-settings",
                                 "Audio & Video Settings: playback and voice"))
         buttons += [
+            (self._android_devices_action, "android",
+             "Android Device: the active pane's phone, or every phone over ADB and in fastboot "
+             "(Ctrl+Alt+A)"),
             (self._settings_action, "settings", "Settings (Ctrl+,)"),
             (self._features_action, "features", "Features: what is installed, what is missing"),
         ]
@@ -1426,11 +1606,12 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             action.setIcon(_ico(icon_name))
         # The right-click menu's own "Show Trash…" entry (its icon too).
         self._trash_action.setProperty("axCommand", "trash-browser")
-        # Every button is in the menus as well: Trash beside Tagged Files,
-        # the extension tools below the Extensions menu's fixed entries.
-        view_menu = self._tagged_action.associatedObjects()[0]
+        # Every button is in the menus as well: Trash in View after the
+        # media entries, the extension tools below the Extensions menu's
+        # fixed entries.
+        view_menu = self._view_selected_media_action.associatedObjects()[0]
         entries = view_menu.actions()
-        after = entries.index(self._tagged_action) + 1
+        after = entries.index(self._view_selected_media_action) + 1
         view_menu.insertAction(entries[after] if after < len(entries) else None,
                                self._trash_action)
         entries = self.extensions_menu.actions()
@@ -1478,6 +1659,35 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 tr("{title} could not be switched on: {why}").format(title=tr(title), why=why),
                 8000)
             return False
+        return True
+
+    #: The media player extension and its entry that plays files.
+    MEDIA_PLAYER_ID = "bundled:media_player"
+    MEDIA_PLAYER_PLAY = "Play in Media Player"
+
+    def play_in_media_player(self, backend, paths: list[str], *, pane=None) -> bool:
+        """A double-click on a sound file: *paths* of *backend* played in the
+        media player (the bundled extension; switched on after a question
+        when it is off) - its own "Play in Media Player", which plays a
+        local file where it is and copies a remote one off the GUI thread.
+        False when the player is off and stays off (the caller then hands
+        the file to the system application)."""
+        from ui.extension_host import ExtensionContext
+
+        if not self._switch_on_extension(self.MEDIA_PLAYER_ID, "Media Player"):
+            return False
+        host = self.extension_host
+        play = host.context_action(self.MEDIA_PLAYER_ID, self.MEDIA_PLAYER_PLAY)
+        if play is None:
+            return False
+        api, callback = play
+        folder = pane.current_path if pane is not None else ""
+        host.call(api, callback, ExtensionContext(backend=backend, folder=folder,
+                                                  paths=tuple(paths), pane=pane))
+        for dock in host.docks(self.MEDIA_PLAYER_ID):
+            dock.show()
+            dock.raise_()
+            self.reveal_extension_panel(dock)
         return True
 
     def _open_extension_window(self, ext_id: str, title: str) -> None:
@@ -1544,6 +1754,54 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             return
         pane.open_metadata("show")
 
+    def _add_findability_buttons(self, toolbar: QToolBar) -> None:
+        """The command palette on the toolbar (after Features), and the
+        extension manifests read in the background for the Extensions
+        menu's offers and the palette (ui.extension_offers)."""
+        from ui import extension_offers
+        from ui.icon_provider import icon as _ico
+
+        action = self._command_palette_action
+        toolbar.addAction(action)
+        action.setToolTip(tr("Command Palette: find any command by typing (Ctrl+K)"))
+        action.setProperty("axIcon", "command-palette")
+        action.setProperty(TOOL_ID_PROPERTY, "command-palette")
+        action.setIcon(_ico("command-palette"))
+        extension_offers.warm_cache(self)
+
+    def _refresh_extension_offers(self) -> None:
+        """Extensions menu, opening: the switched-off extensions at its end."""
+        if getattr(self, "extension_host", None) is None:
+            return
+        from ui import extension_offers
+
+        extension_offers.refresh(self, self.extensions_menu)
+
+    def open_command_palette(self, text: str = ""):
+        """Help > Command Palette… (Ctrl+K): every command, found by typing."""
+        from ui.command_palette import open_palette
+
+        return open_palette(self, text)
+
+    def show_whats_new(self):
+        """Help > What's New…: the new features, each with Show Me."""
+        from ui.whats_new import open_panel
+
+        return open_panel(self)
+
+    def offer_whats_new(self):
+        """At the start (main.py): the What's New panel, once after an
+        update - not at the very first start (that one offers the Getting
+        Started tour). Never a modal dialog."""
+        from core import tour_offer
+        from ui.whats_new import offer_at_start
+
+        try:
+            return offer_at_start(self, first_start=tour_offer.offer_at_start())
+        except Exception:  # noqa: BLE001 - the start goes on regardless
+            log.warning("What's new: not shown", exc_info=True)
+            return None
+
     def _setup_menu_mirrors(self) -> None:
         """Put what only the toolbar and the right-click menu offered into
         the menu bar too - the same QAction objects, so each shortcut keeps
@@ -1553,6 +1811,19 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         edit_action = next(a for a in menubar.actions() if a.text() == tr("&Edit"))
         first_view_entry = view_menu.actions()[0]
         view_menu.insertAction(first_view_entry, self._shell_action)
+        # ... and in the Pane menu, before the active pane's own tools.
+        slot = self._pane_menu_terminal_slot
+        shell = self._shell_action
+        proxy = QAction(shell.icon(), tr("Open &Terminal"), self)
+        proxy.setObjectName("axPaneMenuOpenTerminal")
+        proxy.setProperty("axIcon", "shell")
+        proxy.setToolTip(shell.toolTip())
+        proxy.setShortcut(shell.shortcut())
+        proxy.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        # (Qt's own slot: no Python closure on the window's action)
+        proxy.triggered.connect(shell.trigger)
+        slot.associatedObjects()[0].insertAction(slot, proxy)
+        self._pane_menu_terminal_action = proxy
         # The sidebar toggle is View > Panels > Bookmark Sidebar (F12), the
         # bookmarks themselves View > Bookmarks ▸: no third entry here.
         view_menu.insertSeparator(first_view_entry)
@@ -1976,7 +2247,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         self._set_active_pane(pane)
 
     def _show_tagged_files(self) -> None:
-        """View > Tagged Files…: one non-modal window, raised when open."""
+        """Search > Tagged Files…: one non-modal window, raised when open."""
         from ui.tag_ui import TaggedFilesDialog
 
         dialog = getattr(self, "_tagged_files_dialog", None)
@@ -2185,6 +2456,47 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             tour_offer.mark_offered()  # shown once: not again
         except OSError as exc:
             log.warning("tour offer: not remembered: %s", exc)
+        return True
+
+    def show_dependency_advisories(self, found) -> bool:
+        """At the start (main.py): libraries older than the releases that
+        fix their known security advisories (core.dep_floors; pyproject's
+        floors, so pip installs none of them for axross - a library that
+        came without them, or one beside a distribution package) are said in
+        the status bar, with what to run - the log alone was read by nobody.
+        Never a dialog; nothing for none."""
+        from PyQt6.QtWidgets import QHBoxLayout, QLabel
+
+        if not found or getattr(self, "_advisory_notice", None) is not None:
+            return False
+        names = " ".join(f.name for f in found)
+        notice = QWidget()
+        notice.setObjectName("axAdvisoryNotice")
+        row = QHBoxLayout(notice)
+        row.setContentsMargins(0, 0, 0, 0)
+        label = QLabel(tr("Libraries with known security advisories: {list}. Update them: "
+                          "pip install -U {names}").format(
+            list=", ".join(f"{f.name} {f.installed} (< {f.floor})" for f in found), names=names))
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        label.setWordWrap(True)
+        label.setToolTip("\n".join(f.describe() for f in found))
+        close = QPushButton(tr("Close"))
+        close.setObjectName("axAdvisoryNoticeClose")
+        row.addWidget(label, 1)
+        row.addWidget(close)
+        self.statusBar().insertPermanentWidget(0, notice, 1)
+        self._advisory_notice = notice
+
+        def dismiss() -> None:
+            from PyQt6 import sip
+
+            self._advisory_notice = None
+            if not sip.isdeleted(notice):
+                self.statusBar().removeWidget(notice)
+                notice.deleteLater()
+
+        close.clicked.connect(lambda _checked=False: dismiss())
         return True
 
     def _dismiss_tour_offer(self) -> None:
@@ -2669,7 +2981,8 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
     # ------------------------------------------------------------------
     # Archive preview dock (Task A4)
     # ------------------------------------------------------------------
-    def open_archive_pane(self, path: str) -> None:
+    def open_archive_pane(self, path: str, *, remote: tuple[str, str] | None = None,
+                          copy=None) -> None:
         """Show *path* in the non-modal archive preview dock.
 
         Creates a SINGLE right-area QDockWidget on first use and reuses
@@ -2684,9 +2997,16 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         extraction signals; we wire them to the same QProgressDialog +
         daemon-thread extraction flow as the file pane's right-click
         "Extract…". The widget never extracts on its own.
+
+        *remote* ``(connection, path)`` and *copy*: *path* is the private
+        copy (core.remote_open) of an archive on another backend, fetched
+        by the pane. The view owns the copy and removes it when it goes;
+        Extract asks for a folder, as there is no local folder next to the
+        archive.
         """
         self._drop_archive_views(0)
-        self._archive_views.append({"path": path, "chain": (), "origin": path, "tempdir": None})
+        self._archive_views.append({"path": path, "chain": (), "origin": path, "tempdir": None,
+                                    "remote": remote, "copy": copy})
         self._show_archive_view()
 
     def _show_archive_view(self) -> None:
@@ -2713,10 +3033,17 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         from core.remote_name import sanitize_for_display
 
         basename = sanitize_for_display(pane.display_name())
-        pane.extract_all.connect(lambda p=path, d=parent: self._archive_extract_all(p, d))
-        pane.extract_selected.connect(
-            lambda members, p=path, d=parent: self._archive_extract_selected(p, members, d)
-        )
+        if view.get("remote"):
+            # A copy of an archive on another backend: no folder of the
+            # local disk is next to it - Extract asks where to.
+            pane.extract_all.connect(lambda p=path: self._archive_extract_to(p))
+            pane.extract_selected.connect(
+                lambda members, p=path: self._archive_extract_selected_to(p, members))
+        else:
+            pane.extract_all.connect(lambda p=path, d=parent: self._archive_extract_all(p, d))
+            pane.extract_selected.connect(
+                lambda members, p=path, d=parent: self._archive_extract_selected(p, members, d)
+            )
         pane.extract_to.connect(lambda p=path: self._archive_extract_to(p))
         pane.extract_selected_to.connect(
             lambda members, p=path: self._archive_extract_selected_to(p, members)
@@ -2733,6 +3060,8 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea
             )
             self._archive_dock = dock
+            # Closed: the private copy of a remote archive goes with it.
+            dock.installEventFilter(_DockCloseWatch(dock, self._archive_dock_closed))
             self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
             self._register_archive_dock_view_action()
         else:
@@ -2804,7 +3133,8 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             return
         chain = (*view["chain"], os.path.basename(archive_path))
         self._archive_views.append(
-            {"path": nested, "chain": chain, "origin": view["origin"], "tempdir": workdir}
+            {"path": nested, "chain": chain, "origin": view["origin"], "tempdir": workdir,
+             "remote": view.get("remote")}
         )
         self._show_archive_view()
 
@@ -2881,6 +3211,23 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         self._drop_archive_views(len(self._archive_views) - 1)
         self._show_archive_view()
 
+    def _archive_dock_closed(self) -> None:
+        """The archive dock was closed: a view of a remote archive's private
+        copy (core.remote_open) is dropped and the copy removed - not left
+        until another archive is opened or axross exits. A local archive's
+        view stays for the dock to show again."""
+        if not any(view.get("copy") is not None for view in self._archive_views):
+            return
+        from PyQt6.QtWidgets import QLabel
+
+        self._drop_archive_views(0)
+        dock = self._archive_dock
+        if dock is not None:
+            old = dock.widget()
+            dock.setWidget(QLabel(tr("No archive is open.")))
+            if old is not None:
+                old.deleteLater()
+
     def _drop_archive_views(self, keep: int) -> None:
         """Forget every archive view past the first *keep* and remove the
         temp folders of the nested ones."""
@@ -2888,6 +3235,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
 
         for view in self._archive_views[keep:]:
             view.pop("password", None)
+            copy = view.pop("copy", None)
+            if copy is not None:  # the private copy of a remote archive
+                copy.cleanup()
             if view["tempdir"]:
                 shutil.rmtree(view["tempdir"], ignore_errors=True)
         del self._archive_views[keep:]
@@ -3516,8 +3866,38 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         from ui.android_device import is_android
 
         pane = getattr(self, "_active_pane", None)
-        self._android_device_action.setEnabled(
-            pane is not None and is_android(getattr(pane, "_backend", None)))
+        enabled = pane is not None and is_android(getattr(pane, "_backend", None))
+        self._android_device_action.setEnabled(enabled)
+        self._android_device_action.setToolTip(
+            tr("Model, battery, apps, SMS, log and screen of the active pane's phone") if enabled
+            else tr("The active pane is not a phone: connect one over ADB first (Tools ▸ Android "
+                    "Device… lists every phone)"))
+
+    def _selected_file_path(self) -> str | None:
+        """The one file selected in the active pane, None otherwise."""
+        pane = getattr(self, "_active_pane", None)
+        if pane is None or not hasattr(pane, "selected_file_items"):
+            return None
+        files = [i for i in pane.selected_file_items() if not i.is_dir]
+        if len(files) != 1:
+            return None
+        return pane._safe_item_path(files[0], warn=False)
+
+    def _sync_sqlite_browser_action(self) -> None:
+        from ui.menu_tips import set_enabled
+
+        set_enabled(self._sqlite_browser_action, self._selected_file_path() is not None,
+                    tr("Select one file in the active pane first"))
+
+    def _open_sqlite_browser(self):
+        """Pane > Open as SQLite Database: the selected file in the SQLite browser."""
+        path = self._selected_file_path()
+        if path is None:
+            self.statusBar().showMessage(
+                tr("Select one file to open it as a SQLite database"), 5000)
+            return None
+        self._active_pane._open_as_sqlite(path)
+        return True
 
     def _open_android_device(self):
         """Pane > Android Device…: the window of the active pane's phone."""
@@ -3528,6 +3908,29 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 tr("The active pane is no Android device (connect one over ADB first)"), 5000)
             return None
         return True
+
+    def _open_messages(self):
+        """Tools > Messages… (Ctrl+Alt+M): the window of the active pane's
+        phone when it is an ADB connection, else one with the phone picker."""
+        from ui import messages_window
+        from ui.android_device import is_android
+
+        backend = getattr(getattr(self, "_active_pane", None), "_backend", None)
+        if is_android(backend):
+            return messages_window.open_for_adb(backend, self)
+        return messages_window.open_messages(self)
+
+    def _open_android_devices(self):
+        """Tools > Android Device… (Ctrl+Alt+A) and the toolbar: the active
+        pane's phone, else the Android Devices window (every phone: ADB,
+        fastboot, sideload; it says how to connect one)."""
+        pane = getattr(self, "_active_pane", None)
+        opener = getattr(pane, "open_android_device", None)
+        if opener is not None and opener() is not None:
+            return "device"
+        from ui.android_hub import open_hub
+
+        return open_hub(self)
 
     def _setup_central(self) -> None:
         self._setup_workspaces()
@@ -3591,10 +3994,20 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         profile=None,
         password="",
         key_passphrase="",
+        *,
+        equalize: bool = True,
     ) -> FilePaneWidget:
+        """A new file pane at the end of *splitter*. With *equalize* (the
+        default) the panes of its workspace share the room evenly once Qt
+        has laid the new one out - a new pane took what Qt gave it and the
+        others kept theirs (the user: "when a pane is added the room is
+        always shared evenly"). Off where the sizes are set right after:
+        a restored session, a pane taking an unused one's place."""
         pane = self._new_file_pane(backend)
         splitter.addWidget(pane)
         self._panes.append(pane)
+        if equalize:
+            _defer_while_alive((splitter, pane), self._equalize_workspace_of_splitter(splitter))
         if profile is not None:
             self._pane_profiles[pane] = profile
             pane.profile_name = profile.name
@@ -3666,10 +4079,11 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         index = splitter.indexOf(spare)
         sizes = splitter.sizes()
         pane = self._add_pane_to_splitter(
-            splitter, session, profile=profile, password=password, key_passphrase=key_passphrase
+            splitter, session, profile=profile, password=password, key_passphrase=key_passphrase,
+            equalize=False,
         )
         splitter.insertWidget(index, pane)
-        self._close_pane(spare)
+        self._close_pane(spare, equalize=False)
         if len(sizes) == splitter.count():
             splitter.setSizes(sizes)
         self._target_pane = pane
@@ -3881,6 +4295,16 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                  if d.isVisible() and not d.isFloating() and not d.visibleRegion().isEmpty()]
         return sorted(panes, key=place) + sorted(docks, key=place)
 
+    def _panes_of_window(self, window: QWidget) -> list[QWidget]:
+        """The file and terminal panes shown in *window* (a detached
+        workspace's), top to bottom, left to right - as _focus_areas."""
+        from PyQt6.QtCore import QPoint
+
+        panes = [p for p in list(self._panes) + list(getattr(self, "_terminal_panes", []))
+                 if p.window() is window and p.isVisible()]
+        return sorted(panes, key=lambda p: (p.mapTo(window, QPoint(0, 0)).y(),
+                                            p.mapTo(window, QPoint(0, 0)).x()))
+
     def _focus_area(self, area: QWidget) -> None:
         """Give *area* the keyboard focus: a file pane its list, a panel the
         widget it had last, else its first list or text field."""
@@ -3976,8 +4400,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                     choices.append((f"SSH: {label}", backend.transport, profile, pane))
 
         if len(choices) == 1:
-            # Only local shell available — open directly
-            self._embed_terminal_pane(None, "Local Shell", None, self._active_pane)
+            # Only local shell available — open directly (at home: the
+            # application's own folder was where it started before)
+            self._open_terminal_pane_at(None, str(Path.home()), beside=self._active_pane)
             return
 
         # Let user pick
@@ -3989,6 +4414,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             return
 
         for name, transport, profile, host_pane in choices:
+            if name == choice and transport is None:
+                self._open_terminal_pane_at(None, str(Path.home()), beside=self._active_pane)
+                return
             if name == choice:
                 self._embed_terminal_pane(
                     transport,
@@ -3997,6 +4425,109 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                     host_pane or self._active_pane,
                 )
                 return
+
+    def _open_terminal_pane_at(
+        self, pane: FilePaneWidget | None, directory: str | None, *, beside=None
+    ) -> TerminalPaneWidget | None:
+        """A new Terminal Pane in *directory*, beside *beside* (default:
+        *pane*): a local shell for a local *pane* (or none), a shell on the
+        pane's own SSH transport - holding a reference on its connection -
+        that cds there for an SSH pane. None for a pane without a shell.
+
+        Nothing here waits: a local shell enters its folder itself after the
+        fork (home when it is gone), a remote one opens its channel in the
+        background (TerminalPaneWidget, N4-H2)."""
+        from core import terminal_here as TH
+
+        kind = TH.shell_kind(pane.backend) if pane is not None else TH.LOCAL
+        if kind == TH.LOCAL:
+            term = TerminalPaneWidget(label="Local Shell", cwd=directory or str(Path.home()))
+        elif kind == TH.SSH and (transport := TH.ssh_transport(pane.backend)) is not None:
+            # (looked up once: a transport that went down since shell_kind
+            # gives no pane - without one it would have been a local shell)
+            profile = self._pane_profiles.get(pane)
+            term = TerminalPaneWidget(
+                transport=transport,
+                label=tr("SSH: {name}").format(name=_terminal_name(pane.backend, profile)),
+                profile=profile,
+                connection_manager=self._connection_manager,
+                cwd=directory or None,
+            )
+        else:
+            return None
+        self._show_new_terminal_pane(term, beside if beside is not None else pane)
+        return term
+
+    def _show_new_terminal_pane(self, term: TerminalPaneWidget, beside) -> None:
+        """Wire *term* in, put it beside *beside* and give it the keyboard."""
+        self._wire_terminal_pane(term)
+        self._place_terminal_pane(term, beside)
+        term.focus_terminal()
+        log.info("Opened terminal pane: %s in %s", term.session_label,
+                 term.start_directory or "(login folder)")
+
+    def _focused_pane_widget(self):
+        """The file or terminal pane of this window the keyboard is in, or
+        None (a toolbar click leaves the focus where it was)."""
+        widget = QApplication.focusWidget()
+        while widget is not None:
+            if isinstance(widget, TerminalPaneWidget):
+                return widget if widget in self._terminal_panes else None
+            if isinstance(widget, FilePaneWidget):
+                return widget if widget in self._panes else None
+            widget = widget.parentWidget()
+        return None
+
+    def _open_terminal_for_focus(self) -> TerminalPaneWidget | None:
+        """Open Terminal (toolbar, Pane menu, Ctrl+Shift+T): a new Terminal
+        Pane where the focused pane is - a terminal pane's shell again (its
+        folder, its connection), a file pane's folder on its machine or
+        SSH connection - or a local shell at home when nothing fits (no
+        pane, or a connection without a shell). An SSH pane whose connection
+        is down opens nothing: the status bar says to reconnect."""
+        from core import terminal_here as TH
+
+        source = self._focused_pane_widget()
+        if source is not None and self.workspace_of(source) is not self._current_ws:
+            source = None
+        if isinstance(source, TerminalPaneWidget):
+            return self._reopen_terminal_pane(source)
+        pane = source or self._active_pane
+        if pane is not None and self.workspace_of(pane) is not self._current_ws:
+            pane = None
+        if pane is None:
+            return self._open_terminal_pane_at(None, str(Path.home()))
+        if TH.shell_kind(pane.backend):
+            term = self._open_terminal_pane_at(pane, pane.current_path)
+            if term is not None:
+                return term
+        if TH.ssh_session_like(pane.backend):
+            # An SSH pane whose connection is down gets no local shell in
+            # its place: what was meant for the server would run here.
+            self.statusBar().showMessage(TH.no_shell_reason(pane.backend), 8000)
+            return None
+        self.statusBar().showMessage(
+            tr("{reason} A local shell opens in your home folder instead.").format(
+                reason=TH.no_shell_reason(pane.backend)), 8000)
+        return self._open_terminal_pane_at(None, str(Path.home()), beside=pane)
+
+    def _reopen_terminal_pane(self, term: TerminalPaneWidget) -> TerminalPaneWidget:
+        """Another shell like *term*, beside it: a local one in the folder
+        *term*'s shell is in now, a remote one on the same connection in the
+        folder *term* was sent to."""
+        if term.is_local:
+            folder = term.working_directory() or str(Path.home())
+            new = TerminalPaneWidget(label="Local Shell", cwd=folder)
+        else:
+            new = TerminalPaneWidget(
+                transport=term.transport,
+                label=term.session_label,
+                profile=term.profile,
+                connection_manager=self._connection_manager,
+                cwd=term.start_directory,
+            )
+        self._show_new_terminal_pane(new, term)
+        return new
 
     def _embed_terminal_pane(
         self,
@@ -4015,35 +4546,58 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             profile=profile,
             connection_manager=self._connection_manager,
         )
-        self._wire_terminal_pane(term_pane)
-        self._place_terminal_pane(term_pane, beside_pane)
-        log.info("Opened terminal pane: %s", label)
+        self._show_new_terminal_pane(term_pane, beside_pane)
 
     def _place_terminal_pane(
-        self, term_pane: TerminalPaneWidget, beside_pane: FilePaneWidget | None
+        self, term_pane: TerminalPaneWidget, beside_pane: QWidget | None
     ) -> None:
-        """Put *term_pane* beside *beside_pane* (default: the active
-        pane), or add it to the root splitter when there is none - or when
-        that pane is in another workspace than the one on screen: in a
-        workspace without file panes the active pane is elsewhere, and the
-        new shell landed in a workspace nobody was looking at."""
+        """Put *term_pane* to the right of *beside_pane* (a file or terminal
+        pane; default: the active pane), or add it to the root splitter when
+        there is none - or when that pane is in another workspace than the
+        one on screen: in a workspace without file panes the active pane is
+        elsewhere, and the new shell landed in a workspace nobody was
+        looking at. Then every pane of the workspace gets the same room,
+        as when a file pane is added: three shells opened from one pane
+        took a half, a quarter and an eighth.
+
+        A row without room for one more pane (each wants
+        ``setMinimumWidth``) gets the shell below its last terminal
+        instead: added to the row regardless, ten shells made the window
+        2,700 px wide, past the screen's edge."""
         # Find the splitter containing the target pane and add terminal beside it
         target = beside_pane or self._active_pane
         if target is not None and self.workspace_of(target) is not self._current_ws:
             target = None
-        if target is None:
-            # Fallback: add to root splitter
-            self._root_splitter.addWidget(term_pane)
-            term_pane.show()
-            return
-
-        parent_splitter = target.parent()
+        parent_splitter = target.parent() if target is not None else None
         if not isinstance(parent_splitter, QSplitter):
-            self._root_splitter.addWidget(term_pane)
+            # Fallback: the root splitter, after what it holds
+            root = self._root_splitter
+            if root.orientation() != Qt.Orientation.Horizontal or not self._stack_terminal(
+                    root, term_pane, 0, root.count()):
+                if self._add_terminal_to_row(root, term_pane):
+                    return  # (no room left: in a workspace of its own)
             term_pane.show()
+            _defer_while_alive((root, term_pane), self._equalize_workspace_of_splitter(root))
             return
 
         idx = parent_splitter.indexOf(target)
+        if parent_splitter.orientation() == Qt.Orientation.Horizontal:
+            # Side by side already: in the same row, after the terminals
+            # opened beside *target* before (oldest first), no nesting.
+            start = idx
+            idx += 1
+            while idx < parent_splitter.count() and (
+                    isinstance(parent_splitter.widget(idx), TerminalPaneWidget)
+                    or self._is_terminal_stack(parent_splitter.widget(idx))):
+                idx += 1
+            if not self._stack_terminal(parent_splitter, term_pane, start, idx):
+                if self._add_terminal_to_row(parent_splitter, term_pane, idx):
+                    return  # (no room left: in a workspace of its own)
+            term_pane.show()
+            _defer_while_alive((parent_splitter, term_pane),
+                               self._equalize_workspace_of_splitter(parent_splitter))
+            return
+
         new_splitter = QSplitter(Qt.Orientation.Horizontal)
         parent_splitter.replaceWidget(idx, new_splitter)
         new_splitter.addWidget(target)
@@ -4052,33 +4606,141 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         target.show()
         term_pane.show()
 
-        def _apply_equal_split() -> None:
-            new_splitter.setSizes(
-                equal_split_sizes(
-                    self._splitter_extent(new_splitter, Qt.Orientation.Horizontal),
-                    2,
-                    fallback_extent=self._splitter_extent(
-                        parent_splitter, Qt.Orientation.Horizontal
-                    ),
-                )
-            )
+        _defer_while_alive((new_splitter, parent_splitter),
+                           self._equalize_workspace_of_splitter(new_splitter))
 
-        _defer_while_alive((new_splitter, parent_splitter), _apply_equal_split)
+    @staticmethod
+    def _is_terminal_stack(widget) -> bool:
+        """A vertical splitter of terminal panes only (_stack_terminal's)."""
+        return (isinstance(widget, QSplitter) and widget.orientation() == Qt.Orientation.Vertical
+                and widget.count() > 0
+                and all(isinstance(widget.widget(i), TerminalPaneWidget)
+                        for i in range(widget.count())))
 
-    def _close_terminal_pane(self, term_pane: TerminalPaneWidget) -> None:
-        """Close an inline terminal pane and clean up splitter."""
+    @staticmethod
+    def _fits(widget: QWidget, extra: QWidget, orientation: Qt.Orientation,
+              handle: int) -> bool:
+        """Whether *widget* keeps its minimum size with *extra* added along
+        *orientation* (a splitter: to its children; a pane: split in two).
+        A widget not laid out yet has room."""
+        horizontal = orientation == Qt.Orientation.Horizontal
+        have = widget.width() if horizontal else widget.height()
+        if not widget.isVisible() or have <= 0:
+            return True
+        hint = widget.minimumSizeHint()
+        mine = max(hint.width() if horizontal else hint.height(),
+                   widget.minimumWidth() if horizontal else widget.minimumHeight())
+        extra_hint = extra.minimumSizeHint()
+        theirs = max(extra_hint.width() if horizontal else extra_hint.height(),
+                     extra.minimumWidth() if horizontal else extra.minimumHeight())
+        return mine + handle + theirs <= have
+
+    def _stack_terminal(self, row: QSplitter, term_pane: TerminalPaneWidget,
+                        start: int, end: int) -> bool:
+        """When horizontal *row* has no room for *term_pane*: put it below
+        the rightmost terminal (or stack of them) of ``row.widget(start ..
+        end-1)`` - the ones opened beside the same pane before - whose
+        column has room, and say True. False: the row has room, or no
+        column has (the window grows then, as before)."""
+        handle = row.handleWidth()
+        if self._fits(row, term_pane, Qt.Orientation.Horizontal, handle):
+            return False
+        for index in range(end - 1, start - 1, -1):
+            widget = row.widget(index)
+            if widget is None or widget.isHidden():
+                continue
+            if self._is_terminal_stack(widget):
+                if self._fits(widget, term_pane, Qt.Orientation.Vertical, widget.handleWidth()):
+                    widget.addWidget(term_pane)
+                    return True
+                continue
+            if not isinstance(widget, TerminalPaneWidget):
+                continue  # (a file pane, a layout of its own: not split here)
+            if self._fits(widget, term_pane, Qt.Orientation.Vertical, handle):
+                stack = QSplitter(Qt.Orientation.Vertical)
+                row.replaceWidget(index, stack)
+                stack.addWidget(widget)
+                stack.addWidget(term_pane)
+                stack.show()
+                widget.show()
+                return True
+        return False
+
+    def _add_terminal_to_row(self, row: QSplitter, term_pane: TerminalPaneWidget,
+                             index: int = -1) -> bool:
+        """Insert *term_pane* into *row* at *index* (the end for -1) - or,
+        when that would make the window wider or taller than it is, into a
+        new workspace of its own, shown, and say True. In a small window
+        (900 x 600) the fifth shell made it 1,098 px wide, the ninth 1,546:
+        wider than the screen. At the workspace ceiling the window grows,
+        as before."""
+        window = row.window()
+        shown = window.isVisible() and row.isVisible()
+        # (the window's own hint is cached until its layout runs: what the
+        # row needs more is added to it - the minimum sizes add up there)
+        need, row_before = window.minimumSizeHint(), row.minimumSizeHint()
+        row.insertWidget(index if index >= 0 else row.count(), term_pane)
+        if not shown:
+            return False
+        row_after = row.minimumSizeHint()
+        wider = need.width() + max(0, row_after.width() - row_before.width())
+        taller = need.height() + max(0, row_after.height() - row_before.height())
+        if wider <= max(window.width(), need.width()) and taller <= max(window.height(),
+                                                                          need.height()):
+            return False
+        if not self.can_add_workspace():
+            return False
+        ws = self.new_workspace(with_pane=False, activate=False)
+        if ws is None:
+            return False
+        term_pane.setParent(None)
+        ws.root.addWidget(term_pane)
+        term_pane.show()
+        self.switch_workspace(ws)
+        self.statusBar().showMessage(
+            tr("No room for another terminal in this workspace: it opened in the new "
+               "workspace {name}.").format(name=ws.name), 8000)
+        return True
+
+    def _close_terminal_pane(
+        self, term_pane: TerminalPaneWidget, *, equalize: bool = True
+    ) -> None:
+        """Close an inline terminal pane and clean up splitter. The
+        keyboard, when it was in it, goes to the pane before it (Ctrl+F6's
+        order), else the next one: left to Qt it was in no widget at all,
+        and nothing typed went anywhere until a click."""
         if term_pane not in self._terminal_panes:
             return
 
+        heir = None
+        if self._focus_held_by(term_pane) is not None:
+            areas = [a for a in self._focus_areas() if a in self._panes
+                     or a in self._terminal_panes]
+            if term_pane not in areas:
+                # A detached workspace window (Ctrl+F6 goes through this
+                # window's panes): its own panes, in the same order. The
+                # keyboard was left on the window's Maximize button.
+                areas = self._panes_of_window(term_pane.window())
+            if term_pane in areas:
+                index = areas.index(term_pane)
+                rest = areas[:index][::-1] + areas[index + 1:]
+                heir = next((a for a in rest if a is not term_pane), None)
         term_pane.shutdown()
         self._terminal_panes.remove(term_pane)
-        self._remove_from_splitter(term_pane)
+        self._remove_from_splitter(term_pane, equalize=equalize)
+        if heir is not None and (heir in self._panes or heir in self._terminal_panes):
+            if isinstance(heir, TerminalPaneWidget):
+                heir.focus_terminal()
+            else:
+                self._focus_area(heir)
         log.info("Closed terminal pane: %s", term_pane.session_label)
 
-    def _remove_from_splitter(self, widget: QWidget) -> None:
+    def _remove_from_splitter(self, widget: QWidget, *, equalize: bool = True) -> None:
         """Take *widget* out of its splitter and delete it; a nested
-        splitter left with one child is replaced by that child."""
+        splitter left with one child is replaced by that child. With
+        *equalize* the rest of its workspace shares the room evenly again."""
         parent = widget.parent()
+        root = self._outermost_splitter(parent)
         widget.setParent(None)
         widget.deleteLater()
 
@@ -4096,6 +4758,24 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 remaining.show()
                 parent.deleteLater()
         self._prune_empty_workspaces()
+        if equalize:
+            self._equalize_after_removal(root)
+
+    @staticmethod
+    def _outermost_splitter(widget) -> QSplitter | None:
+        """The outermost splitter *widget* is (in): its workspace's root."""
+        root = widget if isinstance(widget, QSplitter) else None
+        while root is not None and isinstance(root.parent(), QSplitter):
+            root = root.parent()
+        return root
+
+    def _equalize_after_removal(self, root: QSplitter | None) -> None:
+        """A pane, terminal or placeholder was closed: the ones left in its
+        workspace share the room evenly again, as when one is added. Run on
+        the next pass, after the deferred deletes; skipped when the
+        workspace itself went away meanwhile."""
+        if root is not None:
+            _defer_while_alive((root,), lambda: self._equalize_splitter(root))
 
     # --- Disconnected placeholders of a restored layout ---
 
@@ -4103,7 +4783,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         self, splitter: QSplitter, kind: str, profile_name: str, path: str = ""
     ) -> DisconnectedPanePlaceholder:
         """A remote pane of a restored layout, in its place, not connected."""
-        known = self._profile_manager.get(profile_name) is not None
+        known = self._profile_manager.peek(profile_name) is not None
         placeholder = DisconnectedPanePlaceholder(kind, profile_name, path, profile_known=known)
         placeholder.reconnect_requested.connect(
             lambda ph=placeholder: self._reconnect_placeholder(ph)
@@ -4113,11 +4793,13 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         self._pane_placeholders.append(placeholder)
         return placeholder
 
-    def _close_placeholder(self, placeholder: DisconnectedPanePlaceholder) -> None:
+    def _close_placeholder(
+        self, placeholder: DisconnectedPanePlaceholder, *, equalize: bool = True
+    ) -> None:
         if placeholder not in self._pane_placeholders:
             return
         self._pane_placeholders.remove(placeholder)
-        self._remove_from_splitter(placeholder)
+        self._remove_from_splitter(placeholder, equalize=equalize)
 
     def _reconnect_placeholder(self, placeholder: DisconnectedPanePlaceholder) -> None:
         """Reconnect: connect the profile exactly as opening it does - Quick
@@ -4126,21 +4808,27 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         if placeholder not in self._pane_placeholders:
             return
         name = placeholder.profile_name
-        profile = self._profile_manager.get(name)
-        if profile is None:
+        if self._profile_manager.peek(name) is None:
             message = tr("The profile '{name}' no longer exists.").format(name=name)
             placeholder.set_note(message)
             self.statusBar().showMessage(message, 5000)
             return
         if placeholder.kind == KIND_TERMINAL:
-            self._swap_placeholder(placeholder,
-                                   self._preset_make_terminal_pane(name, as_profile=True))
+            self._swap_placeholder(placeholder, self._preset_make_terminal_pane(
+                name, cwd=placeholder.path or None, as_profile=True))
             return
-        self._quick_connect_profile(
-            profile,
-            post_connect=lambda pane, ph=placeholder: self._land_reconnected_pane(ph, pane),
-            new_pane=True,  # it lands in the placeholder's place
-        )
+
+        def connect(profile) -> None:
+            if placeholder not in self._pane_placeholders:
+                return  # closed while the keyring was read
+            self._quick_connect_profile(
+                profile,
+                post_connect=lambda pane, ph=placeholder: self._land_reconnected_pane(ph, pane),
+                new_pane=True,  # it lands in the placeholder's place
+            )
+
+        # (its secrets read on a worker, with Cancel: a locked keyring held the window)
+        self._profile_off_gui(name, connect)
 
     def _land_reconnected_pane(
         self, placeholder: DisconnectedPanePlaceholder, pane: FilePaneWidget
@@ -4303,7 +4991,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         if profile_name == "local" and not as_profile:
             term = TerminalPaneWidget(label="Local Shell", cwd=cwd)
         else:
-            profile = self._profile_manager.get(profile_name)
+            # (peek: no keyring read here - the terminal reads its password
+            # on its own worker; a shell's profile has no other secret)
+            profile = self._profile_manager.peek(profile_name)
             term = TerminalPaneWidget(
                 label=profile_name if profile else "Local Shell",
                 profile=profile,
@@ -4461,11 +5151,12 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             log.info("%s stays connected: an open editor uses it", profile.name)
             return
         if not self._transfer_manager.busy(backend):
-            from ui.off_gui import run_off_gui
+            # The last reference disconnects: a logout round trip, and a dead
+            # link's whole timeout - in the background (a wait held every key
+            # and click, N5-H1); the pane is gone already.
+            from ui.terminal_pane import _release_later
 
-            # The last reference disconnects: a logout round trip, and a
-            # dead link's whole timeout - off the GUI thread.
-            run_off_gui(lambda: self._connection_manager.release(profile))
+            _release_later(self._connection_manager, profile)
             return
         self._deferred_releases.append((profile, backend))
         log.info("%s stays connected until its transfers finish", profile.name)
@@ -4543,7 +5234,10 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         self._set_active_pane(pane)
         held.setFocus(Qt.FocusReason.OtherFocusReason)
 
-    def _close_pane(self, pane: FilePaneWidget) -> None:
+    def _close_pane(self, pane: FilePaneWidget, *, equalize: bool = True) -> None:
+        """Close *pane*; with *equalize* (a user's close) the panes left in
+        its workspace share the room evenly again. The spare-pane swap and
+        a layout teardown pass False: they set their own sizes."""
         if pane not in self._panes or len(self._panes) <= 1:
             return
         held = self._focus_held_by(pane)
@@ -4564,7 +5258,15 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             if not still_used:
                 self._terminal_dock.remove_ssh_session(name)
 
-        if profile is not None:
+        handle = getattr(pane, "_fuse_handle", None)
+        if handle is not None:
+            # The FUSE mount ends first, then the connection is let go - in
+            # the background, holding the reference until the unmount ended
+            # (its wait was modal to the hidden, detached pane, and the
+            # release raced it: N6-L2).
+            pane._fuse_handle = None
+            self._unmount_then_release(handle, profile, pane.backend)
+        elif profile is not None:
             self._release_pane_connection(profile, pane.backend)
         self._panes.remove(pane)
         self._close_compare_windows_for(pane)
@@ -4574,6 +5276,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             self._active_pane = None
 
         parent = pane.parent()
+        root = self._outermost_splitter(parent)
         pane.setParent(None)
         pane.deleteLater()
 
@@ -4598,6 +5301,8 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             parent.deleteLater()
         # The last pane of a workspace closes the workspace (never the last).
         self._prune_empty_workspaces()
+        if equalize:
+            self._equalize_after_removal(root)
 
         if self._panes:
             # Only a closed source needs a new one: re-activating the first
@@ -4668,6 +5373,22 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 if not widget.widget(i).isHidden()
             ) or 1
         return 1
+
+    def _equalize_workspace_of_splitter(self, splitter: QSplitter):
+        """What evens out the workspace *splitter* belongs to: its outermost
+        splitter, found when it runs (a split may nest it meanwhile)."""
+
+        def run() -> None:
+            from PyQt6 import sip
+
+            if sip.isdeleted(splitter):
+                return
+            root = splitter
+            while isinstance(root.parent(), QSplitter):
+                root = root.parent()
+            self._equalize_splitter(root)
+
+        return run
 
     def _equalize_splitter(self, splitter: QSplitter) -> None:
         """Size *splitter*'s children by the panes each holds along its
@@ -5373,15 +6094,31 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 # on_error comes before on_queued and only notes the failure.
                 return self._undo_transfer(on_queued=queued, on_error=partial.append, **kwargs)
 
-            try:
-                apply_undo(
-                    plan,
-                    backend,
-                    source_backend=self._undo_source_backend(plan, by_label),
-                    transfer=transfer,
-                )
-            except (OSError, ValueError) as exc:
-                QMessageBox.warning(self, tr("Undo failed"), str(exc))
+            source_backend = self._undo_source_backend(plan, by_label)
+
+            def prepared(kind, value) -> None:
+                if kind == "error":
+                    if not isinstance(value, (OSError, ValueError)):
+                        raise value  # a bug: the error dialog
+                    QMessageBox.warning(self, tr("Undo failed"), str(value))
+                    return
+                try:
+                    apply_undo(plan, backend, source_backend=source_backend,
+                               transfer=transfer, prepared=True)
+                except (OSError, ValueError) as exc:
+                    QMessageBox.warning(self, tr("Undo failed"), str(exc))
+
+            # The server's part (the checks, the folder back, "is the source
+            # free?") on the worker: it was round trips here, one of them a
+            # wait that held every key and click (N5-H1).
+            from core.undo import prepare_transfer_back
+
+            if source_backend is None:
+                prepared("done", None)  # (apply_undo says what is missing)
+                return
+            self._undo_status(tr("Undoing: {what}").format(what=plan.reason))
+            self._undo_step(lambda: prepare_transfer_back(plan, backend, source_backend),
+                            prepared)
             return
 
         def carried_out(kind, value):
@@ -5750,14 +6487,11 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         """
         from core.path_policy import safe_join, transfer_leaf
         from core.transfer_conflicts import IF_EXISTS_FAIL, ConflictPlan
-        from ui.off_gui import run_off_gui
 
         src_name = src_path.rsplit(src_backend.separator(), 1)[-1]
         dst_name = dst_path.rsplit(dst_backend.separator(), 1)[-1]
-        if run_off_gui(lambda: dst_backend.exists(dst_path)):  # a server round trip
-            raise OSError(
-                f"{dst_path} exists again — undo would overwrite it. Move or rename it first."
-            )
+        # (that nothing is back at dst_path was checked on the undo's worker:
+        # core.undo.prepare_transfer_back; the jobs never replace one either)
         direction = self._transfer_direction(src_backend, dst_backend)
         if src_name == dst_name and on_queued is not None:
             # The walk of a moved folder is a round trip per folder: on a
@@ -6094,18 +6828,37 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
 
     def _open_terminal_here(self, pane, directory: str) -> None:
         """A pane's Open Terminal Here: a local shell in *directory*, or a
-        shell on the pane's SSH transport that cds into it. The dock comes
-        to the front either way; it reports its own failures."""
+        shell on the pane's SSH transport that cds into it - in a new
+        Terminal Pane beside *pane* (the default), or in the Terminal Panel
+        when Settings > Terminal says so (core.terminal_here.open_in)."""
         from core import terminal_here as TH
 
-        dock = self._terminal_dock
         backend = pane.backend
         kind = TH.shell_kind(backend)
+        if not kind:
+            QMessageBox.information(self, tr("Open Terminal Here"), TH.no_shell_reason(backend))
+            return
+        if TH.open_in() == TH.OPEN_IN_PANE:
+            if self._open_terminal_pane_at(pane, directory) is None:
+                # (its connection went down since the menu was built)
+                QMessageBox.information(self, tr("Open Terminal Here"),
+                                        TH.no_shell_reason(backend))
+            return
+        # The Terminal Panel: it comes to the front either way and reports
+        # its own failures.
+        dock = self._terminal_dock
         if kind == TH.LOCAL:
             dock.open_local_shell_at(directory)
         elif kind == TH.SSH:
+            # Looked up again: a link down since shell_kind gave None, and
+            # the panel made a *local* shell of that (named "SSH: ...").
+            transport = TH.ssh_transport(backend)
+            if transport is None:
+                QMessageBox.information(self, tr("Open Terminal Here"),
+                                        TH.no_shell_reason(backend))
+                return
             name = _terminal_name(backend, self._pane_profiles.get(pane))
-            dock.open_ssh_shell_at(name, TH.ssh_transport(backend), directory)
+            dock.open_ssh_shell_at(name, transport, directory)
         else:
             QMessageBox.information(self, tr("Open Terminal Here"), TH.no_shell_reason(backend))
             return
@@ -6136,7 +6889,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         dlg.open()
 
     def _open_cas_history(self) -> None:
-        """View > Duplicate Index & History: the index on its own."""
+        """Tools > Duplicate Index & History: the index on its own."""
         from ui.cas_history_dialog import CasHistoryDialog
         from ui.disk_usage_dialog import collect_backends
 
@@ -6332,17 +7085,16 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         pane.reveal_path(path)
 
     def _open_found_archive(self, backend, archive_path: str, member: str) -> None:
-        """An archive member: the archive view for a local archive (and the
-        archive selected in a pane); a remote archive is revealed."""
+        """An archive member: the archive selected in a pane and shown in the
+        archive view - a remote archive through a private copy the pane
+        fetches (as a double-click on it does)."""
         self._reveal_found(backend, archive_path)
         if isinstance(backend, LocalFS):
             self.open_archive_pane(archive_path)
-        else:
-            self.statusBar().showMessage(
-                tr("{member} is inside {archive}; copy the archive to a local pane to open it.")
-                .format(member=member, archive=archive_path),
-                10000,
-            )
+            return
+        pane = self._pane_for_backend(backend)
+        if pane is not None:
+            pane._open_archive_preview(archive_path)
 
     def _send_found_to_agent(self, backend, paths: list) -> None:
         if isinstance(backend, LocalFS):
@@ -6409,7 +7161,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         self._open_find_files(saved=bookmark.search, choices=choices)
 
     def _index_active_folder(self) -> None:
-        """Edit > Index Active Folder…: the Find in Index window, which shows
+        """Search > Index Active Folder…: the Find in Index window, which shows
         where the index is stored, asks and indexes the active pane's
         folder with its status line."""
         self._open_metadata_search()
@@ -6476,13 +7228,20 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         Config (see :mod:`ui.quick_connect_menu`)."""
         from ui.quick_connect_menu import QuickConnectMenu
 
+        # The menu shows the profiles without their secrets (peek): it read
+        # every profile's from the keyring on the GUI thread - 23 s behind a
+        # slow one, for ever behind a locked one (review 3, N3-M1). A chosen
+        # profile's secrets are read then, on a worker, with Cancel.
+        def full(then):
+            return lambda p: self._with_secrets(p, then)
+
         menu = QuickConnectMenu(
             "Quick Connect",
             self,
-            on_connect=lambda p: self._quick_connect_profile(p),
-            on_background=lambda p: self._quick_connect_profile(p, activate=False),
-            on_new_pane=lambda p: self._quick_connect_profile(p, new_pane=True),
-            on_edit=lambda p: self._on_connect(profile=p),
+            on_connect=full(lambda p: self._quick_connect_profile(p)),
+            on_background=full(lambda p: self._quick_connect_profile(p, activate=False)),
+            on_new_pane=full(lambda p: self._quick_connect_profile(p, new_pane=True)),
+            on_edit=full(lambda p: self._on_connect(profile=p)),
             on_delete=self._delete_connection_config,
         )
 
@@ -6494,7 +7253,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         if self._recent_profiles:
             mnemonics.add_header(menu, tr("Recent"))
             for i, name in enumerate(self._recent_profiles[:8]):
-                profile = self._profile_manager.get(name)
+                profile = self._profile_manager.peek(name)
                 if not profile:
                     continue
                 # A name's own "&" is shown, not taken for a mnemonic ("Web
@@ -6509,7 +7268,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 menu.addSeparator()
             mnemonics.add_header(menu, tr("All Profiles"))
             for name in all_names:
-                profile = self._profile_manager.get(name)
+                profile = self._profile_manager.peek(name)
                 if not profile:
                     continue
                 menu.add_profile(self._profile_label(profile).replace("&", "&&"), profile)
@@ -6530,13 +7289,22 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         mnemonics.install(menu, now=False)
         return menu
 
+    def _with_secrets(self, profile, then) -> None:
+        """*then(profile)* with *profile* (as listed, without its secrets)
+        read in full - on a worker, the keyring's wait for an unlock never
+        held by the window (_profile_off_gui)."""
+        if not self._profile_off_gui(profile.name, then):
+            self.statusBar().showMessage(
+                tr("The connection config '{name}' was already deleted.").format(
+                    name=profile.name), 6000)
+
     def _delete_connection_config(self, profile) -> None:
         """Quick Connect's "Delete Connection Config…": after a question,
         the profile goes - with its keyring password, as the connection
         dialog's Delete button does (ProfileManager.remove) - and out of
         the recent list. Open panes on it keep their connection."""
         name = profile.name
-        if self._profile_manager.get(name) is None:
+        if self._profile_manager.peek(name) is None:
             self.statusBar().showMessage(
                 tr("The connection config '{name}' was already deleted.").format(name=name), 6000
             )
@@ -6553,16 +7321,25 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
-        try:
-            self._profile_manager.remove(name)
-        except Exception as exc:  # noqa: BLE001 - shown, as the dialog's Delete does
+        from ui import background_task
+
+        def failed(exc: BaseException) -> None:
             log.error("Failed to delete profile %s: %s", name, exc)
             QMessageBox.warning(
                 self,
                 tr("Delete Connection Config"),
                 tr("Failed to delete profile:\n{error}").format(error=exc),
             )
-            return
+
+        # (its keyring entries deleted on the keyring worker, in order)
+        background_task.keyring_task(
+            self, lambda: self._profile_manager.remove(name),
+            lambda _saved: self._connection_config_deleted(name), failed=failed, write=True,
+            text=tr("Deleting the connection {name} (the keyring may ask to be "
+                    "unlocked)…").format(name=name), title=tr("Delete Connection Config"))
+
+    def _connection_config_deleted(self, name: str) -> None:
+        """After the Quick Connect "Delete Connection Config…": the rest."""
         if name in self._recent_profiles:
             self._recent_profiles = [n for n in self._recent_profiles if n != name]
             self._save_recents()
@@ -6590,10 +7367,39 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             log.info("ProxyCommand of %s not confirmed; not connecting", profile.name)
             return False
         profile.proxy_command_confirmed = True
-        try:
-            self._profile_manager.add(profile)
-        except Exception:  # noqa: BLE001 - confirmed for this run at least
-            log.warning("Could not save the confirmation for %s", profile.name, exc_info=True)
+        from ui import background_task
+
+        # (saved on the keyring worker: add() writes the keyring too)
+        background_task.keyring_task(
+            self, lambda: self._profile_manager.add(profile), write=True,
+            failed=lambda exc: log.warning("Could not save the confirmation for %s: %s",
+                                           profile.name, exc),
+            text=tr("Saving the connection {name} (the keyring may ask to be unlocked)…").format(
+                name=profile.name), title=tr("Saved Connection"))
+        return True
+
+    def _adb_phone_chosen(self, profile, exc, password, key_passphrase, on_success,
+                          on_failure) -> bool:
+        """An ADB connection to "any phone" over USB found several: the user
+        picks one (ui.adb_device_chooser) and the connection is made again to
+        that serial - True; False when it is no such error or none was
+        chosen (the error is shown then)."""
+        from ui.adb_device_chooser import choose, several_phones
+
+        devices = several_phones(exc)
+        if (not devices or getattr(profile, "protocol", "") != "adb"
+                or getattr(profile, "adb_mode", "") != "usb"):
+            return False
+        cause = exc
+        while cause is not None and not getattr(cause, "devices", None):
+            cause = cause.__cause__ or cause.__context__
+        serial = choose(devices, self, versions=getattr(cause, "versions", None))
+        if not serial:
+            return False
+        import dataclasses
+
+        chosen = dataclasses.replace(profile, adb_usb_serial=serial)
+        self._run_connect_async(chosen, password, key_passphrase, on_success, on_failure)
         return True
 
     def _run_connect_async(
@@ -6603,8 +7409,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         key_passphrase: str,
         on_success,
         on_failure,
-    ) -> None:
-        """Start a background connect so the GUI stays responsive.
+    ) -> bool:
+        """Start a background connect so the GUI stays responsive (False
+        when it did not start: a ProxyCommand the user did not confirm).
 
         ``on_success(session)`` and ``on_failure(exc)`` run on the GUI
         thread via queued signals. The returned task is appended to
@@ -6616,7 +7423,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         from core.connect_worker import run_connect
 
         if not self._proxy_command_confirmed(profile):
-            return
+            return False
         # Drop tasks whose thread has already exited. A still-running
         # task stays in the list until its own ``finished`` fires.
         self._connect_tasks = [
@@ -6640,6 +7447,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             try:
                 if hasattr(self, "statusBar") and self.statusBar():
                     self.statusBar().clearMessage()
+                if self._adb_phone_chosen(profile, exc, password, key_passphrase, on_success,
+                                          on_failure):
+                    return
                 on_failure(exc)
             except Exception as handler_exc:  # noqa: BLE001
                 log.error(
@@ -6661,6 +7471,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             on_notice=lambda text: self.statusBar().showMessage(text, 0),
         )
         self._connect_tasks.append(task)
+        return True
 
     def _quick_connect_profile(
         self,
@@ -6669,6 +7480,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         post_connect=None,
         activate: bool = True,
         new_pane: bool = False,
+        stored_password=None,
     ) -> None:
         """Connect to a profile, prompting for password if needed.
 
@@ -6690,6 +7502,8 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         password = ""
         key_passphrase = ""
         stored: str | None = None
+        if stored_password is None:
+            stored_password = _UNREAD  # (not read yet: read on a worker first)
         # Shift held on the click: a new pane (read now - the connection
         # ends long after the key is let go).
         new_pane = new_pane or _shift_held()
@@ -6712,12 +7526,27 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         # NFS doesn't need password
 
         if needs_password:
-            # Try stored credential first
-            from core.credentials import get_password as _get_stored_pw
-            from ui.off_gui import run_off_gui
+            if stored_password is _UNREAD:
+                # The stored password read first - on a worker, with a busy
+                # note and Cancel: the keyring may wait for an unlock as long
+                # as the user takes (run_off_gui held all input meanwhile).
+                from core.credentials import get_password as _get_stored_pw
 
-            # The keyring may wait for an unlock: off the GUI thread.
-            stored = run_off_gui(lambda: _get_stored_pw(profile.name))
+                from ui import background_task
+
+                background_task.keyring_task(
+                    self, lambda: _get_stored_pw(profile.name),
+                    lambda value: self._quick_connect_profile(
+                        profile, post_connect=post_connect, activate=activate,
+                        new_pane=new_pane, stored_password=value or ""),
+                    failed=lambda exc: self._quick_connect_profile(
+                        profile, post_connect=post_connect, activate=activate,
+                        new_pane=new_pane, stored_password=""),
+                    text=tr("Reading the password of {name} (the keyring may ask to be "
+                            "unlocked)…").format(name=profile.name),
+                    title=tr("Quick Connect"))
+                return
+            stored = stored_password
             if stored:
                 password = stored
             else:
@@ -6747,7 +7576,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 and session.transport.is_active()
             ):
                 self._terminal_dock.add_ssh_session(
-                    _terminal_name(session, profile), session.transport
+                    _terminal_name(session, profile), session.transport, profile=profile
                 )
 
             # Post-connect hook (used by bookmark navigation to
@@ -6764,14 +7593,16 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             # Offer to save password if it was manually entered
             if password and not stored and not profile.store_password:
                 from core.credentials import (
-                    is_keyring_available,
+                    keyring_known_unusable,
                     keyring_status_message,
                 )
                 from core.credentials import (
                     store_password as _store_pw,
                 )
 
-                if not is_keyring_available():
+                # (no probe here: a keyring not looked for yet is tried on
+                # the worker, and a refusal said there)
+                if keyring_known_unusable():
                     # Don't even ask — the OS can't persist it. Show
                     # one warning so the user knows why "Save password"
                     # isn't on offer.
@@ -6789,11 +7620,20 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     )
                     if reply == QMessageBox.StandardButton.Yes:
-                        if _store_pw(profile.name, password):
+                        from ui import background_task
+
+                        def store() -> bool:
+                            # (on the keyring worker, in order)
+                            if not _store_pw(profile.name, password):
+                                return False
                             profile.store_password = True
                             self._profile_manager.add(profile)
-                            log.info("Password saved to keyring for %s", profile.name)
-                        else:
+                            return True
+
+                        def store_said(ok: bool) -> None:
+                            if ok:
+                                log.info("Password saved to keyring for %s", profile.name)
+                                return
                             QMessageBox.warning(
                                 self,
                                 tr("Password not saved"),
@@ -6801,6 +7641,12 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                                 or tr("The password could not be saved; the Log panel "
                                       "says why."),
                             )
+
+                        background_task.keyring_task(
+                            self, store, store_said, write=True,
+                            failed=lambda exc: store_said(False),
+                            text=tr("Saving the password of {name} in the keyring…").format(
+                                name=profile.name), title=tr("Keyring"))
 
             self._add_to_recent(profile.name)
             log.info("Quick connected to %s", session.name)
@@ -7207,7 +8053,12 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         from core.bookmarks import is_host_profile
 
         if term.profile is not None and not is_host_profile(term.profile):
-            return {"type": "terminal", "profile": term.profile.name}
+            entry = {"type": "terminal", "profile": term.profile.name}
+            # The folder it was sent to (Open Terminal Here): restored, the
+            # fresh shell is sent there again. Never what was typed in it.
+            if term.start_directory:
+                entry["cwd"] = term.start_directory
+            return entry
         # A host terminal bookmark's shell has no saved profile either.
         return None
 
@@ -7275,6 +8126,136 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 tr("Restoring the last session closes {what}. Restore anyway?")):
             return
         self._apply_session(data, connect_remote=True)
+
+    def _profile_off_gui(self, name: str, then) -> bool:
+        """*then(profile)* with the saved connection *name* and its secrets:
+        looked up without the keyring (peek; False, and nothing read, when
+        there is no such connection), the keyring read - which waits for an
+        unlock as long as the user takes - on a worker, the window taking
+        input meanwhile, a busy note with Cancel (ui.background_task; it
+        held all input for as long as the keyring took: review N-H3). A
+        cancelled or failed read calls nothing."""
+        if self._profile_manager.peek(name) is None:
+            return False
+        from ui import background_task
+
+        def failed(exc: BaseException) -> None:
+            log.warning("command line: the keyring did not give %s: %s", name, exc)
+            self.statusBar().showMessage(tr(
+                "The saved connection {name} could not be read: {error}").format(
+                    name=name, error=exc), 15000)
+
+        background_task.keyring_task(
+            self, lambda: self._profile_manager.get(name), then, failed=failed,
+            text=tr("Reading the saved connection {name} (the keyring may ask to be "
+                    "unlocked)…").format(name=name),
+            title=tr("Saved Connection"))
+        return True
+
+    def open_connection_manager(self, profile_name: str = "") -> bool:
+        """The Connection Manager, from the command line
+        (``axross --connection-manager [NAME]``): with the saved connection
+        NAME loaded when it exists - there a password can be stored for it.
+        False when NAME names no saved connection (the dialog opens empty
+        then, and the status bar says so). Its secrets are read on a worker
+        (_profile_off_gui): this is the "needs unlocking" case - the
+        Manager opens once they are there."""
+        if not profile_name:
+            self._on_connect(profile=None)
+            return True
+        if not self._profile_off_gui(profile_name, lambda profile: self._on_connect(
+                profile=profile)):
+            self.statusBar().showMessage(
+                tr("No saved connection named {name}").format(name=profile_name), 8000
+            )
+            self._on_connect(profile=None)
+            return False
+        return True
+
+    def _command_line_pane_room(self) -> int:
+        """How many panes the command line may add: COMMAND_LINE_PANES at
+        most, and no more than fit the screen beside the panes already there
+        (COMMAND_LINE_PANE_WIDTH each) - 8 paths gave 9 panes and a 2218 px
+        window on an 800 px screen. One at least."""
+        screen = self.screen() or QApplication.primaryScreen()
+        width = screen.availableGeometry().width() if screen is not None else 1024
+        fit = max(1, width // COMMAND_LINE_PANE_WIDTH)
+        return max(1, min(COMMAND_LINE_PANES, fit - len(self._panes)))
+
+    def open_from_command_line(self, paths, profile_name=None) -> list:
+        """``axross PATH ...`` and ``axross --profile NAME -- PATH ...``:
+        each path shown in a pane, the folder holding it open and the entry
+        selected (a folder's root is opened itself). Local paths are taken
+        literally - made absolute, never expanded or resolved here, and no
+        file system is touched on the GUI thread: a hung mount cannot keep
+        the window from coming up. With a profile the first path opens on
+        that saved connection, through the same connect flow (password
+        prompt, keyring) as Quick Connect; nothing is connected for a name
+        that is no saved profile. Many local paths are shown by folder, in
+        at most COMMAND_LINE_PANES panes (command_line_groups). Returns the
+        panes it opened (local ones; a remote pane comes once its connection
+        does) - a list that fills as they come, one per event-loop pass."""
+        opened: list = []
+        if profile_name is not None:
+            target = paths[0] if paths else None
+
+            def _show(pane, target=target):
+                if target:
+                    self._reveal_command_line_path(pane, target)
+
+            def connect(profile) -> None:
+                if profile is not None:
+                    self._quick_connect_profile(profile, post_connect=_show, new_pane=True)
+
+            if not self._profile_off_gui(profile_name, connect):
+                note = tr("No saved connection named '{name}': nothing opened.").format(
+                    name=profile_name)
+                log.warning("command line: %s", note)
+                self.statusBar().showMessage(note, 15000)
+                return opened
+            if len(paths) > 1:
+                self.statusBar().showMessage(
+                    tr("Only the first path is opened on a connection."), 15000)
+            return opened
+        most = self._command_line_pane_room()
+        groups, left = command_line_groups([os.path.abspath(raw) for raw in paths], most)
+        if left:
+            note = tr("{count} paths in other folders were not opened: the command line "
+                      "opens at most {most} panes here.").format(count=left, most=most)
+            log.warning("command line: %s", note)
+            self.statusBar().showMessage(note, 15000)
+
+        # A pane of its own for each (the restored active pane stays where it
+        # was), one per event-loop pass: 50 panes built in one go held the
+        # window 10.8 s. The list returned fills as they come.
+        def build(k: int) -> None:
+            group = groups[k]
+            pane = self._add_pane_to_splitter(self._root_splitter, LocalFS())
+            if len(group) == 1:
+                self._reveal_command_line_path(pane, group[0])
+            else:
+                pane.reveal_paths(group)
+            self._set_active_pane(pane)
+            opened.append(pane)
+            if k + 1 < len(groups):
+                _defer_while_alive((self,), lambda: build(k + 1))
+
+        if groups:
+            build(0)
+        return opened
+
+    @staticmethod
+    def _reveal_command_line_path(pane, path: str) -> None:
+        """The folder holding *path* with it selected; a root is opened."""
+        backend = pane.backend
+        try:
+            folder = backend.parent(path)
+        except Exception:  # noqa: BLE001 - a path the backend cannot place
+            folder = path
+        if not folder or folder == path:
+            pane.navigate_async(path)
+        else:
+            pane.reveal_path(path)
 
     def restore_layout_on_start(self) -> bool:
         """Rebuild the last session's layout as the application starts
@@ -7424,14 +8405,14 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         # nested one with its splitter while it stayed listed and its shell
         # ran on, and closeEvent then failed on the dead widget.
         for term in list(self._terminal_panes):
-            self._close_terminal_pane(term)
+            self._close_terminal_pane(term, equalize=False)
         for placeholder in list(self._pane_placeholders):
-            self._close_placeholder(placeholder)
+            self._close_placeholder(placeholder, equalize=False)
 
         # Close all existing panes
         for pane in list(self._panes):
             if len(self._panes) > 1:
-                self._close_pane(pane)
+                self._close_pane(pane, equalize=False)
 
         # Remove the last remaining pane manually (including SSH terminal cleanup)
         if self._panes:
@@ -7674,15 +8655,19 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             cwd = self._local_folder_or_home(data.get("cwd"))
             splitter.addWidget(self._preset_make_terminal_pane("local", cwd=cwd))
             return
-        if not connect_remote or self._profile_manager.get(profile_name) is None:
+        # (a remote folder: sent as a quoted cd line, one with a control
+        # character is refused there - SSHTerminalSession)
+        cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else ""
+        if not connect_remote or self._profile_manager.peek(profile_name) is None:
             # A missing profile is a placeholder that says so, as a file
             # pane's is - the local shell it became ran the commands meant
             # for the server on this machine.
             if connect_remote:
                 log.warning("Session restore: profile %r of a terminal not found", profile_name)
-            self._make_placeholder(splitter, KIND_TERMINAL, profile_name)
+            self._make_placeholder(splitter, KIND_TERMINAL, profile_name, cwd)
             return
-        splitter.addWidget(self._preset_make_terminal_pane(profile_name, as_profile=True))
+        splitter.addWidget(self._preset_make_terminal_pane(
+            profile_name, cwd=cwd or None, as_profile=True))
 
     def _restore_pane(
         self, splitter: QSplitter, data: dict, *, connect_remote: bool = True
@@ -7699,7 +8684,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             # removed since the session was saved shows home - no error
             # worth a dialog, and no filesystem call in the GUI thread.
             path = self._local_folder_or_home(path)
-            pane = self._add_pane_to_splitter(splitter, LocalFS())
+            pane = self._add_pane_to_splitter(splitter, LocalFS(), equalize=False)
             try:
                 pane.navigate_async(path, fallback=pane.backend.home())
             except Exception:
@@ -7712,37 +8697,79 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             self._make_placeholder(splitter, KIND_PANE, profile_name, path)
             return None
 
-        # Remote pane — try to reconnect
-        profile = self._profile_manager.get(profile_name)
+        # Remote pane: in its place a placeholder that says it is connecting;
+        # the profile's secrets are read on a worker, with Cancel (a locked
+        # keyring held the window), then it connects (_restore_connect).
+        placeholder = self._make_placeholder(splitter, KIND_PANE, profile_name, path)
+        placeholder.set_note(tr("Connecting…"))
+        placeholder.restore_active = bool(data.get("active"))
+        _defer_while_alive((self, placeholder), lambda ph=placeholder: self._restore_remote(ph))
+        return None
+
+    def _restore_remote(self, placeholder) -> None:
+        """A restored remote pane's connect: its profile and stored password
+        read on a worker (ui.background_task: a busy note with Cancel), then
+        :meth:`_restore_connect`."""
+        from PyQt6 import sip
+
+        from ui import background_task
+
+        if placeholder not in self._pane_placeholders:
+            return
+        name = placeholder.profile_name
+
+        def alive() -> bool:
+            return not sip.isdeleted(self) and not sip.isdeleted(placeholder) \
+                and placeholder in self._pane_placeholders
+
+        def work():
+            profile = self._profile_manager.get(name)
+            stored = None
+            if profile is not None and password_needed(profile) and profile.store_password:
+                from core.credentials import get_password
+
+                stored = get_password(profile.name)
+            return profile, stored
+
+        def failed(exc: BaseException) -> None:
+            if alive():
+                placeholder.set_note(tr("Not connected: the saved connection could not be "
+                                        "read: {error}").format(error=exc))
+
+        def cancelled() -> None:
+            if alive():
+                placeholder.set_note(tr("Not connected: cancelled."))
+
+        background_task.keyring_task(
+            self, work, lambda result: alive() and self._restore_connect(placeholder, *result),
+            failed=failed, on_cancel=cancelled,
+            text=tr("Reading the saved connection {name} (the keyring may ask to be "
+                    "unlocked)…").format(name=name),
+            title=tr("Restore Session"))
+
+    def _restore_connect(self, placeholder, profile, stored: str | None):
+        """The rest of a restored remote pane's connect (its secrets read):
+        the password asked where one is needed, then the connect in the
+        background (:meth:`_restore_try`), the pane in the placeholder's
+        place when it is there - or the placeholder's note says why not.
+        Returns None (the pane comes later)."""
+        if placeholder not in self._pane_placeholders:
+            return None
+        profile_name = placeholder.profile_name
         if not profile:
             log.warning("Session restore: profile %r not found", profile_name)
-            # The placeholder says the profile is unknown; a local pane in
-            # its place hid that the pane was a remote one.
-            self._make_placeholder(splitter, KIND_PANE, profile_name, path)
+            placeholder.set_note(tr("The profile '{name}' no longer exists.").format(
+                name=profile_name))
             return None
-
         from PyQt6.QtWidgets import QInputDialog, QLineEdit
-
-        from ui.off_gui import connect_off_gui, run_off_gui
-
-        def not_connected(note: str) -> None:
-            # In its place, with a Reconnect button - never a local pane at
-            # the remote path (that one listed and wrote the local disk).
-            placeholder = self._make_placeholder(splitter, KIND_PANE, profile_name, path)
-            placeholder.set_note(note)
 
         # A password only where connecting takes one - the decision Quick
         # Connect and the MCP server share (core.profiles.password_needed):
         # TFTP, anonymous S3, rsync over SSH, an SSH key asked for nothing.
         password = ""
-        key_passphrase = ""
         if password_needed(profile):
             if profile.store_password:
-                from core.credentials import get_password
-
-                # The keyring (Secret Service over D-Bus) may wait for an
-                # unlock: off the GUI thread, the window painting meanwhile.
-                password = run_off_gui(lambda: get_password(profile.name)) or ""
+                password = stored or ""  # (read on the worker: _restore_remote)
             if not password:
                 if profile.protocol in SIMPLE_PASSWORD_PROTOCOLS:
                     _ask, what = _simple_password_prompt(profile)
@@ -7758,56 +8785,101 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 )
                 if not ok:
                     log.info("Session restore: password for %s cancelled", profile_name)
-                    not_connected(tr("Not connected: the password was not given."))
+                    placeholder.set_note(tr("Not connected: the password was not given."))
                     return None
+        self._restore_try(placeholder, profile, password, "", 0)
+        return None
 
-        # A key-auth profile connects without a passphrase first; an
-        # encrypted key fails with PasswordRequiredException and is asked
-        # for then (as Quick Connect does).
-        tries = 0
-        while True:
-            try:
-                # Off the GUI thread: every remote pane of a restored session
-                # connected here in turn, the window frozen for each handshake.
-                session = connect_off_gui(
-                    self._connection_manager, profile, password=password,
-                    key_passphrase=key_passphrase, prompt=self._confirm_unknown_host,
-                    status=lambda text: self.statusBar().showMessage(text),
-                )
-                break
-            except Exception as e:  # noqa: BLE001 - shown in the placeholder
-                if _needs_key_passphrase(e) and tries < KEY_PASSPHRASE_TRIES:
-                    tries += 1
-                    prompt = tr("Restoring the session: the key passphrase for {name}\n"
-                                "{where}\nKey: {key}").format(
-                        name=f"'{profile.name}'",
-                        where=f"{profile.username}@{profile.host}:{profile.port}",
-                        key=profile.key_file)
-                    if key_passphrase:
-                        prompt = tr("Wrong passphrase. {prompt}").format(prompt=prompt)
-                    key_passphrase, ok = QInputDialog.getText(
-                        self,
-                        tr("Session Restore – Key Passphrase"),
-                        prompt,
-                        QLineEdit.EchoMode.Password,
-                    )
-                    if ok:
-                        continue
-                    log.info("Session restore: key passphrase for %s cancelled", profile_name)
-                    not_connected(tr("Not connected: the key passphrase was not given."))
-                    return None
-                log.warning("Session restore: could not connect to %s: %s", profile_name, e)
-                from core.user_errors import describe
+    def _restore_try(self, placeholder, profile, password: str, key_passphrase: str,
+                     tries: int) -> None:
+        """One connect of a restored remote pane, in the background
+        (_run_connect_async: the Quick Connect worker). The placeholder says
+        it is connecting and offers Cancel; the window, the other panes and
+        Quit take input all the while - connect_off_gui held every key and
+        click, and the window's close, for the whole connect: 10.6 s per
+        dead host (release review 0.15.186, N4-H2). A late connection of a
+        cancelled or closed placeholder is given back; an encrypted key's
+        passphrase is asked from the failure (as Quick Connect does)."""
+        from PyQt6 import sip
+        from PyQt6.QtWidgets import QInputDialog, QLineEdit
 
-                not_connected(tr("Could not connect: {error}").format(error=describe(e)))
-                return None
+        from core.user_errors import describe
 
+        profile_name = placeholder.profile_name
+        token = object()
+        placeholder.connect_token = token
+
+        def current() -> bool:
+            return (not sip.isdeleted(self) and not sip.isdeleted(placeholder)
+                    and placeholder in self._pane_placeholders
+                    and getattr(placeholder, "connect_token", None) is token)
+
+        def cancel() -> None:
+            if current():
+                placeholder.connect_token = None
+                placeholder.set_connecting(False)
+                placeholder.set_note(tr("Not connected: cancelled."))
+                log.info("Session restore: the connect to %s cancelled", profile_name)
+
+        def ok(session) -> None:
+            if not current():
+                # (cancelled or closed during the connect: not kept)
+                from ui.terminal_pane import _release_later
+
+                _release_later(self._connection_manager, profile)
+                return
+            placeholder.connect_token = None
+            placeholder.set_connecting(False)
+            self._restore_place(placeholder, profile, session, password, key_passphrase)
+
+        def bad(exc) -> None:
+            if not current():
+                return
+            placeholder.connect_token = None
+            placeholder.set_connecting(False)
+            if _needs_key_passphrase(exc) and tries < KEY_PASSPHRASE_TRIES:
+                prompt = tr("Restoring the session: the key passphrase for {name}\n"
+                            "{where}\nKey: {key}").format(
+                    name=f"'{profile.name}'",
+                    where=f"{profile.username}@{profile.host}:{profile.port}",
+                    key=profile.key_file)
+                if key_passphrase:
+                    prompt = tr("Wrong passphrase. {prompt}").format(prompt=prompt)
+                entered, given = QInputDialog.getText(
+                    self, tr("Session Restore – Key Passphrase"), prompt,
+                    QLineEdit.EchoMode.Password)
+                if given and current_placeholder():
+                    self._restore_try(placeholder, profile, password, entered, tries + 1)
+                    return
+                log.info("Session restore: key passphrase for %s cancelled", profile_name)
+                if current_placeholder():
+                    placeholder.set_note(tr("Not connected: the key passphrase was not given."))
+                return
+            log.warning("Session restore: could not connect to %s: %s", profile_name, exc)
+            placeholder.set_note(tr("Could not connect: {error}").format(error=describe(exc)))
+
+        def current_placeholder() -> bool:
+            return (not sip.isdeleted(self) and not sip.isdeleted(placeholder)
+                    and placeholder in self._pane_placeholders)
+
+        placeholder.set_note(tr("Connecting to {name}…").format(name=profile.name))
+        placeholder.set_connecting(True, cancel)
+        if self._run_connect_async(profile, password, key_passphrase, ok, bad) is False:
+            placeholder.connect_token = None
+            placeholder.set_connecting(False)
+            placeholder.set_note(tr("Not connected: its ProxyCommand was not confirmed."))
+
+    def _restore_place(self, placeholder, profile, session, password: str,
+                       key_passphrase: str):
+        """A restored remote pane's connection in its placeholder's place."""
+        path = placeholder.path
         pane = self._add_pane_to_splitter(
-            splitter,
+            self._root_splitter,
             session,
             profile=profile,
             password=password,
             key_passphrase=key_passphrase,
+            equalize=False,
         )
         # Register SSH terminal
         if (
@@ -7816,8 +8888,11 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             and session.transport.is_active()
         ):
             self._terminal_dock.add_ssh_session(
-                _terminal_name(session, profile), session.transport
+                _terminal_name(session, profile), session.transport, profile=profile
             )
+        self._swap_placeholder(placeholder, pane)
+        if getattr(placeholder, "restore_active", False):
+            self._set_active_pane(pane)
         self._add_to_recent(profile.name)
         try:
             pane.navigate_async(path)
@@ -7896,14 +8971,24 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 and session.transport.is_active()
             ):
                 self._terminal_dock.add_ssh_session(
-                    _terminal_name(session, profile), session.transport
+                    _terminal_name(session, profile), session.transport, profile=profile
                 )
 
             if password and profile.store_password:
                 self._confirm_password_saved(profile, password)
 
-            if not self._profile_manager.get(profile.name):
-                self._profile_manager.add(profile)
+            if not self._profile_manager.peek(profile.name):
+                from ui import background_task
+
+                # (saved on the keyring worker: add() writes the keyring)
+                background_task.keyring_task(
+                    self, lambda: self._profile_manager.add(profile), write=True,
+                    failed=lambda exc: QMessageBox.warning(
+                        self, tr("Not saved"), tr(
+                            "The connection {name} is open, but it was not saved: "
+                            "{error}").format(name=profile.name, error=exc)),
+                    text=tr("Saving the connection {name} (the keyring may ask to be "
+                            "unlocked)…").format(name=profile.name), title=tr("Saved Connection"))
             self._add_to_recent(profile.name)
             log.info("Connected to %s", session.name)
 
@@ -7934,25 +9019,38 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         in the keyring - none usable, or the store refused it - the user is
         told why. Unticked, nothing is asked: the box was the answer (it
         was asked after every connection; UX review round 8)."""
-        from core.credentials import get_password, is_keyring_available, keyring_status_message
+        from core.credentials import get_password, keyring_known_unusable, keyring_status_message
         from core.credentials import store_password as _store_pw
 
-        if not is_keyring_available():
+        if keyring_known_unusable():  # (no probe on the GUI thread: the worker tries)
             QMessageBox.warning(self, tr("Password not saved"), keyring_status_message())
             return
-        try:
-            stored = get_password(profile.name) == password
-        except Exception:  # noqa: BLE001 - a keyring that fails to read is retried
-            stored = False
-        if stored or _store_pw(profile.name, password):
-            log.info("Password saved to keyring for %s", profile.name)
-            return
-        QMessageBox.warning(
-            self,
-            tr("Password not saved"),
-            keyring_status_message()
-            or tr("The password could not be saved; the Log panel says why."),
-        )
+        name = profile.name
+
+        def check() -> bool:
+            # (on a worker: the keyring may wait for an unlock)
+            try:
+                stored = get_password(name) == password
+            except Exception:  # noqa: BLE001 - a keyring that fails to read is retried
+                stored = False
+            return stored or _store_pw(name, password)
+
+        def said(ok: bool) -> None:
+            if ok:
+                log.info("Password saved to keyring for %s", name)
+                return
+            QMessageBox.warning(
+                self,
+                tr("Password not saved"),
+                keyring_status_message()
+                or tr("The password could not be saved; the Log panel says why."),
+            )
+
+        from ui import background_task
+
+        background_task.keyring_task(self, check, said, write=True, text=tr(
+            "Saving the password of {name} in the keyring…").format(name=name),
+            title=tr("Keyring"))
 
     def _import_ssh_hosts(self, hosts: list, source: str) -> None:
         """Import parsed SSH host configs into connection profiles."""
@@ -7960,9 +9058,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             QMessageBox.information(self, tr("SSH Config"), tr("No hosts found in {source}").format(source=source))
             return
 
-        imported = 0
+        profiles = []
         for host in hosts:
-            if self._profile_manager.get(host.alias):
+            if self._profile_manager.peek(host.alias):
                 continue
 
             hostname = host.hostname or host.alias
@@ -7982,21 +9080,37 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 proxy_command_confirmed=not host.proxy_command,
                 address_family=host.address_family,
             )
-            try:
-                self._profile_manager.add(profile)
-            except ValueError as exc:  # a name that would share a keyring entry
-                log.warning("Not importing SSH host %r: %s", host.alias, exc)
-                continue
-            imported += 1
+            profiles.append(profile)
 
-        log.info("Imported %d profiles from %s", imported, source)
-        QMessageBox.information(
-            self,
-            tr("SSH Config Import"),
-            tr_n(imported, "Imported {n} new profile from {source}",
-                 "Imported {n} new profiles from {source}", source=source) + "\n"
-            + tr("({n} already existed)").format(n=len(hosts) - imported),
-        )
+        def add_all() -> int:
+            # (on the keyring worker: add() writes the keyring)
+            imported = 0
+            for profile in profiles:
+                try:
+                    self._profile_manager.add(profile)
+                except ValueError as exc:  # a name that would share a keyring entry
+                    log.warning("Not importing SSH host %r: %s", profile.name, exc)
+                    continue
+                imported += 1
+            return imported
+
+        def report(imported: int) -> None:
+            log.info("Imported %d profiles from %s", imported, source)
+            QMessageBox.information(
+                self,
+                tr("SSH Config Import"),
+                tr_n(imported, "Imported {n} new profile from {source}",
+                     "Imported {n} new profiles from {source}", source=source) + "\n"
+                + tr("({n} already existed)").format(n=len(hosts) - imported),
+            )
+
+        from ui import background_task
+
+        background_task.keyring_task(
+            self, add_all, report, write=True,
+            failed=lambda exc: QMessageBox.warning(self, tr("SSH Config Import"), str(exc)),
+            text=tr("Saving the imported connections (the keyring may ask to be unlocked)…"),
+            title=tr("SSH Config Import"))
 
     def _import_ssh_config(self) -> None:
         """Import hosts from ~/.ssh/config."""
@@ -8098,11 +9212,11 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             )
             return
 
-        imported = 0
         skipped = 0
         failed: list[tuple[str, str]] = []
         warnings: list[tuple[str, str]] = []
         not_saved = ""  # why the profiles file was not written, if it was not
+        pending: list = []  # (profile, its inline password): saved on the keyring worker
 
         for name, profile_data in data.items():
             if not isinstance(profile_data, dict):
@@ -8119,7 +9233,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 log.warning("Profile %s parse failed: %s", name, e)
                 continue
 
-            if self._profile_manager.get(profile.name):
+            if self._profile_manager.peek(profile.name):
                 skipped += 1
                 continue
             # A ProxyCommand from a file is someone else's shell command:
@@ -8127,41 +9241,63 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             # The file's own "confirmed" field cannot vouch for it.
             profile.proxy_command_confirmed = not profile.proxy_command
 
-            # ``add()`` can raise RuntimeError if the keyring refuses a
-            # sensitive field (headless system, locked keyring, DBus
-            # session missing). Catch so one bad profile doesn't abort
-            # the whole import.
-            # Each failure says its own cause (a reserved name, the keyring,
-            # the disk): "(keyring unavailable?)" blamed the keyring for all,
-            # next to Python class names.
-            try:
-                saved = self._profile_manager.add(profile, report_failure=False)
-            except RuntimeError as add_exc:
-                failed.append((profile.name, tr(
-                    "the keyring did not store its secrets; start or unlock your keyring")))
-                log.warning("Profile %s import failed: %s", profile.name, add_exc)
-                continue
-            except Exception as add_exc:  # noqa: BLE001
-                failed.append((profile.name, describe(add_exc)))
-                log.warning("Profile %s import failed: %s", profile.name, add_exc)
-                continue
-            if not saved:
-                not_saved = saved.reason
+            pending.append((profile, inline_pw))
 
-            if inline_pw and profile.store_password:
+        def add_all():
+            # (on the keyring worker: add() and set_password() write the keyring)
+            imported, add_failed, warnings, not_saved = 0, [], [], ""
+            for profile, inline_pw in pending:
+                # ``add()`` can raise RuntimeError if the keyring refuses a
+                # sensitive field (headless system, locked keyring, DBus
+                # session missing). Catch so one bad profile doesn't abort
+                # the whole import.
+                # Each failure says its own cause (a reserved name, the keyring,
+                # the disk): "(keyring unavailable?)" blamed the keyring for all,
+                # next to Python class names.
                 try:
-                    profile.set_password(inline_pw)
-                except Exception as exc:  # noqa: BLE001
-                    warnings.append(
-                        (
-                            profile.name,
-                            tr("password not stored in keyring: {reason}").format(
-                                reason=describe(exc)),
-                        )
-                    )
-                    log.warning("Could not store password for %s: %s", profile.name, exc)
-            imported += 1
+                    saved = self._profile_manager.add(profile, report_failure=False)
+                except RuntimeError as add_exc:
+                    add_failed.append((profile.name, tr(
+                        "the keyring did not store its secrets; start or unlock your keyring")))
+                    log.warning("Profile %s import failed: %s", profile.name, add_exc)
+                    continue
+                except Exception as add_exc:  # noqa: BLE001
+                    add_failed.append((profile.name, describe(add_exc)))
+                    log.warning("Profile %s import failed: %s", profile.name, add_exc)
+                    continue
+                if not saved:
+                    not_saved = saved.reason
 
+                if inline_pw and profile.store_password:
+                    try:
+                        profile.set_password(inline_pw)
+                    except Exception as exc:  # noqa: BLE001
+                        warnings.append(
+                            (
+                                profile.name,
+                                tr("password not stored in keyring: {reason}").format(
+                                    reason=describe(exc)),
+                            )
+                        )
+                        log.warning("Could not store password for %s: %s", profile.name, exc)
+                imported += 1
+            return imported, add_failed, warnings, not_saved
+
+        def report(result) -> None:
+            imported, add_failed, more_warnings, not_saved_now = result
+            self._profiles_imported(path, imported, skipped, failed + add_failed,
+                                    warnings + more_warnings, not_saved or not_saved_now)
+
+        from ui import background_task
+
+        background_task.keyring_task(
+            self, add_all, report, write=True,
+            failed=lambda exc: QMessageBox.warning(self, tr("Import Error"), str(exc)),
+            text=tr("Saving the imported connections (the keyring may ask to be unlocked)…"),
+            title=tr("Import Profiles"))
+
+    def _profiles_imported(self, path, imported, skipped, failed, warnings, not_saved) -> None:
+        """What :meth:`_import_profiles_json` did, said."""
         log.info(
             "Imported %d profiles from %s (%d skipped, %d failed, %d warn)",
             imported,
@@ -8201,6 +9337,11 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             "\n".join(msg_lines),
         )
 
+    def _peek_all_profiles(self) -> list:
+        """Every saved connection without its secrets (ProfileManager.peek)."""
+        manager = self._profile_manager
+        return [p for p in (manager.peek(name) for name in manager.list_names()) if p is not None]
+
     def _export_profiles_json(self) -> None:
         """Export all connection profiles to a JSON file."""
         from PyQt6.QtWidgets import QFileDialog
@@ -8211,7 +9352,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         if not path:
             return
 
-        profiles = self._profile_manager.all_profiles()
+        # (peek: to_dict() writes no secret, so none is read - all_profiles()
+        # read four keyring fields of each on the GUI thread; N4-M2)
+        profiles = self._peek_all_profiles()
         data = {p.name: p.to_dict() for p in profiles}
 
         try:
@@ -8234,7 +9377,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         """Show all saved profiles in a read-only text dialog."""
         import json
 
-        profiles = self._profile_manager.all_profiles()
+        profiles = self._peek_all_profiles()  # (no secret read: to_dict() shows none)
         if not profiles:
             QMessageBox.information(self, tr("Profiles"), tr("No saved profiles."))
             return
@@ -8289,40 +9432,45 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 == QMessageBox.StandardButton.Yes
             )
         from core.diagnostics import diagnose_backend
-        from ui.off_gui import run_off_gui
+        from ui import background_task
 
         backend, root = self._active_pane.backend, self._active_pane.current_path
-        try:
-            # Listing, stat and the probes are round trips: off the GUI thread.
-            report = run_off_gui(
-                lambda: diagnose_backend(backend, root=root, write_test=write_test),
-                text=tr("Running diagnostics…"),
-                status=lambda text: self.statusBar().showMessage(text))
-        except Exception as exc:  # noqa: BLE001 - shown, the window goes on
+
+        def failed(exc: BaseException) -> None:
             QMessageBox.warning(self, tr("Diagnostics"),
                                 tr("Diagnostics failed:\n{error}").format(error=exc))
-            return
-        self._show_text_dialog(tr("Diagnostics"), report.to_text(), icon="diagnostics",
-                               help_topic="diagnostics")
+
+        # Listing, stat and the probes are round trips: in the background, a
+        # note with Cancel (a cancel drops the report; a write probe under
+        # way removes its own file).
+        background_task.start(
+            self, lambda: diagnose_backend(backend, root=root, write_test=write_test),
+            lambda report: self._show_text_dialog(tr("Diagnostics"), report.to_text(),
+                                                  icon="diagnostics", help_topic="diagnostics"),
+            failed=failed, timeout=DIAGNOSTICS_TIMEOUT_S, text=tr("Running diagnostics…"),
+            title=tr("Diagnostics"))
 
     def _run_recovery_scan(self) -> None:
         if self._active_pane is None:
             QMessageBox.information(self, tr("Recovery"), tr("No active pane."))
             return
         from core.recovery import format_findings, scan_backend_recovery
-        from ui.off_gui import run_off_gui
+        from ui import background_task
 
         backend, folder = self._active_pane.backend, self._active_pane.current_path
-        try:
-            findings = run_off_gui(lambda: scan_backend_recovery(backend, folder),
-                                   text=tr("Scanning for recovery files…"),
-                                   status=lambda text: self.statusBar().showMessage(text))
-        except OSError as exc:
+
+        def failed(exc: BaseException) -> None:
             QMessageBox.warning(self, tr("Recovery Scan"),
                                 tr("Could not scan:\n{error}").format(error=exc))
-            return
-        self._show_text_dialog(tr("Recovery Scan"), format_findings(findings), icon="recovery",
-                               help_topic="diagnostics")
+
+        # A round trip a folder: in the background, a note with Cancel.
+        background_task.start(
+            self, lambda: scan_backend_recovery(backend, folder),
+            lambda findings: self._show_text_dialog(tr("Recovery Scan"),
+                                                    format_findings(findings), icon="recovery",
+                                                    help_topic="diagnostics"),
+            failed=failed, timeout=DIAGNOSTICS_TIMEOUT_S,
+            text=tr("Scanning for recovery files…"), title=tr("Recovery Scan"))
 
     def set_paranoid_mode(self, on: bool, *, announce: bool = False) -> None:
         """Switch the security mode (Settings > Security). The choice is
@@ -9356,7 +10504,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             transport = getattr(session, "transport", None)
             if transport and transport.is_active():
                 self._terminal_dock.add_ssh_session(
-                    _terminal_name(session, profile), session.transport
+                    _terminal_name(session, profile), session.transport, profile=profile
                 )
             log.info("Auto-reconnected to %s", session.name)
 
@@ -9674,8 +10822,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 ).format(name=name, backend=bookmark.backend_name),
             )
             return
-        profile = self._profile_manager.get(bookmark.profile_name)
-        if profile is None:
+        if self._profile_manager.peek(bookmark.profile_name) is None:
             QMessageBox.warning(
                 self,
                 tr("Bookmark"),
@@ -9706,7 +10853,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 return
             self._request_transfer(source, pane, paths, move=is_move, dest_dir=bookmark.path)
 
-        self._quick_connect_profile(profile, post_connect=transfer_when_connected)
+        # (its secrets read on a worker: _profile_off_gui)
+        self._profile_off_gui(bookmark.profile_name, lambda profile: self._quick_connect_profile(
+            profile, post_connect=transfer_when_connected))
 
     def _terminal_profile_names(self) -> list[str]:
         """The saved profiles a terminal can be opened on (SSH ones). A
@@ -9717,7 +10866,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         return [
             name
             for name in self._profile_manager.list_names()
-            if name != LOCAL_SHELL and profile_has_shell(self._profile_manager.get(name))
+            if name != LOCAL_SHELL and profile_has_shell(self._profile_manager.peek(name))
         ]
 
     def _open_terminal_bookmark(self, bookmark: Bookmark) -> TerminalPaneWidget | None:
@@ -9726,7 +10875,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         opened - when the profile is gone, has no shell, or a local folder
         does not exist. A bookmark on a bare host connects in the background
         (:meth:`_open_host_terminal_bookmark`) and returns ``None`` here."""
-        from core.terminal_here import profile_has_shell
+        from core.terminal_here import local_folder_state, profile_has_shell
 
         title = tr("Terminal Bookmark")
         name = bookmark.profile_name or LOCAL_SHELL
@@ -9747,7 +10896,11 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             # A folder typed as ~/... is in the home folder (a remote shell
             # expands the tilde itself: core.terminal_here.remote_cd_command).
             folder = os.path.expanduser(folder) if folder is not None else None
-            if folder is not None and not os.path.isdir(folder):
+            # (asked on a worker, briefly: a folder on a hung mount froze the
+            # window here - P2-M2; one that does not answer in time is left
+            # to the shell, which starts at home with a line when it cannot
+            # enter it)
+            if folder is not None and local_folder_state(folder) is False:
                 QMessageBox.warning(
                     self,
                     title,
@@ -9757,7 +10910,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 )
                 return None
         else:
-            profile = self._profile_manager.get(name)
+            # (peek: a shell's profile has no keyring field of its own; the
+            # terminal reads its password off the GUI thread itself)
+            profile = self._profile_manager.peek(name)
             if profile is None:
                 QMessageBox.warning(
                     self,
@@ -9849,9 +11004,18 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 # shell did not start and nothing uses the session: give back
                 # the one this connect took, so closing the pane ends it.
                 self._connection_manager.release(p)
-            else:  # a shell on the transport without a reference: keep ours
-                log.warning("Host terminal %s holds no reference; the connection "
-                            "stays open until the window closes", p.name)
+            else:
+                # Its shell opens in the background (N4-H2): a shell that does
+                # not come up gives the connect's reference back then; one on
+                # the transport without a reference keeps ours.
+                def started(ok: bool, p=p) -> None:
+                    if not ok:
+                        self._connection_manager.release(p)
+                    else:
+                        log.warning("Host terminal %s holds no reference; the connection "
+                                    "stays open until the window closes", p.name)
+
+                term.shell_started.connect(started)
             self._wire_terminal_pane(term)
             self._place_terminal_pane(term, self._active_pane)
             log.info("Opened a host terminal on %s", p.name)
@@ -9975,8 +11139,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 )
                 return
 
-            profile = self._profile_manager.get(bookmark.profile_name)
-            if profile is None:
+            if self._profile_manager.peek(bookmark.profile_name) is None:
                 QMessageBox.warning(
                     self,
                     tr("Bookmark"),
@@ -9991,10 +11154,11 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             # async connect that keeps the UI responsive. The
             # post_connect hook navigates the freshly-created pane
             # to the bookmarked path after the session opens.
-            self._quick_connect_profile(
+            # (its secrets read on a worker, with Cancel: _profile_off_gui)
+            self._profile_off_gui(bookmark.profile_name, lambda profile: self._quick_connect_profile(
                 profile,
                 post_connect=lambda pane: pane.navigate_async(bookmark.path),
-            )
+            ))
 
     def _manage_bookmarks(self) -> None:
         """Bookmarks > Manage Bookmarks...: the bookmark tree with the
@@ -10046,19 +11210,35 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             recheck_keyring,
         )
 
-        usable = recheck_keyring()
-        if usable:
-            QMessageBox.information(
-                self,
-                tr("Keyring"),
-                tr("System keyring is now reachable. Saved passwords should persist again."),
-            )
-        else:
-            QMessageBox.warning(
-                self,
-                tr("Keyring"),
-                keyring_status_message(),
-            )
+        from ui import background_task
+
+        def said(usable: bool) -> None:
+            if usable:
+                QMessageBox.information(
+                    self,
+                    tr("Keyring"),
+                    tr("System keyring is now reachable. Saved passwords should persist again."),
+                )
+            else:
+                QMessageBox.warning(
+                    self,
+                    tr("Keyring"),
+                    keyring_status_message(),
+                )
+
+        from ui import api_keys
+
+        def recheck() -> bool:
+            try:
+                return recheck_keyring()
+            finally:
+                # (a key the docks kept is read anew from the keyring found now)
+                api_keys.forget()
+
+        # (the probe asks the keyring daemon: on the keyring worker, not here)
+        background_task.keyring_task(
+            self, recheck, said, failed=lambda exc: said(False),
+            text=tr("Looking for the system keyring…"), title=tr("Keyring"))
 
     # --- About ---
 
@@ -10182,7 +11362,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         ("Log", "a live log of all operations"),
         ("Console / Scripts", "a Python REPL and saved scripts"),
         ("Analysis (sift)", "what the selected file is"),
-        ("Agent", "tasks for the LLM agent, with voice; Tools → MCP Servers… for its tools"),
+        ("Agent", "tasks for the LLM agent, with voice; Tools → Agent → MCP Servers… for its tools"),
         ("Bookmarks", "the bookmark sidebar (F12)"),
     )
     #: Help > About: (tool, what it does) - extensions, switched on when first opened.
@@ -10929,7 +12109,216 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.show()
 
+    def _unmount_then_release(self, handle, profile, backend) -> None:
+        """Unmount *handle* in the background, then release the closed
+        pane's connection (*profile*, *backend*); a failure is said. Kept in
+        _unmounting until it is unmounted: Quit waits for it, and tries
+        again one that failed - a Quit right after the pane's close left
+        the mount behind without a word (release review 0.15.186, N7-L5)."""
+        import threading
+
+        from ui import background_task
+
+        entry = {"handle": handle, "done": threading.Event(), "error": None}
+        self._unmounting.append(entry)
+
+        def unmount():
+            try:
+                return handle.unmount()
+            except BaseException as exc:
+                entry["error"] = exc
+                raise
+            finally:
+                entry["done"].set()
+
+        def release(_result=None) -> None:
+            if profile is not None:
+                self._release_pane_connection(profile, backend)
+
+        def unmounted(_result=None) -> None:
+            if entry in self._unmounting:
+                self._unmounting.remove(entry)
+            release()
+
+        def failed(exc: BaseException) -> None:
+            log.warning("FUSE unmount of %s at the pane's close failed: %s",
+                        handle.mount_point, exc)
+            QMessageBox.warning(self, "FUSE", tr("{path} is still mounted:\n{reason}").format(
+                path=handle.mount_point, reason=exc))
+            release()
+
+        task = background_task.start(
+            self, unmount, unmounted, failed=failed, write=True,
+            timeout=FUSE_UNMOUNT_AT_CLOSE_S,
+            text=tr("Unmounting {path}…").format(path=handle.mount_point), title="FUSE")
+        if task is None:
+            entry["error"] = entry["error"] or OSError("no thread could be started")
+            entry["done"].set()
+
+    def _unmount_fuse_for_quit(self) -> bool:
+        """At Quit: every pane's FUSE mount unmounted before the connections
+        go - waited for in a note modal to this (visible) window, with
+        Cancel; a cancel or a failure asks whether to quit with the mount
+        left (N6-L2). False when the user keeps axross open."""
+        from ui.off_gui import Cancelled, run_off_gui
+
+        def unmounted(handle, work) -> bool:
+            try:
+                run_off_gui(work, parent=self, timeout=FUSE_UNMOUNT_AT_CLOSE_S,
+                            text=tr("Unmounting {path}…").format(path=handle.mount_point))
+                return True
+            except Exception as exc:  # noqa: BLE001 - asked below, never a stuck Quit
+                reason = tr("the unmount was cancelled") if isinstance(exc, Cancelled) \
+                    else str(exc)
+                answer = QMessageBox.question(
+                    self, "FUSE",
+                    tr("{path} could not be unmounted ({reason}). Quit anyway? The mount "
+                       "stays until it is unmounted by hand (fusermount -u).").format(
+                        path=handle.mount_point, reason=reason),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No)
+                return answer == QMessageBox.StandardButton.Yes
+
+        for pane in list(self._panes):
+            handle = getattr(pane, "_fuse_handle", None)
+            if handle is None:
+                continue
+            if not unmounted(handle, handle.unmount):
+                return False
+            pane._fuse_handle = None
+        # The mounts of panes closed before: their unmount in the background
+        # waited for - or, failed, tried once more.
+        for entry in list(self._unmounting):
+            handle = entry["handle"]
+
+            def finish(entry=entry, handle=handle) -> None:
+                done = entry["done"]
+                if not done.is_set() and not done.wait(FUSE_UNMOUNT_AT_CLOSE_S):
+                    raise TimeoutError(tr("no answer within {seconds} s").format(
+                        seconds=f"{FUSE_UNMOUNT_AT_CLOSE_S:g}"))
+                if entry["error"] is not None:
+                    handle.unmount()  # (it failed at the pane's close: once more)
+                    entry["error"] = None
+
+            if not unmounted(handle, finish):
+                return False
+            if entry in self._unmounting:
+                self._unmounting.remove(entry)
+        return True
+
+    def _quit_after_editor(self, editor) -> None:
+        """Close this window once *editor* has closed after its background
+        saves; give up when it stays open (a save failed or was cancelled)."""
+        from PyQt6 import sip
+
+        timer = QTimer(self)
+        timer.setInterval(100)
+
+        def check() -> None:
+            if sip.isdeleted(editor) or not editor.isVisible():
+                timer.stop()
+                timer.deleteLater()
+                self.close()
+            elif not getattr(editor, "_close_after_saves", False) and not editor._busy:
+                timer.stop()  # (it stays: its save failed or was cancelled)
+                timer.deleteLater()
+
+        timer.timeout.connect(check)
+        timer.start()
+        self.statusBar().showMessage(tr("axross quits once the editor has saved…"), 10000)
+
+    def _keyring_writes_may_quit(self) -> bool:
+        """Quit while a keyring write still waits (a locked keyring, its
+        note cancelled: it goes on in the background) lost it without a
+        word (release review 0.15.186, N4-L8). Asked: wait - the window
+        closes by itself once the writes are done - or quit anyway."""
+        from ui import background_task
+
+        writes = background_task.pending_writes()
+        if not writes or getattr(self, "_quit_with_keyring_writes", False):
+            return True
+        waiting = getattr(self, "_quit_when_written", None)
+        if waiting is not None:
+            # Quit asked again while it waits: asked again - a keyring that
+            # never answers left no way to quit at all (N5-L4).
+            from ui.plain_text import plain_message
+
+            box = plain_message(self, QMessageBox.Icon.Warning, tr("Keyring"), tr(
+                "axross still waits for the keyring to write its changes. Quitting now loses "
+                "them."), QMessageBox.StandardButton.NoButton)
+            anyway = box.addButton(tr("&Quit Anyway"), QMessageBox.ButtonRole.DestructiveRole)
+            keep = box.addButton(tr("&Keep Waiting"), QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(keep)
+            box.exec()
+            if box.clickedButton() is anyway:
+                waiting.stop()
+                self._quit_when_written = None
+                log.warning("Quit with %d keyring writes not done", len(writes))
+                self._quit_with_keyring_writes = True
+                return True
+            return False
+        from ui.plain_text import plain_message
+
+        box = plain_message(self, QMessageBox.Icon.Warning, tr("Keyring"), tr_n(
+            len(writes),
+            "{n} change to the keyring (a password, a key) is not written yet – the keyring "
+            "may be waiting to be unlocked. Quitting now loses it.",
+            "{n} changes to the keyring (passwords, keys) are not written yet – the keyring "
+            "may be waiting to be unlocked. Quitting now loses them."),
+            QMessageBox.StandardButton.NoButton)
+        wait = box.addButton(tr("&Wait, Then Quit"), QMessageBox.ButtonRole.AcceptRole)
+        anyway = box.addButton(tr("&Quit Anyway"), QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(wait)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is anyway:
+            log.warning("Quit with %d keyring writes not done", len(writes))
+            self._quit_with_keyring_writes = True
+            return True
+        if clicked is wait:
+            self.statusBar().showMessage(tr("axross quits once the keyring has written its "
+                                            "changes…"))
+            timer = QTimer(self)
+            timer.setInterval(200)
+
+            def check() -> None:
+                if not background_task.pending_writes():
+                    timer.stop()
+                    self._quit_when_written = None
+                    self.close()
+
+            timer.timeout.connect(check)
+            timer.start()
+            self._quit_when_written = timer
+            # (and after KEYRING_QUIT_WAIT_S it asks again by itself)
+            QTimer.singleShot(int(KEYRING_QUIT_WAIT_S * 1000),
+                              lambda: getattr(self, "_quit_when_written", None) is timer
+                              and self.close())
+        return False
+
+    def _report_left_phone_changes(self) -> None:
+        from ui import android_hub as _android_hub
+
+        _android_hub.report_left_changes(self)
+
+    def deleteLater(self) -> None:  # noqa: N802 - Qt override
+        """Deleted later, its Python side kept until then (ui.qt_lifetime):
+        dropped meanwhile, a cycle collection emptied the lambdas still
+        connected to it and its 1.5 s timer above fired into one - SIGSEGV."""
+        from ui.qt_lifetime import keep_until_destroyed
+
+        keep_until_destroyed(self)
+        super().deleteLater()
+
     def closeEvent(self, event) -> None:
+        # A change written to a phone (a flash, an erase …) is never cut by
+        # quitting: asked first, and on a yes it finishes on its own (ui.android_hub).
+        from ui import android_hub as _android_hub
+
+        if not _android_hub.may_quit(self):
+            event.ignore()
+            return
         scripts = getattr(self, "_scripts_dock", None)
         if scripts is not None and not scripts.maybe_close():
             event.ignore()  # unsaved script edits, and the user chose Cancel
@@ -10956,6 +12345,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             if box.exec() != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
+        if not self._keyring_writes_may_quit():
+            event.ignore()
+            return
         # The editor asks for its unsaved tabs now, while the connections
         # they save through are still open; Cancel keeps everything. Left to
         # Qt's quit, it asked after the teardown below: a Save went to a
@@ -10964,6 +12356,10 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
 
         editor = getattr(self, "_editor_window", None)
         if editor is not None and not sip.isdeleted(editor) and not editor.close():
+            if getattr(editor, "_close_after_saves", False):
+                # Its Save runs in the background: the editor closes once it is
+                # written - and then the quit goes on by itself.
+                self._quit_after_editor(editor)
             event.ignore()
             return
         # The viewer and editor windows of their own (hex, text, properties,
@@ -10974,7 +12370,11 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         if not VW.close_independent_windows(self):
             event.ignore()
             return
+        if not self._unmount_fuse_for_quit():
+            event.ignore()
+            return
         log.info("Application closing, cleaning up...")
+        _android_hub.close_all()  # a change writing to a phone finishes on its own
         tour = getattr(self, "_tour", None)
         if tour is not None and tour.running:
             # Before the session is saved: a dock the tour opened closes again.

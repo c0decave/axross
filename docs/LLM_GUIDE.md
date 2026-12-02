@@ -1133,7 +1133,7 @@ Restart the device, into Android, recovery or the bootloader.
 
 Needs: `--mcp-tools adb` `--mcp-write` `--mcp-root DIR`.
 
-- `mode` (string, one of `system`, `recovery`, `bootloader`, default `"system"`): system: Android; recovery; bootloader (fastboot).
+- `mode` (string, one of `system`, `recovery`, `bootloader`, `fastboot`, `sideload`, default `"system"`): system: Android; recovery; bootloader (fastboot); fastboot: fastbootd (userspace fastboot); sideload: recovery waiting for adb sideload.
 
 #### `write_sms` — mutating · walk (60 s) · stdio + http · *backend*
 
@@ -1701,19 +1701,22 @@ List saved connection profiles (no secrets), open one as an extra backend that e
 
 #### `list_remote_profiles` — read-only · quick (15 s) · stdio + http
 
-List the saved connection profiles and whether open_remote_profile can open each.
+List saved connection profiles, whether open_remote_profile can open each.
 
-**Use when:** finding the name to pass to open_remote_profile.
+**Use when:** the name for open_remote_profile.
 
-**Instead:** list_backends for what is open now.
+**Instead:** list_backends for what is open.
 
 **Requires:** --mcp-tools remote.
 
-**Behavior:** read-only; no network, no keyring, never a secret. Time limit: 15 s.
+**Behavior:** read-only; no network/keyring/secret; skips misnamed profiles. Time limit: 15 s.
 
-**Returns:** {profiles: [{name, protocol, host, port, username, auth_type, store_password (a password is kept), production, open_as (its backend id when open), openable, reason}]}, by name.
+**Returns:** {profiles: [{name, protocol(_name), host, port, username, auth_type, store_password, production, open_as, openable, reason, needs_secret}], next_offset, total, left_out, incomplete, protocols}.
 
 Needs: `--mcp-tools remote`.
+
+- `max_profiles` (integer, default `1000`, 1..1000): Return at most this many; next_offset is null after the last.
+- `offset` (integer, default `0`, 0..10000000): Profiles to skip; pass the previous call's next_offset to continue.
 
 #### `open_remote_profile` — read-only · walk (60 s) · stdio + http
 
@@ -2085,7 +2088,7 @@ Needs: `--mcp-tools transfer` `--mcp-write` `--mcp-root DIR`.
 - `AttemptResult` (enum, `core.cred_attack`): SUCCESS, FAILED, LOCKOUT, ERROR, SKIPPED — Outcome of a single credential attempt.
 - `CasEntry` (class, `core.cas`): backend_id, path, algorithm, value, size, indexed_at, mtime, scan_id, file_id — One row from the CAS index.
 - `CompareReport` (class, `core.multi_view`): path, probes, content_diff, all_equal() — Result of comparing the SAME path across N backends.
-- `ConnectionProfile` (class, `core.profiles`): name, protocol, host, port, username, auth_type, key_file, store_password, proxy_mode, proxy_type, proxy_host, proxy_port, proxy_username, store_proxy_password, proxy_command, proxy_command_confirmed, _proxy_password_override, address_family, ftp_passive, ftps_verify_tls, smb_share, webdav_url, s3_bucket, s3_region, s3_endpoint, rsync_module, rsync_ssh, rsync_ssh_key, nfs_export, nfs_version, nfs_minor, nfs_machine_name, nfs_uid, nfs_gid, nfs_gids, nfs_privileged_port, nfs_client_id, azure_container, azure_connection_string, azure_account_name, azure_sas_token, azure_share, onedrive_client_id, onedrive_tenant_id, sharepoint_site_url, gdrive_client_id, gdrive_client_secret, dropbox_app_key, dropbox_app_secret, iscsi_target_iqn, iscsi_mount_point, iscsi_initiator_name, iscsi_initiator_interface, imap_ssl, imap_starttls, pop3_ssl, pop3_starttls, nntp_ssl, tftp_filelist, tftp_filelist_enabled, tftp_max_size_bytes, db_name, db_tls, ldap_ssl, ldap_starttls, slp_scope, exchange_email, adb_mode, adb_usb_serial, mtp_device_id, mtp_mounter, ssh_keepalive_interval, sftp_timeout, smb_client_name, telnet_naws_width, telnet_naws_height, rsync_preserve_metadata, winrm_https, winrm_verify_tls, suppress_shell_history, terminal_theme, production, get_password(), get_proxy_password(), nfs_sender_chosen(), set_password(), set_proxy_password(), tls_mode(), to_dict() — A saved connection profile (multi-protocol).
+- `ConnectionProfile` (class, `core.profiles`): name, protocol, host, port, username, auth_type, key_file, store_password, proxy_mode, proxy_type, proxy_host, proxy_port, proxy_username, store_proxy_password, proxy_command, proxy_command_confirmed, _proxy_password_override, address_family, ftp_passive, ftps_verify_tls, smb_share, webdav_url, s3_bucket, s3_region, s3_endpoint, rsync_module, rsync_ssh, rsync_ssh_key, nfs_export, nfs_version, nfs_minor, nfs_machine_name, nfs_uid, nfs_gid, nfs_gids, nfs_privileged_port, nfs_client_id, azure_container, azure_connection_string, azure_account_name, azure_sas_token, azure_share, onedrive_client_id, onedrive_tenant_id, sharepoint_site_url, gdrive_client_id, gdrive_client_secret, dropbox_app_key, dropbox_app_secret, iscsi_target_iqn, iscsi_mount_point, iscsi_initiator_name, iscsi_initiator_interface, imap_ssl, imap_starttls, pop3_ssl, pop3_starttls, nntp_ssl, tftp_filelist, tftp_filelist_enabled, tftp_max_size_bytes, db_name, db_tls, ldap_ssl, ldap_starttls, slp_scope, exchange_email, adb_mode, adb_usb_serial, mtp_device_id, mtp_mounter, ssh_keepalive_interval, sftp_timeout, smb_client_name, telnet_naws_width, telnet_naws_height, rsync_preserve_metadata, winrm_https, winrm_verify_tls, suppress_shell_history, shell_history, terminal_theme, production, get_password(), get_proxy_password(), nfs_sender_chosen(), set_password(), set_proxy_password(), tls_mode(), to_dict() — A saved connection profile (multi-protocol).
 - `Credential` (class, `core.cred_attack`): username, password — A pair of (username, password) the loop discovered as valid.
 - `DedupeResult` (class, `core.cas`): dry_run, groups, keep, trash, undated_groups, removed, refused, failed, render() — What :func:`dedupe` planned and, unless a dry run, did.
 - `EnumReport` (class, `core.cred_attack`): target_protocol, target_host, started_at, finished_at, results, hits(), summary() — EnumReport(target_protocol: 'str', target_host: 'str', started_at: 'float', finished_at: 'float', results: 'list[EnumResult]' = <factory>)

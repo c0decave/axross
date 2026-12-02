@@ -286,6 +286,9 @@ class ModalDialogTest(_Base):
             "ui.file_pane.QMessageBox.information"
         ), mock.patch("ui.file_pane.QMessageBox.critical") as critical:
             self.pane._encrypt_selected_file(item)
+            from tests.bg_wait import wait_background
+
+            self.assertTrue(wait_background(30))  # (checked, then encrypted, in the background)
         critical.assert_not_called()
         self.assertTrue((self.root / "top.txt.axenc").exists())
         self.assertFalse((self.root / "b" / "top.txt.axenc").exists())
@@ -308,6 +311,9 @@ class ModalDialogTest(_Base):
             "ui.file_pane.QMessageBox.warning"
         ) as warning:
             self.pane._decrypt_selected_file(item)
+            from tests.bg_wait import wait_background
+
+            self.assertTrue(wait_background(30))  # (decrypted, checked, written in the background)
         critical.assert_not_called()
         warning.assert_not_called()
         self.assertEqual((self.root / "plain.txt").read_bytes(), b"secret")

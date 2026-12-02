@@ -54,7 +54,10 @@ class LazySecretsTest(unittest.TestCase):
             mock.patch.object(P, "CONFIG_DIR", self.dir),
             mock.patch.object(P, "PROFILES_FILE", self.file),
             mock.patch.object(P, "get_secret", side_effect=get_secret),
-            mock.patch.object(P, "store_secret", side_effect=self._store),
+            # add() writes every secret by its keyring entry, after a strict
+            # read of the entry's old value (review 0.15.186, N4-M4 / N5-L3)
+            mock.patch.object(P, "store_password", side_effect=self._store_entry),
+            mock.patch.object(P, "read_entry_strict", side_effect=self._read_entry),
             mock.patch.object(P, "delete_secret", side_effect=self._delete),
             mock.patch.object(P, "delete_password", return_value=True),
             mock.patch.object(P, "delete_proxy_password", return_value=True),
@@ -79,6 +82,21 @@ class LazySecretsTest(unittest.TestCase):
     def _store(self, name, field, value) -> bool:
         self.secrets[(name, field)] = value
         return True
+
+    @staticmethod
+    def _field_of(entry: str):
+        name, sep, field = entry.partition(":secret:")
+        return (name, field) if sep else None
+
+    def _store_entry(self, entry, value) -> bool:
+        key = self._field_of(entry)
+        if key is not None:
+            self.secrets[key] = value
+        return True
+
+    def _read_entry(self, entry):
+        key = self._field_of(entry)
+        return self.secrets.get(key) if key is not None else None
 
     def _delete(self, name, field) -> bool:
         self.secrets.pop((name, field), None)

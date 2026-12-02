@@ -327,6 +327,12 @@ class TaskRunner(QObject):
     def shutdown(self) -> None:
         self._state.stop()
 
+    @property
+    def stopper(self) -> Callable[[], None]:
+        """What :meth:`shutdown` does, without the runner: safe from any
+        thread and after the runner is gone (a finalizer of its owner)."""
+        return self._state.stop
+
     def _deliver(self, ticket: int, gen: int, key, error) -> None:
         s = self._state
         posted, value = s.take(ticket)
@@ -876,6 +882,9 @@ class MediaViewer(QWidget):
 
         image_worker.warm()
         self._backend = backend
+        #: {path: local copy} of remote videos fetched before the viewer
+        #: opened (the pane's, core.remote_open): played from there.
+        self.prefetched: dict[str, str] = {}
         self._items: list[MC.MediaItem] = []
         self.current_index = -1
         self.current_page = 0
@@ -1282,9 +1291,10 @@ class MediaViewer(QWidget):
     def _request(self, index: int) -> None:
         item = self._items[index]
         backend = self._backend
+        local = self.prefetched.get(item.path)
         self._runner.submit(
             ("prepare", index, item.path),
-            lambda cancel, item=item: ML.prepare(backend, item, cancel=cancel),
+            lambda cancel, item=item: ML.prepare(backend, item, cancel=cancel, local_path=local),
         )
 
     def _prefetch(self) -> None:
@@ -1729,9 +1739,14 @@ class MediaViewerDialog(QDialog):
         include_hidden: bool = False,
         parent: QWidget | None = None,
         source_pane=None,
+        prefetched: dict | None = None,
     ) -> None:
         super().__init__(parent)
         set_window_icon(self, "media-view")
+        # {path: core.remote_open.PrivateCopy}: remote videos the pane fetched
+        # (no open size limit: a question past a size instead), removed when
+        # the window closes (and at the latest when axross exits).
+        copies = self._copies = dict(prefetched or {})
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         VW.allow_maximize(self)
         self._backend = backend
@@ -1782,6 +1797,7 @@ class MediaViewerDialog(QDialog):
         self.overview = MediaOverview(self.model)
         self.overview.open_requested.connect(self.open_viewer)
         self.viewer = MediaViewer(backend)
+        self.viewer.prefetched = {path: copy.path for path, copy in copies.items()}
         self.viewer.interval_spin.setValue(options.interval)
         self.viewer.back_requested.connect(self.show_overview)
         self.stack = QStackedWidget()
@@ -1963,12 +1979,12 @@ class MediaViewerDialog(QDialog):
 
     def delete_current(self, permanent: bool = False) -> None:
         path = self.current_path()
-        # The delete waits for the server (run_off_gui): the viewer may be
-        # gone once it is through.
-        if path and VFA.delete_file(self, self._backend, path, self._pane,
-                                    permanent=permanent) \
-                and not sip.isdeleted(self):
-            self.remove_path(path)
+        # The delete runs in the background: the viewer may be gone once it
+        # is through.
+        if path:
+            VFA.delete_file(self, self._backend, path, self._pane, permanent=permanent,
+                            then=lambda gone: gone and not sip.isdeleted(self)
+                            and self.remove_path(path))
 
     def _after_drag(self, path: str, action) -> None:
         # A drop accepted as a move has not moved anything yet: the file
@@ -1993,6 +2009,9 @@ class MediaViewerDialog(QDialog):
         self.scan_job.abandon()
         self.thumbs.shutdown()
         self.viewer.shutdown()
+        copies, self._copies = self._copies, {}
+        for copy in copies.values():  # the player let go of them
+            copy.cleanup()
 
     def done(self, result: int) -> None:  # noqa: D401 - Qt override
         self._teardown()

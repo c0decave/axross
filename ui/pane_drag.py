@@ -89,12 +89,15 @@ class DraggableHeader(QLabel):
         super().mouseReleaseEvent(event)
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802 - Qt override
-        """A right click on the header: Send to Workspace ▸ for the pane -
-        no menu at all where the pane cannot move (not on a workspace)."""
+        """A right click on the header: Send to Workspace ▸ for the pane, and
+        on a phone's pane the phones to switch to (ui.adb_pane_switch) - no
+        menu at all where neither applies."""
+        from ui.adb_pane_switch import add_device_menu
         from ui.workspaces import add_send_to_workspace_menu
 
         menu = QMenu(self)
-        if add_send_to_workspace_menu(self._pane, menu) is not None:
+        phones = add_device_menu(self._pane, menu, event.globalPos())
+        if add_send_to_workspace_menu(self._pane, menu) is not None or phones:
             menu.exec(event.globalPos())
         menu.deleteLater()
         event.accept()

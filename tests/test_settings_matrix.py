@@ -79,14 +79,17 @@ from core import audio_settings as AS  # noqa: E402
 from core import extensions as EX  # noqa: E402
 from core import i18n  # noqa: E402
 from core import metadata_tools as MT  # noqa: E402
+from core import shell_history as SH  # noqa: E402
 from core import open_limits as OL  # noqa: E402
 from core import pane_activation as PA  # noqa: E402
 from core import proxy_settings as PS  # noqa: E402
 from core import ramfs_settings as RS  # noqa: E402
 from core import remote_sweep as RW  # noqa: E402
 from core import self_update as SU  # noqa: E402
+from core import sqlite_settings as SQS  # noqa: E402
 from core import security_mode as SM  # noqa: E402
 from core import sudo_password as SP  # noqa: E402
+from core import terminal_here as TH  # noqa: E402
 from core import tour_offer as TO  # noqa: E402
 from core import transfer_pool as TP  # noqa: E402
 from core import voice_settings as VS  # noqa: E402
@@ -263,6 +266,36 @@ def effect_tour_offer(ctx, win, value) -> None:
     win._dismiss_tour_offer()
 
 
+def _effect_shell_history(remote):
+    def effect(ctx, win, value) -> None:
+        """A terminal of that kind started now gets the mode, and the panel shows it."""
+        from ui.terminal_widget import LocalTerminalSession
+
+        session = LocalTerminalSession()
+        assert session.history_mode is None  # (taken as the shell starts)
+        dock = getattr(win, "_terminal_dock", None)
+        if dock is not None:
+            dock.refresh_history_choice()
+            assert dock.history_mode(remote=remote) == value
+        assert SH.mode_for(None, remote=remote) == value
+    return effect
+
+
+effect_shell_history_local = _effect_shell_history(False)
+effect_shell_history_remote = _effect_shell_history(True)
+
+
+def effect_terminal_open_in(ctx, win, value) -> None:
+    """Open Terminal Here goes where the setting says: a new Terminal Pane
+    beside the file pane, or the Terminal Panel (its tooltip says which)."""
+    pane = win._active_pane
+    menu = pane._build_context_menu()
+    here = next(a for a in menu.actions() if a.property("axCommand") == "terminal")
+    where = "Terminal Panel" if value == TH.OPEN_IN_PANEL else "new Terminal Pane"
+    assert where in here.toolTip()
+    menu.deleteLater()
+
+
 def effect_theme(ctx, win, value) -> None:
     assert win._current_theme == value
     assert APP.styleSheet() == themes.stylesheet_for(value, themes.system_scheme(), compact=False)
@@ -349,6 +382,76 @@ def effect_open_limit(ctx, win, value) -> None:
     pane = win._active_pane
     assert pane._is_editable_file("notes.txt", value * MIB)
     assert not pane._is_editable_file("notes.txt", value * MIB + 1)  # refused: too big
+
+
+def _sqlite_window(ctx, rows: int = 1200):
+    """A SQLite browser window on a fresh database of *rows* rows, opened and idle."""
+    import sqlite3
+
+    from core.local_fs import LocalFS
+    from tests.sqlite_testkit import open_window
+
+    folder = ctx.tmp_path / f"sqlite-{len(list(ctx.tmp_path.glob('sqlite-*')))}"
+    folder.mkdir()
+    conn = sqlite3.connect(folder / "matrix.db")
+    conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)")
+    conn.executemany("INSERT INTO t(name) VALUES (?)", ((f"row {i}",) for i in range(rows)))
+    conn.commit()
+    conn.close()
+    return open_window(LocalFS(), str(folder / "matrix.db")), folder
+
+
+def effect_sqlite_page_rows(ctx, win, value) -> None:
+    from tests.sqlite_testkit import close_window
+
+    window, _folder = _sqlite_window(ctx)
+    try:
+        assert window.grid.model.rowCount() == value     # one page, as many rows as set
+        assert window.grid.total == 1200
+    finally:
+        close_window(window)
+
+
+def effect_sqlite_backup(ctx, win, value) -> None:
+    from tests.sqlite_testkit import close_window, settle
+
+    window, folder = _sqlite_window(ctx, rows=5)
+    try:
+        window.grid.set_cell(0, 1, "edited")
+        settle(window)
+        assert window.pending == 1
+        assert bool(list(folder.glob("matrix.db.*.bak"))) is value
+    finally:
+        close_window(window)
+
+
+def effect_sqlite_backups_kept(ctx, win, value) -> None:
+    from tests.sqlite_testkit import close_window, settle
+
+    window, folder = _sqlite_window(ctx, rows=5)
+    for stamp in ("20200101-000000", "20200102-000000", "20200103-000000"):
+        (folder / f"matrix.db.axross-{stamp}.bak").write_bytes(b"old")
+    try:
+        window.grid.set_cell(0, 1, "edited")
+        settle(window)
+        assert window.pending == 1
+        assert len(list(folder.glob("matrix.db.*.bak"))) == (value if value else 4)
+    finally:
+        close_window(window)
+
+
+def effect_sqlite_read_only(ctx, win, value) -> None:
+    from tests.sqlite_testkit import close_window, settle
+
+    window, _folder = _sqlite_window(ctx, rows=5)
+    try:
+        assert window.read_only is value
+        assert window.badge.text() == ("READ-ONLY" if value else "READ-WRITE")
+        window.grid.set_cell(0, 1, "edited")
+        settle(window)
+        assert window.pending == (0 if value else 1)
+    finally:
+        close_window(window)
 
 
 def effect_ramfs_enabled(ctx, win, value) -> None:
@@ -1038,11 +1141,57 @@ ROWS = [
         lambda c: _window_pref(c, "show_hidden"),
         lambda c, v: _edit_window(c, window_prefs.SHOW_HIDDEN_KEY, v), ("no", 0),
         effect_show_hidden, new_window=True),
+    Row("terminal_shell_history_local", "terminal",
+        "settings.json terminal_shell_history_local",
+        ("off", "session"), "full",
+        _set_combo("terminal", "history_combo"), _combo_shown("terminal", "history_combo"),
+        lambda c: SH.kind_default(False),
+        lambda c, v: _edit_settings(c, SH.SETTING_LOCAL, v),
+        ("all", 5, None, True, ["off"]), effect_shell_history_local),
+    Row("terminal_shell_history_remote", "terminal",
+        "settings.json terminal_shell_history_remote",
+        ("off", "full"), "session",
+        _set_combo("terminal", "remote_history_combo"),
+        _combo_shown("terminal", "remote_history_combo"),
+        lambda c: SH.kind_default(True),
+        lambda c, v: _edit_settings(c, SH.SETTING_REMOTE, v),
+        ("all", 5, None, True, ["off"]), effect_shell_history_remote),
+    Row("terminal_open_in", "terminal", "settings.json terminal_open_in",
+        (TH.OPEN_IN_PANEL,), TH.OPEN_IN_PANE,
+        _set_combo("terminal", "open_in_combo"), _combo_shown("terminal", "open_in_combo"),
+        lambda c: TH.open_in(),
+        lambda c, v: _edit_settings(c, TH.OPEN_IN_SETTING, v),
+        ("sideways", 5, None, True, ["panel"]), effect_terminal_open_in),
     Row("max_open_mb", "files", "settings.json max_open_mb", (1, 100), OL.DEFAULT_MAX_OPEN_MB,
         _set_spin("files", "open_limit_spin"), _page_attr("files", "open_limit_spin", "value"),
         lambda c: OL.max_open_mb(),
         lambda c, v: _edit_settings(c, "max_open_mb", v), (0, 99999, True, "8"),
         effect_open_limit),
+    Row("sqlite_page_rows", "files", "settings.json sqlite_page_rows", (50, 1000),
+        SQS.DEFAULT_PAGE_ROWS,
+        _set_spin("files", "sqlite_rows_spin"), _page_attr("files", "sqlite_rows_spin", "value"),
+        lambda c: SQS.page_rows(),
+        lambda c, v: _edit_settings(c, SQS.PAGE_ROWS, v), (0, 49, 5001, "200", True, 200.5),
+        effect_sqlite_page_rows),
+    Row("sqlite_backup_before_write", "files", "settings.json sqlite_backup_before_write",
+        (False,), True,
+        _set_check("files", "sqlite_backup_check"), _page_attr("files", "sqlite_backup_check"),
+        lambda c: SQS.backup_before_write(),
+        lambda c, v: _edit_settings(c, SQS.BACKUP, v), ("no", 0, None),
+        effect_sqlite_backup),
+    Row("sqlite_backups_kept", "files", "settings.json sqlite_backups_kept", (1, 0),
+        SQS.DEFAULT_BACKUPS_KEPT,
+        _set_spin("files", "sqlite_backups_spin"),
+        _page_attr("files", "sqlite_backups_spin", "value"),
+        lambda c: SQS.backups_kept(),
+        lambda c, v: _edit_settings(c, SQS.BACKUPS_KEPT, v), (-1, 101, "3", True, 2.5),
+        effect_sqlite_backups_kept),
+    Row("sqlite_open_read_only", "files", "settings.json sqlite_open_read_only", (True,), False,
+        _set_check("files", "sqlite_read_only_check"),
+        _page_attr("files", "sqlite_read_only_check"),
+        lambda c: SQS.open_read_only(),
+        lambda c, v: _edit_settings(c, SQS.READ_ONLY, v), ("yes", 1, None),
+        effect_sqlite_read_only),
     Row("ramfs_enabled", "files", "ramfs.json ramfs_enabled", (False,), True,
         _set_check("files", "ramfs_check"), _page_attr("files", "ramfs_check"),
         lambda c: _ramfs("ramfs_enabled"),
@@ -1223,7 +1372,14 @@ _ROW_WIDGETS = {
     "toolbar_category_tint": ("toolbar.tint_check",),
     "toolbar_category_colors": (),  # colour buttons: push buttons, not input widgets
     "show_hidden": ("files.show_hidden_check",),
+    "terminal_shell_history_local": ("terminal.history_combo",),
+    "terminal_shell_history_remote": ("terminal.remote_history_combo",),
+    "terminal_open_in": ("terminal.open_in_combo",),
     "max_open_mb": ("files.open_limit_spin",),
+    "sqlite_page_rows": ("files.sqlite_rows_spin",),
+    "sqlite_backup_before_write": ("files.sqlite_backup_check",),
+    "sqlite_open_read_only": ("files.sqlite_read_only_check",),
+    "sqlite_backups_kept": ("files.sqlite_backups_spin",),
     "ramfs_enabled": ("files.ramfs_check",),
     "ramfs_max_bytes": ("files.ramfs_max_spin",),
     "ramfs_system_reserve_bytes": ("files.ramfs_reserve_spin",),

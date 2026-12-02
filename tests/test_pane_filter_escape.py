@@ -220,4 +220,7 @@ def test_edge_the_help_lists_cut_paste_and_the_esc_order() -> None:
     by_key = {k: d for _s, keys, d in SHORTCUTS for k in keys}
     assert "Cut" in by_key["Ctrl+X"]
     assert "Paste" in by_key["Ctrl+V"]
-    assert "filter" in by_key["Esc"].lower() and "cut" in by_key["Esc"].lower()
+    # (Esc has entries of several windows - the console's, the SQLite
+    # browser's: the pane's is the one about the filter and the cut)
+    esc = [d.lower() for _s, keys, d in SHORTCUTS if "Esc" in keys]
+    assert any("filter" in d and "cut" in d for d in esc), esc

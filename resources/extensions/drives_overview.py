@@ -35,7 +35,7 @@ from ui.plain_text import plain_tooltip, set_plain
 EXTENSION = {
     "name": "Drives Overview",
     "version": "1.0",
-    "description": "A panel with every local and mounted drive - name, type, size, used, free - "
+    "description": "A panel with every local and mounted drive – name, type, size, used, free – "
     "as a table, a pie of the selected drive and bars of all drives; double-click opens a drive.",
     "author": "axross",
 }

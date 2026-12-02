@@ -52,9 +52,14 @@ def _tools(window):
     return next(a.menu() for a in window.menuBar().actions() if a.text() == "&Tools")
 
 
-def test_happy_bluetooth_sits_beside_the_audio_mixer(window):
-    texts = [a.text() for a in _tools(window).actions()]
-    assert texts.index("&Bluetooth") == texts.index("Audio Mi&xer") + 1
+def test_happy_bluetooth_sits_in_tools_devices(window):
+    # Tools ▸ Devices ▸ since the Tools menu has submenus (UX audit of
+    # 2026-11-26, M2); the Audio Mixer is in Tools ▸ Audio ▸.
+    menus = {a.menu().objectName(): a.menu() for a in _tools(window).actions()
+             if a.menu() is not None}
+    texts = [a.text() for a in menus["axToolsDevicesMenu"].actions()]
+    assert "&Bluetooth" in texts
+    assert "Audio Mi&xer" in [a.text() for a in menus["axToolsAudioMenu"].actions()]
     action = window._bluetooth_action
     assert "Bluetooth extension" in action.toolTip()
 

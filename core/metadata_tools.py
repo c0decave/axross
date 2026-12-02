@@ -270,11 +270,13 @@ def capabilities() -> dict[str, Capability]:
         OFFICE: Capability(OFFICE, True, True),
     }
     pypdf, qtpdf = MF.have_pypdf(), MF.have_qtpdf()
+    too_old = MF.pypdf_cleaning_problem() if pypdf else ""     # (a pypdf before 5.0 reads, never cleans)
     caps[PDF] = Capability(
         PDF,
         pypdf or qtpdf,
-        pypdf,
-        "" if pypdf else (PYPDF_HINT if qtpdf else "reading PDF metadata needs pypdf or QtPdf"),
+        pypdf and not too_old,
+        too_old if too_old else (
+            "" if pypdf else (PYPDF_HINT if qtpdf else "reading PDF metadata needs pypdf or QtPdf")),
     )
     policy = current_policy()
     for kind in (AUDIO, VIDEO):

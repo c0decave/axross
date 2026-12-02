@@ -14,8 +14,9 @@ tabs:
 * **SMS** - the messages of one box; Write into Store… and Prepare SMS…
   (the safe paths of the MCP tools: written into the store and read back,
   or composed in the SMS app - never sent by axross);
-* **Logcat** - the newest lines by priority, tag or app; Follow, Pause,
-  Save…;
+* **Logcat** - the newest lines by priority, tag or app; a search over
+  them (text or regular expression, show only the matching lines or hide
+  them, jump between hits); Follow, Pause, Save…;
 * **Screenshot** - the screen, and Save….
 
 Every device call runs on a worker thread (ui.scan_job.ScanJob, one per
@@ -29,11 +30,12 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 import weakref
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QPixmap
+from PyQt6.QtGui import QColor, QKeySequence, QPixmap, QShortcut, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -53,6 +55,7 @@ from PyQt6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -78,14 +81,17 @@ def is_android(backend) -> bool:
         cls.__name__ == "AdbSession" for cls in type(backend).__mro__)
 
 
-def open_for(backend, parent: QWidget | None = None) -> "AndroidDeviceWindow":
-    """The Android Device window of *backend*, made or raised."""
+def open_for(backend, parent: QWidget | None = None, tab: str = "") -> "AndroidDeviceWindow":
+    """The Android Device window of *backend*, made or raised; *tab* (info,
+    apps, sms, logcat, screenshot, boot) is shown when given."""
     from PyQt6 import sip
 
     window = _WINDOWS.get(id(backend))
     if window is None or sip.isdeleted(window) or window.backend is not backend:
         window = AndroidDeviceWindow(backend, parent)
         _WINDOWS[id(backend)] = window
+    if tab:
+        window.show_tab(tab)
     window.show()
     window.raise_()
     window.activateWindow()
@@ -169,7 +175,6 @@ class _Tab(QWidget):
         super().__init__(window)
         self.window_ = window
         self.job = ScanJob(self, formatter=lambda _state: tr("Asking the device…"))
-        self.job.finished.connect(self._finished)
         self._done = None
         self.layout_ = QVBoxLayout(self)
         self.note = QLabel("", self)
@@ -177,6 +182,9 @@ class _Tab(QWidget):
         self.note.setTextFormat(Qt.TextFormat.PlainText)
         self.note.setProperty("role", "muted")
         self.strip = BusyStrip(self.job, self, cancel_text=tr("Stop"))
+        # After the strip: a result that starts the next call must find the
+        # strip hidden already - connected first, it hid the next call's.
+        self.job.finished.connect(self._finished)
 
     def finish_layout(self) -> None:
         self.layout_.addWidget(self.note)
@@ -619,6 +627,12 @@ class SmsTab(_Tab):
         self.read_button.clicked.connect(lambda _checked=False: self.refresh())
         top.addWidget(self.read_button)
         top.addStretch(1)
+        # The phone's conversations, contacts and sending: the Messages window.
+        self.messages_button = QPushButton(tr("Open Messages…"), self)
+        self.messages_button.setToolTip(tr("Conversations, contacts and sending in the Messages "
+                                           "window (with the companion app)"))
+        self.messages_button.clicked.connect(lambda _checked=False: self.open_messages())
+        top.addWidget(self.messages_button)
         self.layout_.addLayout(top)
         self.table = QTableWidget(0, 3, self)
         self.table.setHorizontalHeaderLabels([tr("Date"), tr("From / To"), tr("Text")])
@@ -639,6 +653,11 @@ class SmsTab(_Tab):
         row.addStretch(1)
         self.layout_.addLayout(row)
         self.finish_layout()
+
+    def open_messages(self):
+        from ui.messages_window import open_for_adb
+
+        return open_for_adb(self.window_.backend, self.window_)
 
     def refresh(self) -> None:
         box = self.box.currentData()
@@ -717,6 +736,39 @@ class SmsDialog(QDialog):
 # Logcat
 # ---------------------------------------------------------------------------
 
+#: Right-to-left letters (Hebrew, Arabic, Syriac, Thaana, NKo ...).
+_RTL = "\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc"
+#: Left-to-right letters, roughly (Latin, Greek, Cyrillic, the Indic and
+#: South-East Asian scripts, Tibetan, kana and CJK, Hangul).
+_LTR = ("A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u052f\u0900-\u0dff\u0e00-\u0eff"
+        "\u0f00-\u0fff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af")
+_RTL_RE = re.compile(f"[{_RTL}]")
+#: The last letter of a run of one direction before a letter of the other
+#: (blanks, digits and signs between them change nothing).
+_DIRECTION_SWITCH_RE = re.compile(f"[{_RTL}](?=[^{_RTL}{_LTR}]*[{_LTR}])"
+                                  f"|[{_LTR}](?=[^{_RTL}{_LTR}]*[{_RTL}])")
+#: Direction changes past which a line is shown cut (its first characters
+#: and a note) - when it also switches at least every ten characters: a
+#: line that switches direction every few characters costs the layout 4-5
+#: times a CJK line, and a screen of them 0.4 s to paint. Ordinary Arabic
+#: or Hebrew with Latin words in it switches far less.
+DIRECTION_SWITCHES_MAX = 24
+VIEW_CUT_CHARS = 160
+
+
+def _view_line(line: str) -> str:
+    """How the view shows *line*: as it is - or, for a line crafted to switch
+    direction all the time, its start and how much is left out. The search
+    and F3 still go by the whole line; Save writes it in full."""
+    if len(line) <= VIEW_CUT_CHARS or not _RTL_RE.search(line):
+        return line
+    switches = len(_DIRECTION_SWITCH_RE.findall(line))
+    if switches <= DIRECTION_SWITCHES_MAX or switches * 10 < len(line):
+        return line  # (mixed text switches far less than every ten characters)
+    return line[:VIEW_CUT_CHARS] + " " + tr("[… {count} more characters; Save writes the "
+                                             "whole line]").format(count=len(line) - VIEW_CUT_CHARS)
+
+
 class LogcatTab(_Tab):
     def __init__(self, window) -> None:
         super().__init__(window)
@@ -750,12 +802,91 @@ class LogcatTab(_Tab):
         self.save_button.clicked.connect(lambda _checked=False: self.save())
         top.addWidget(self.save_button)
         self.layout_.addLayout(top)
+        # -- the search over the lines read: as they are typed, also while
+        # Follow reads new ones (on the lines here, nothing asks the phone)
+        search_row = QHBoxLayout()
+        self.search = QLineEdit(self)
+        self.search.setPlaceholderText(tr("Search the log (Ctrl+F)"))
+        self.search.setClearButtonEnabled(True)
+        self.search.setAccessibleName(tr("Search the log"))
+        # Debounced, and a regular expression off the GUI thread with a time
+        # budget (ui.logcat_search: the phone's lines can make a pattern
+        # backtrack for seconds).
+        from ui import logcat_search as LS
+
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(LS.DEBOUNCE_MS)
+        self._search_timer.timeout.connect(lambda: self._render(keep_end=False))
+        self._regex_search = LS.RegexSearch(self)
+        self._regex_search.finished.connect(self._regex_done)
+        # Its child ended with the window (AndroidDeviceWindow.done /
+        # closeEvent), or once the tab is collected: a finalizer over the
+        # search, not a Python slot on the tab's own destroyed signal (that
+        # ran inside the deletion). stop() is safe on any thread.
+        import weakref
+
+        self._finalizer = weakref.finalize(self, self._regex_search.stop)
+        self._finalizer.atexit = False
+        self._result = None
+        self._version = 0
+        self._shown: list[str] | None = None
+        self._loading = None  # a part of a big text is due in the next GUI turn
+        self._part_size = 8_000  # bytes a part, by what a byte cost the last time
+        self._byte_cost = None  # seconds a byte of the last part cost the layout
+        self._painted_at = 0.0  # when the view was last let paint during a load
+        self._goto = None  # F3's line, gone to when the view has taken it in
+        self._shown_for = None  # (key, version, mode) of the answer _shown was made from
+        self._in_view: list[str] = []  # the first lines of _shown the view holds
+        self._restore = None  # the cursor's line, put back once the view has it all
+        self._keep_end = False
+        self.search.textChanged.connect(lambda _text: self._apply_search())
+        self.search.returnPressed.connect(lambda: self.find_next(backward=False))
+        search_row.addWidget(self.search, 1)
+        self.search_mode = QComboBox(self)
+        for key, label in (("find", "Mark the hits"), ("only", "Only matching lines"),
+                           ("hide", "Hide matching lines")):
+            self.search_mode.addItem(tr(label), key)
+        self.search_mode.setAccessibleName(tr("What the search does"))
+        self.search_mode.currentIndexChanged.connect(lambda _i: self._apply_search())
+        search_row.addWidget(self.search_mode)
+        self.regex = QCheckBox(tr("Regular expression"), self)
+        self.regex.toggled.connect(lambda _on: self._apply_search())
+        search_row.addWidget(self.regex)
+        self.case = QCheckBox(tr("Match case"), self)
+        self.case.toggled.connect(lambda _on: self._apply_search())
+        search_row.addWidget(self.case)
+        self.prev_button = QPushButton(tr("Previous"), self)
+        self.prev_button.clicked.connect(lambda _checked=False: self.find_next(backward=True))
+        search_row.addWidget(self.prev_button)
+        self.next_button = QPushButton(tr("Next"), self)
+        self.next_button.clicked.connect(lambda _checked=False: self.find_next(backward=False))
+        search_row.addWidget(self.next_button)
+        self.hits = QLabel("", self)
+        self.hits.setProperty("role", "muted")
+        search_row.addWidget(self.hits)
+        self.layout_.addLayout(search_row)
         self.view = QPlainTextEdit(self)
         self.view.setReadOnly(True)
         self.view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.view.setMaximumBlockCount(A.LOGCAT_MAX_LINES)
+        self._mark_timer = QTimer(self)  # the marks follow the view as it scrolls
+        self._mark_timer.setSingleShot(True)
+        self._mark_timer.setInterval(30)
+        self._mark_timer.timeout.connect(self._mark_window)
+        self.view.verticalScrollBar().valueChanged.connect(lambda _v: self._mark_timer.start())
         self.layout_.addWidget(self.view, 1)
         self.finish_layout()
+        #: The lines last read from the phone, as read (the view shows them
+        #: filtered by the search).
+        self._lines: list[str] = []
+        self._count = 0
+        for keys, slot in ((QKeySequence.StandardKey.Find, self._focus_search),
+                           (QKeySequence.StandardKey.FindNext, lambda: self.find_next(backward=False)),
+                           (QKeySequence.StandardKey.FindPrevious, lambda: self.find_next(backward=True))):
+            shortcut = QShortcut(QKeySequence(keys), self)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(slot)
         self.timer = QTimer(self)
         self.timer.setInterval(FOLLOW_MS)
         self.timer.timeout.connect(self._tick)
@@ -786,12 +917,406 @@ class LogcatTab(_Tab):
     def _show(self, out) -> None:
         if self.pause_button.isChecked():
             return
+        lines = list(out["lines"])
+        if lines == self._lines and out["count"] == self._count:
+            return  # nothing new: no search again (a regex child, a render)
+        self._lines = lines
+        self._count = out["count"]
+        self._version += 1
+        self._render(keep_end=True)
+
+    # -- the search --------------------------------------------------------
+    def _focus_search(self) -> None:
+        self.search.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.search.selectAll()
+
+    def search_key(self) -> tuple:
+        return (self.search.text(), self.regex.isChecked(), self.case.isChecked())
+
+    def search_result(self, *, start: bool = True):
+        """The search over the lines read: None without one, the
+        :class:`ui.logcat_search.Result`, or "pending" while a regular
+        expression runs off the GUI thread (*start*: start it then)."""
+        from ui import logcat_search as LS
+
+        key = self.search_key()
+        text, regex, case = key
+        if not text:
+            return None
+        result = self._result
+        if result is not None and result.key == key and result.version == self._version:
+            return result
+        if not regex:
+            self._result = LS.plain_search(self._lines, text, case, key, self._version)
+            return self._result
+        if self._regex_search.known_too_slow(text, case):
+            # Too slow once: not tried again on every Follow tick (a child
+            # killed every 2 s burnt most of a core) - until the key changes.
+            self._result = LS.Result(key, self._version, error="too slow", too_slow=True)
+            return self._result
+        if start:
+            self._regex_search.start(self._lines, text, case, key, self._version)
+        return "pending"
+
+    def searching(self) -> bool:
+        """Whether a search waits (typing) or runs (a regular expression),
+        or the view still takes in the lines (a big log, a part a turn)."""
+        return self._search_timer.isActive() or self._regex_search.running \
+            or self._loading is not None
+
+    def _regex_done(self, result) -> None:
+        if result.key == self.search_key() and result.version == self._version:
+            self._result = result
+            self._render(keep_end=True)
+
+    def _apply_search(self) -> None:
+        self._search_timer.start()
+
+    #: Characters the view takes in one GUI turn: a full log (2000 lines
+    #: of 1000 characters) is set in parts, never 2 MB at once.
+    LOAD_CHARS = 50_000
+
+    def _set_shown(self, shown: list[str]) -> None:
+        """The lines shown (:attr:`_shown`, the one list F3, the marks and
+        Save go by) - the view catches up with it, a part of
+        :data:`LOAD_CHARS` a GUI turn: :attr:`_in_view` is what it holds,
+        always the first lines of :attr:`_shown`. A Follow tick drops the
+        lines that scrolled off and the view appends only what it lacks; a
+        read arriving while the view still takes in a long text loses
+        nothing (the view only ever compares with what it really holds)."""
+        if shown == self._shown:
+            return
+        self.view.setExtraSelections([])  # laid out again for every change otherwise
+        old_shown = self._shown or []
+        self._shown = list(shown)
+        if self._goto is not None:
+            self._goto = self._map_goto(self._goto, old_shown, self._shown)
+        held = self._in_view
+        cut = self._overlap(held, self._shown)
+        if cut is not None and held:
+            if cut:
+                # One jump to the first line kept: moving block by block laid
+                # out every line passed (4-5 ms a line of CJK or emoji - a
+                # Follow tick of a busy log held the window for 1.1-1.7 s).
+                doc = self.view.document()
+                top = QTextCursor(doc)
+                top.setPosition(doc.findBlockByNumber(cut).position(),
+                                QTextCursor.MoveMode.KeepAnchor)
+                top.removeSelectedText()
+                self._in_view = held[cut:]
+            # The new lines from the next GUI turn on: the cut was this one's.
+            self._catch_up(take=bool(not cut))
+            return
+        if self._restore is None:
+            cursor = self.view.textCursor()
+            old_block = cursor.block()
+            if cursor.hasSelection() or cursor.position():
+                self._restore = (old_block.text(), old_block.blockNumber(),
+                                 cursor.positionInBlock(), cursor.anchor() - old_block.position())
+        self.view.setPlainText("")
+        self._in_view = []
+        self._catch_up()
+
+    def _map_goto(self, goto, old: list[str], new: list[str]):
+        """F3's waiting target (*goto*: number, begin, end, its line's text,
+        the mode) in the new lines shown: by how many lines a Follow tick
+        dropped, else its line's text nearest its old place; None when it
+        is gone."""
+        number, begin, end, text, mode = goto
+        cut = self._overlap(old, new)
+        if cut is not None and 0 <= number - cut < len(new) and new[number - cut] == text:
+            return (number - cut, begin, end, text, mode)
+        same = [n for n, line in enumerate(new) if line == text]
+        if not same:
+            return None
+        guess = number - (cut or 0)
+        return (min(same, key=lambda n: abs(n - guess)), begin, end, text, mode)
+
+    @staticmethod
+    def _overlap(old: list[str], new: list[str]) -> int | None:
+        """How many of *old*'s first lines *new* dropped, when *new* is
+        *old* without them and with lines appended (a Follow tick); None
+        when it is not."""
+        if not old or not new:
+            return None
+        start = 0
+        for _try in range(64):
+            try:
+                at = old.index(new[0], start)
+            except ValueError:
+                return None
+            keep = len(old) - at
+            if keep <= len(new) and old[at:] == new[:keep]:
+                return at
+            start = at + 1
+        return None
+
+    def _next_part(self) -> list[str]:
+        """The lines of :attr:`_shown` the view takes in next: as many as
+        :attr:`_part_size` bytes of UTF-8 (a CJK or emoji character costs the
+        layout several times a Latin one), at least one line."""
+        shown, have = self._shown or [], len(self._in_view)
+        part, size = [], 0
+        for line in shown[have:]:
+            part.append(line)
+            size += len(line.encode("utf-8", "surrogatepass")) + 1
+            if size >= self._part_size:
+                break
+        return part
+
+    #: The GUI-turn budget of one part (seconds): a part that took longer
+    #: halves the next one, a quick one doubles it (up to LOAD_CHARS).
+    PART_BUDGET_S = 0.05
+
+    def _take(self, part: list[str]) -> None:
+        started = time.monotonic()
+        shown = [_view_line(line) for line in part]
+        if not self._in_view:
+            self.view.setPlainText("\n".join(shown))
+        elif self.view.document().isEmpty():
+            # The view holds one empty line: an append to an empty document
+            # adds no line, so the empty one would be lost (one line off).
+            self.view.setPlainText("\n".join([_view_line(ln) for ln in self._in_view] + shown))
+        else:
+            self.view.appendPlainText("\n".join(shown))
+        self._in_view = self._in_view + part
+        took = time.monotonic() - started
+        # The next part from what a byte of these lines cost: at once up when
+        # it cost more, slowly down when less (one append of the same lines
+        # varies tenfold; crafted bidi lines cost 4-5 times a CJK byte).
+        size = sum(len(line.encode("utf-8", "surrogatepass")) + 1 for line in part)
+        cost = took / max(1, size)
+        if self._byte_cost is None or cost > self._byte_cost:
+            self._byte_cost = cost
+        else:
+            self._byte_cost = 0.75 * self._byte_cost + 0.25 * cost
+        self._part_size = int(min(self.LOAD_CHARS,
+                                  max(1_000, self.PART_BUDGET_S / max(self._byte_cost, 1e-9))))
+
+    def _catch_up(self, *, take: bool = True) -> None:
+        """One part into the view now (*take*), the next ones in later GUI
+        turns, until it holds all of :attr:`_shown`; then the cursor, the
+        end and the marks."""
+        part = self._next_part() if take else []
+        if part:
+            self._take(part)
+        if self._goto is not None and self._goto[0] < len(self._in_view):
+            goto, self._goto = self._goto, None
+            self._go_to(*goto[:3])
+        if len(self._in_view) < len(self._shown or []):
+            if self._loading is None:
+                self._loading = True
+                # No repaint per part: laying out the visible lines of a CJK
+                # or emoji log again after every part doubled each GUI turn -
+                # but one every PAINT_EVERY_S (_load_turn), never a blank view.
+                viewport = self.view.viewport()
+                if viewport.updatesEnabled():
+                    viewport.setUpdatesEnabled(False)
+                    self._painted_at = time.monotonic()
+                QTimer.singleShot(0, self._load_turn)
+            return
+        self._loading = None
+        self.view.viewport().setUpdatesEnabled(True)
+        restore, self._restore = self._restore, None
+        if restore is not None:
+            self._restore_cursor(restore)
+        if self._keep_end:
+            bar = self.view.verticalScrollBar()
+            bar.setValue(bar.maximum())
+        self._mark_timer.start()
+
+    #: Seconds between two paints of the view while it takes a log in.
+    PAINT_EVERY_S = 0.25
+
+    def _load_turn(self) -> None:
+        if time.monotonic() - self._painted_at >= self.PAINT_EVERY_S:
+            # Show what the view holds now: updates on, a paint, the next part
+            # a moment later (the paint comes first).
+            self._painted_at = time.monotonic()
+            viewport = self.view.viewport()
+            viewport.setUpdatesEnabled(True)
+            viewport.update()
+            QTimer.singleShot(30, self._load_turn_after_paint)
+            return
+        self._loading = None
+        self._catch_up()
+
+    def _load_turn_after_paint(self) -> None:
+        self._painted_at = time.monotonic()
+        self._loading = None
+        self._catch_up()
+
+    def _go_to(self, number: int, begin: int, end: int) -> None:
+        """Select columns *begin*..*end* of line *number* (in the view)."""
+        block = self.view.document().findBlockByNumber(number)
+        if not block.isValid():
+            return
+        end = end if end > begin else max(1, len(block.text()))
+        cursor = QTextCursor(block)
+        cursor.setPosition(block.position() + min(begin, block.length() - 1))
+        cursor.setPosition(block.position() + min(max(end, begin + 1), block.length() - 1),
+                           QTextCursor.MoveMode.KeepAnchor)
+        self.view.setTextCursor(cursor)
+        self.view.centerCursor()
+
+    def _restore_cursor(self, remember) -> None:
+        old_text, old_number, column, anchor_column = remember
+        same = [n for n, line in enumerate(self._shown or []) if line == old_text]
+        if not same:
+            return
+        number = min(same, key=lambda n: abs(n - old_number))
+        block = self.view.document().findBlockByNumber(number)
+        restored = QTextCursor(block)
+        restored.setPosition(block.position() + max(0, min(anchor_column, block.length() - 1)))
+        restored.setPosition(block.position() + max(0, min(column, block.length() - 1)),
+                             QTextCursor.MoveMode.KeepAnchor)
+        self.view.setTextCursor(restored)
+
+    def _render(self, *, keep_end: bool) -> None:
+        from core.i18n import format_count, tr_n
+
         bar = self.view.verticalScrollBar()
         at_end = bar.value() >= bar.maximum() - 2
-        self.view.setPlainText("\n".join(out["lines"]))
-        if at_end:
+        self._keep_end = keep_end and at_end
+        result = self.search_result()
+        if result == "pending":
+            # A regular expression runs: what is shown - the last filter's
+            # lines, its count, its marks - stays until the answer (Only and
+            # Hide flashed every line meanwhile).
+            if self._shown is None:
+                self._set_shown(self._lines)
+            last = self._result
+            if last is None or last.key != self.search_key():
+                self.hits.setText(tr("Searching…"))
+            return
+        valid = result is not None and not result.error
+        mode = self.search_mode.currentData()
+        self._shown_for = (result.key, result.version, mode) if valid else None
+        if self._goto is not None and (self._goto[4] != mode or not valid):
+            self._goto = None  # another mode's (or no search's) line numbers
+        if valid and mode == "only":
+            shown = [self._lines[n] for n in result.matched]
+        elif valid and mode == "hide":
+            skip = set(result.matched)
+            shown = [line for n, line in enumerate(self._lines) if n not in skip]
+        else:
+            shown = self._lines
+        self._set_shown(shown)
+        if result is None:
+            self.hits.setText("")
+        elif result.too_slow:
+            self.hits.setText(tr("The pattern takes too long on these lines; make it simpler"))
+        elif result.failed:
+            self.hits.setText(tr("The search failed: {error}").format(error=result.error))
+        elif result.error:
+            self.hits.setText(tr("Not a regular expression: {error}").format(error=result.error))
+        else:
+            self.hits.setText(tr_n(len(result.matched), "{count} matching line",
+                                   "{count} matching lines",
+                                   count=format_count(len(result.matched))))
+        if keep_end and at_end:
             bar.setValue(bar.maximum())
-        self.note.setText(tr("{count} lines").format(count=out["count"]))
+        self._mark_window()
+        if valid and mode != "find":
+            self.note.setText(tr_n(self._count, "{shown} of {count} line shown",
+                                   "{shown} of {count} lines shown",
+                                   shown=format_count(len(shown)),
+                                   count=format_count(self._count)))
+        else:
+            self.note.setText(tr_n(self._count, "{count} line", "{count} lines",
+                                   count=format_count(self._count)))
+
+    def _mark_window(self) -> None:
+        """Mark the hits on the lines around the visible ones (all of them
+        laid out cost a quarter of a second a render)."""
+        import bisect
+
+        from PyQt6.QtCore import QPoint
+
+        from ui import logcat_search as LS
+
+        if self._loading is not None:
+            return  # marked once the view has all its lines
+        result = self.search_result(start=False)
+        if result == "pending":
+            return  # the last marks stay until the answer
+        if result is None or result.error or self.search_mode.currentData() != "find":
+            self.view.setExtraSelections([])
+            return
+        top = self.view.cursorForPosition(QPoint(0, 0)).blockNumber()
+        bottom = self.view.cursorForPosition(QPoint(0, self.view.viewport().height() - 1)).blockNumber()
+        low, high = max(0, top - LS.MARK_WINDOW), bottom + LS.MARK_WINDOW
+        fmt = QTextCharFormat()
+        fmt.setBackground(QColor(255, 196, 0, 110))
+        if result.whole_lines:
+            fmt.setProperty(QTextCharFormat.Property.FullWidthSelection, True)
+        doc = self.view.document()
+        marks = []
+        matched = result.matched
+        for n in matched[bisect.bisect_left(matched, low):bisect.bisect_right(matched, high)]:
+            block = doc.findBlockByNumber(n)
+            if not block.isValid():
+                break
+            places = [(0, max(1, len(block.text())))] if result.whole_lines else result.places(n)
+            if len(marks) >= LS.MAX_MARKS:
+                break
+            for begin, end in places[:LS.MAX_MARKS - len(marks)]:
+                sel = QTextEdit.ExtraSelection()
+                cursor = QTextCursor(block)
+                cursor.setPosition(block.position() + min(begin, block.length() - 1))
+                cursor.setPosition(block.position() + min(end, block.length() - 1),
+                                   QTextCursor.MoveMode.KeepAnchor)
+                sel.cursor = cursor
+                sel.format = fmt
+                marks.append(sel)
+        self.view.setExtraSelections(marks)
+
+    def find_next(self, *, backward: bool) -> bool:
+        """Move to the next (or previous) line that matches, wrapping round;
+        False when nothing matches, or when the lines shown were not made
+        from the answer at hand in this mode (a mode switch, a search still
+        running): nothing to go by then. A line the view has not taken in
+        yet is gone to when it arrives (no long load in one GUI turn)."""
+        import bisect
+
+        result = self.search_result(start=False)
+        if result == "pending":
+            # A Follow tick's re-search runs: the view still shows the lines
+            # the last answer was made for - go by it meanwhile.
+            result = self._result
+        mode = self.search_mode.currentData()
+        if result is None or result.error \
+                or self._shown_for != (result.key, result.version, mode):
+            return False
+        count = len(self._shown or [])
+        if mode == "hide" or count == 0 or not result.matched:
+            return False
+        numbers = list(range(count)) if mode == "only" else result.matched
+        if self._goto is not None:
+            here = self._goto[0]
+        else:
+            current = self.view.textCursor().block()
+            here = current.blockNumber() if current.isValid() else (count if backward else -1)
+        if backward:
+            at = bisect.bisect_left(numbers, here) - 1
+            number = numbers[at] if at >= 0 else numbers[-1]
+        else:
+            at = bisect.bisect_right(numbers, here)
+            number = numbers[at] if at < len(numbers) else numbers[0]
+        if number >= count or (mode == "only" and number >= len(result.matched)):
+            return False
+        line = result.matched[number] if mode == "only" else number
+        places = None if result.whole_lines else result.places(line)
+        begin, end = places[0] if places else (0, 0)
+        # F3 moves the cursor: the reload's own cursor and end no longer apply.
+        self._restore = None
+        self._keep_end = False
+        if number < len(self._in_view):
+            self._goto = None
+            self._go_to(number, begin, end)
+        else:
+            self._goto = (number, begin, end, self._shown[number], mode)
+        return True
 
     def save(self) -> None:
         path, _filter = QFileDialog.getSaveFileName(self, tr("Save Log"), "logcat.txt",
@@ -799,8 +1324,13 @@ class LogcatTab(_Tab):
         if not path:
             return
         try:
+            # (what is shown: with a search that keeps or hides lines, the
+            # lines kept)
             with open(path, "w", encoding="utf-8") as fh:
-                fh.write(self.view.toPlainText() + "\n")
+                # The lines shown - all of them, also while the view still
+                # takes a long log in.
+                fh.write("\n".join(self._shown if self._shown is not None else self._lines)
+                         + "\n")
         except OSError as exc:
             self.note.setText(_error_text(exc))
             return
@@ -886,6 +1416,12 @@ class AndroidDeviceWindow(QDialog):
         set_window_icon(self, "android")
         name = getattr(getattr(backend, "_axross_profile", None), "name", "") or \
             getattr(backend, "name", "") or "ADB"
+        from ui.android_hub import backend_serial
+
+        serial = backend_serial(backend)
+        if serial and serial not in name:
+            # Two phones of one model (profiles named after it) told apart.
+            name = f"{name} ({serial})"
         self.setWindowTitle(tr("Android Device – {name}").format(name=name))
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget(self)
@@ -894,8 +1430,12 @@ class AndroidDeviceWindow(QDialog):
         self.sms_tab = SmsTab(self)
         self.logcat_tab = LogcatTab(self)
         self.screenshot_tab = ScreenshotTab(self)
+        from ui.android_boot import BootTab  # bootloader lock, restarts into fastboot
+
+        self.boot_tab = BootTab(self)
         for tab, label in ((self.info_tab, "Info"), (self.apps_tab, "Apps"), (self.sms_tab, "SMS"),
-                           (self.logcat_tab, "Logcat"), (self.screenshot_tab, "Screenshot")):
+                           (self.logcat_tab, "Logcat"), (self.screenshot_tab, "Screenshot"),
+                           (self.boot_tab, "Boot && Unlock")):
             self.tabs.addTab(tab, tr(label))
         layout.addWidget(self.tabs)
         self._loaded: set[int] = set()
@@ -922,6 +1462,15 @@ class AndroidDeviceWindow(QDialog):
         elif tab is self.apps_tab:
             tab.refresh()
 
+    def show_tab(self, name: str) -> bool:
+        """Show the tab *name* (``info``, ``apps``, ``sms``, ``logcat``,
+        ``screenshot``, ``boot``); False when there is none of that name."""
+        tab = getattr(self, f"{name}_tab", None)
+        if not isinstance(tab, QWidget) or self.tabs.indexOf(tab) < 0:
+            return False
+        self.tabs.setCurrentWidget(tab)
+        return True
+
     def jobs(self) -> list[ScanJob]:
         return [self.tabs.widget(i).job for i in range(self.tabs.count())]
 
@@ -929,12 +1478,14 @@ class AndroidDeviceWindow(QDialog):
         for job in self.jobs():
             job.abandon()
         self.logcat_tab.timer.stop()
+        self.logcat_tab._regex_search.stop()
         super().done(result)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
         for job in self.jobs():
             job.abandon()
         self.logcat_tab.timer.stop()
+        self.logcat_tab._regex_search.stop()
         super().closeEvent(event)
 
 

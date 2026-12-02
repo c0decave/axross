@@ -148,8 +148,13 @@ class ThumbnailView(QListView):
         # to drop the results still in flight (it checks for that itself).
         self._runner = TaskRunner(workers=2, max_pending=128)
         self._runner.finished.connect(self._on_loaded)
-        runner = self._runner
-        self.destroyed.connect(lambda _obj=None: runner.shutdown())
+        # The view collected: its workers end. A finalizer over the runner's
+        # plain state, not a Python slot on the view's own destroyed signal
+        # (that ran inside the deletion); a view deleted with its
+        # pane is shut down by the pane, and the runner's workers notice a
+        # runner that is gone themselves.
+        self._finalizer = weakref.finalize(self, self._runner.stopper)
+        self._finalizer.atexit = False
         self._pictures: OrderedDict[tuple, QPixmap] = OrderedDict()
         self._failed: set[tuple] = set()
         #: key -> the tile that asked for it (repainted alone on arrival).

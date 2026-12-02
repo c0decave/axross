@@ -39,7 +39,7 @@ from PyQt6.QtWidgets import (
 from core import bluetooth_stream as BS
 from core.bluetooth_presence import duration_text
 from core.i18n import tr
-from ui.off_gui import run_off_gui
+from ui.off_gui import Cancelled, run_off_gui
 from ui.close_corner import add_close_corner
 from ui.icon_provider import set_window_icon
 
@@ -299,7 +299,11 @@ class StreamsDialog(QDialog):
     def open_capture(self, path: str) -> bool:
         self._reading = True
         try:
-            parsed = run_off_gui(lambda: load_capture(path))
+            parsed = run_off_gui(lambda: load_capture(path), parent=self,
+                                 text=tr("Reading {path}…").format(path=path))
+        except Cancelled:
+            self.info.setText(tr("Reading {path} was cancelled.").format(path=path))
+            return False
         except (OSError, ValueError) as exc:
             self.info.setText(tr("{path} cannot be read: {error}").format(path=path, error=exc))
             return False

@@ -404,6 +404,65 @@ FEATURES: tuple[Feature, ...] = (
     ),
     _f(
         "Connections & backends",
+        "messages",
+        "Messages: SMS, MMS and contacts of a phone over ADB (companion app) and Bluetooth (MAP / PBAP)",
+        ["core/messages_model.py", "core/messages_transport.py", "core/messages_protocol.py",
+         "core/messages_adb.py", "core/messages_companion.py", "core/messages_bluetooth.py",
+         "core/messages_settings.py", "core/messages_outbox.py", "core/adb_stream.py",
+         "ui/messages_window.py", "ui/messages_views.py", "ui/messages_compose.py"],
+        [
+            ("tests/test_messages_core.py::test_happy_two_phones_at_once_over_tcp_share_nothing",
+             "fake-server"),
+            ("tests/test_messages_protocol_fixtures.py::"
+             "test_happy_the_client_takes_part_in_the_fixture_sessions", "fake-server"),
+            ("tests/test_messages_window.py::test_happy_one_window_per_phone_two_phones_at_once",
+             "ui"),
+            ("tests/test_messages_heartbeat.py::"
+             "test_edge_a_conversation_of_100000_messages_is_read_as_far_as_it_is_scrolled", "ui"),
+            ("tests/test_messages_bluetooth.py::test_happy_two_phones_at_once_share_nothing",
+             "fake-server"),
+            ("tests/test_messages_review.py::"
+             "test_happy_h2_the_window_asks_the_phone_after_a_lost_answer", "ui"),
+            ("tests/test_messages_heartbeat.py::"
+             "test_edge_camera_photos_and_mms_pictures_are_decoded_off_the_gui_thread", "ui"),
+            ("tests/test_messages_review2.py::"
+             "test_happy_nh3_the_outbox_brings_an_open_send_back_after_axross_restarted", "ui"),
+            ("tests/test_messages_review2.py::"
+             "test_edge_nh7_twenty_thousand_messages_from_two_thousand_new_numbers", "ui"),
+            ("tests/test_messages_review3.py::"
+             "test_sad_n3m2_a_queued_send_survives_the_window_closing", "ui"),
+            ("tests/test_messages_review3.py::"
+             "test_sad_n3m5_a_real_second_process_keeps_both", "backend"),
+            ("tests/test_messages_review4.py::"
+             "test_sad_n4m3_a_send_proven_not_sent_off_screen_is_kept_marked_and_shown", "ui"),
+            ("tests/test_messages_review4.py::"
+             "test_sad_n4m2_send_while_another_stopped_process_holds_the_lock_never_freezes",
+             "ui"),
+        ],
+    ),
+    _f(
+        "Connections & backends",
+        "android",
+        "Android: the Android Devices window, fastboot (flash, unlock), Install on, the pane's "
+        "phone switch, fast ADB over a USB cable",
+        ["core/adb_wire.py", "core/exif_thumbnail.py", "core/fastboot.py",
+         "ui/adb_device_chooser.py", "ui/adb_pane_switch.py", "ui/android_boot.py",
+         "ui/android_hub.py", "ui/android_menu.py", "ui/apk_install.py", "ui/fastboot_panel.py",
+         "ui/logcat_search.py", "core/adb_labels.py"],
+        [
+            ("tests/test_fastboot_window.py::test_the_window_lists_every_phone_and_reads_the_one_chosen",
+             "ui"),
+            ("tests/test_fastboot_window.py::test_flash_a_boot_image_into_the_chosen_slot", "ui"),
+            ("tests/test_apk_install.py::test_install_reaches_pm_install_on_the_chosen_phone_only",
+             "ui"),
+            ("tests/test_adb_pane_switch.py::"
+             "test_happy_choosing_a_phone_switches_the_pane_and_gives_the_old_one_back", "ui"),
+            ("tests/test_adb_round_trips.py::test_happy_a_folder_of_small_files_goes_in_batches",
+             "backend"),
+        ],
+    ),
+    _f(
+        "Connections & backends",
         "backend-ramfs",
         "RamFS volatile workspace",
         ["core/ram_fs.py", "core/ramfs_settings.py", "core/tmpfs_detect.py"],
@@ -846,6 +905,8 @@ FEATURES: tuple[Feature, ...] = (
             "ui/editor_window.py",
             "ui/off_gui.py",
             "core/text_document.py",
+            "core/text_search.py",
+            "ui/editor_text.py",
             "core/open_limits.py",
             "ui/viewer_file_actions.py",
         ],
@@ -873,6 +934,97 @@ FEATURES: tuple[Feature, ...] = (
             (
                 "tests/test_hex_editor_matrix.py::"
                 "test_happy_e2e_type_hex_and_ascii_then_save_writes_the_file",
+                "ui",
+            ),
+        ],
+    ),
+    _f(
+        "Viewers & editors",
+        "sqlite-browser",
+        "SQLite browser (tables, rows, schema, SQL editor; read and write)",
+        [
+            "core/sqlite_browser.py",
+            "core/sqlite_worker.py",
+            "core/sqlite_remote.py",
+            "core/sqlite_transfer.py",
+            "core/sqlite_settings.py",
+            "ui/sqlite_browser.py",
+            "ui/sqlite_grid.py",
+            "ui/sqlite_dialogs.py",
+            "ui/sqlite_sql.py",
+        ],
+        [
+            (
+                "tests/test_sqlite_browser_window.py::"
+                "test_happy_edits_wait_are_listed_and_commit_writes_them_with_a_backup",
+                "ui",
+            ),
+            ("tests/test_sqlite_browser_window.py::test_happy_commit_writes_the_copy_back", "ui"),
+            (
+                "tests/test_sqlite_browser_window.py::"
+                "test_happy_a_double_click_opens_what_starts_with_the_sqlite_header",
+                "ui",
+            ),
+            (
+                "tests/test_sqlite_browser_heartbeat.py::"
+                "test_the_window_answers_while_a_2_gb_view_is_opened_counted_sorted_and_stopped",
+                "ui",
+            ),
+            (
+                "tests/test_sqlite_browser_hostile.py::"
+                "test_sad_a_chain_of_views_long_enough_to_crash_sqlite_is_not_opened",
+                "process",
+            ),
+            ("tests/test_sqlite_transfer.py::test_happy_the_dump_rebuilds_the_database",
+             "backend"),
+            (
+                "tests/test_sqlite_review4.py::"
+                "test_happy_metadata_and_another_programs_checkpoint_are_no_replacement",
+                "backend",
+            ),
+            ("tests/test_sqlite_review4_window.py::test_happy_save_a_copy_holds_the_pending_changes",
+             "ui"),
+        ],
+    ),
+    _f(
+        "Viewers & editors",
+        "open-dispatch",
+        "Every file type opens alike on every backend (one dispatch, private copies, the font "
+        "preview, safe HTML, dragging a remote file out)",
+        [
+            "core/open_dispatch.py",
+            "core/remote_open.py",
+            "ui/remote_fetch.py",
+            "ui/remote_drag.py",
+            "ui/font_viewer.py",
+            "ui/no_resources.py",
+            "core/font_worker.py",
+            "core/rich_prep.py",
+            "core/rich_render.py",
+            "ui/rendered_page.py",
+            "ui/html_safe_view.py",
+        ],
+        [
+            ("tests/test_open_matrix.py::test_happy_every_type_opens_alike_on_every_backend",
+             "ui"),
+            (
+                "tests/test_remote_open.py::"
+                "test_happy_a_remote_png_opens_in_the_image_viewer_from_a_private_copy",
+                "ui",
+            ),
+            (
+                "tests/test_remote_open_viewers.py::"
+                "test_happy_a_remote_font_opens_in_the_font_preview_and_its_copy_goes",
+                "ui",
+            ),
+            (
+                "tests/test_remote_open_viewers.py::"
+                "test_happy_html_opens_as_text_and_open_with_renders_it_loading_nothing",
+                "ui",
+            ),
+            (
+                "tests/test_remote_open_viewers.py::"
+                "test_happy_a_remote_drag_hands_over_the_local_copy_once_it_is_there",
                 "ui",
             ),
         ],
@@ -980,6 +1132,8 @@ FEATURES: tuple[Feature, ...] = (
             "ui/terminal_widget.py",
             "ui/terminal_pane.py",
             "core/vt_screen.py",
+            "core/shell_history.py",
+            "ui/shell_history_menu.py",
             "core/terminal_here.py",
             "core/exec_util.py",
         ],
@@ -1399,6 +1553,21 @@ FEATURES: tuple[Feature, ...] = (
     ),
     _f(
         "System",
+        "findability",
+        "Every feature easy to find: the command palette (Ctrl+K), menus in sections with "
+        "tooltips, switched-off extensions offered, What's New",
+        ["core/whats_new.py", "ui/command_palette.py", "ui/extension_offers.py",
+         "ui/menu_layout.py", "ui/menu_tips.py", "ui/pane_hints.py", "ui/whats_new.py"],
+        [
+            ("tests/test_findability.py::"
+             "test_happy_ctrl_k_opens_the_palette_and_the_keyboard_runs_a_command", "ui"),
+            ("tests/test_findability.py::test_happy_off_extensions_are_offered_and_choosing_one_asks",
+             "ui"),
+            ("tests/test_findability.py::test_happy_show_me_highlights_the_entry", "ui"),
+        ],
+    ),
+    _f(
+        "System",
         "help",
         "Features, Third-Party Software, handbook (F1) and tours",
         [
@@ -1434,8 +1603,16 @@ INFRASTRUCTURE: dict[str, str] = {
     "resources/extensions/__init__.py": "package marker",
     "resources/extensions/_pane.py": "refreshes a pane after an extension's job, if it still exists",
     "core/answer_fields.py": "typed reads of server JSON, used by the cloud backends",
+    "ui/import_warmup.py": "imports what the first right-click needs on a worker after the start",
+    "core/regular_file.py": "opens a local file for a viewer only when it is a regular one",
     "core/append_helpers.py": "read-modify-write append shared by backends",
     "core/desktop_open.py": "hands files and links to the desktop",
+    "core/launcher_names.py": "which files are never handed to the desktop's default application",
+    "core/qt_start.py": "what every QApplication of axross is started with",
+    "ui/api_keys.py": "LLM API keys for the window, read on the keyring worker",
+    "ui/background_task.py": "a read the window must not wait for, on a worker with a busy note",
+    "core/child_slots.py": "a cap on the drawing children running at once (fonts, rich text)",
+    "core/env_scrub.py": "the parent's secrets hidden from /proc/<pid>/environ before a child",
     "core/extension_code_cache.py": "compiled extension code, cached by the SHA-256 of the source",
     "ui/about_dialog.py": "Help > About, a dialog that fits the screen",
     "ui/screen_fit.py": "fits windows and dialogs to the screen they open on",
@@ -1443,6 +1620,9 @@ INFRASTRUCTURE: dict[str, str] = {
     "core/xdg_dirs.py": "the XDG base folders, a relative variable ignored",
     "core/process_launcher.py": "starts long-lived children from a long-lived thread",
     "core/qt_exit.py": "deletes Python-owned Qt objects before PyQt's exit clean-up",
+    "ui/qt_lifetime.py": "keeps a deleteLater()'d object's Python side until Qt has deleted it",
+    "core/dep_floors.py": "the advisory floors of the libraries, said at the start of a pip install",
+    "core/distro_packages.py": "a missing library named by the distribution's package (apt, dnf)",
     "core/session_lock.py": "one lock per protocol handle",
     "core/storage_identity.py": "which storage a path lives on (used by transfers, trash)",
     "core/subprocess_env.py": "the environment handed to child processes",

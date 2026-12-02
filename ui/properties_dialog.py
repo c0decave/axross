@@ -457,11 +457,14 @@ class PropertiesDialog(QDialog):
         if self._permissions is None:
             self.accept()
             return
-        error = self._permissions.apply()
-        if error is None:
-            self.accept()
-            return
-        QMessageBox.critical(self, tr("Permission Error"), tr("Failed to change permissions:\n{error}").format(error=error))
+        def applied(error) -> None:
+            if error is None:
+                self.accept()
+                return
+            QMessageBox.critical(self, tr("Permission Error"), tr(
+                "Failed to change permissions:\n{error}").format(error=error))
+
+        self._permissions.apply(applied)  # (in the background: a chmod is a round trip)
 
     def reject(self) -> None:  # noqa: D102 - Qt override
         self._stop_thread()

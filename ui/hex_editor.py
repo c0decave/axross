@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from PyQt6 import sip
 from PyQt6.QtCore import QPointF, QRect, Qt, pyqtSignal
 from PyQt6.QtGui import (
     QColor,
@@ -36,10 +37,20 @@ from ui.icon_provider import set_window_icon
 from core.i18n import tr
 from core.remote_name import sanitize_for_display as _shown
 
+
+def SAVING_NOTE() -> str:  # noqa: N802 - a text, translated when shown
+    """The status while a save runs: the bytes take no keys then, and say so."""
+    return tr("Saving… (the bytes take no edits until they are saved)")
+
 if TYPE_CHECKING:
     from core.backend import FileBackend
 
 log = logging.getLogger(__name__)
+
+#: The conflict check before a save, at most (s).
+CHECK_TIMEOUT_S = 120.0
+#: The write of a save, at most (s).
+SAVE_TIMEOUT_S = 600.0
 
 # Default cap, kept for importers; the effective limit is the user
 # setting (core.open_limits), read at every open.
@@ -548,6 +559,8 @@ class HexEditorDialog(QDialog):
         self._load_job: ScanJob | None = None
         # True once the file was read; see exec().
         self._loaded_once = False
+        #: A save under way (the view is off until it has ended).
+        self._saving = False
 
         filename = file_path.rsplit(backend.separator(), 1)[-1]
         prefix = tr("View Hex") if read_only else tr("Hex")
@@ -648,6 +661,11 @@ class HexEditorDialog(QDialog):
         self._btn_reload = QPushButton(tr("Reload"))
         self._btn_reload.clicked.connect(self._reload_file)
         btn_layout.addWidget(self._btn_reload)
+        # A click on Save or Reload leaves the keys in the bytes: Save, once
+        # disabled, sent the focus on to Close (release review 0.15.186,
+        # N7-L2). Tab still reaches them.
+        for button in (self._btn_save, self._btn_reload):
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
         btn_layout.addStretch()
 
@@ -681,6 +699,11 @@ class HexEditorDialog(QDialog):
     def _update_status(self) -> None:
         if self.loading:
             return  # "Loading…" stays until the bytes are there
+        if getattr(self, "_saving", False):
+            # (said all the while: a key typed then is refused - the status
+            # said "Modified" and nothing explained it, N7-L3)
+            self._status_label.setText(SAVING_NOTE())
+            return
         pos = self._hex_widget._cursor_pos
         self._offset_label.setText(tr("Offset: 0x{pos:08X} ({pos})").format(pos=pos))
         self._mode_label.setText("[HEX]" if self._hex_widget._editing_hex else "[ASCII]")
@@ -767,63 +790,126 @@ class HexEditorDialog(QDialog):
         return super().exec()
 
     def _save_file(self) -> None:
-        if not self._loaded_once:
+        """The conflict check, then the write - in the background (a wait
+        held every key and click while a stuck server answered, release
+        review 0.15.186, N5-H1). The view and its buttons are off until the
+        save has ended; a cancelled check is no save."""
+        if not self._loaded_once or self._saving:
             return
-        try:
-            # Conflict check
-            from ui.off_gui import run_off_gui
+        from ui import background_task
 
-            backend, path = self._backend, self._file_path
+        backend, path = self._backend, self._file_path
 
-            def read_current() -> bytes:
-                with backend.open_read(path) as f:
-                    return _read_capped(f)
+        def read_current() -> bytes:
+            with backend.open_read(path) as f:
+                return _read_capped(f)
 
-            def status(text: str) -> None:
-                self._status_label.setText(text)
+        def checked(current: bytes) -> None:
+            if current != self._original_data:
+                reply = QMessageBox.question(
+                    self,
+                    tr("File Changed"),
+                    tr("File was modified on server. Overwrite?"),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if reply != QMessageBox.StandardButton.Yes:
+                    self._end_save(tr("Not saved"))
+                    return
+            self._write()
 
-            try:
-                current = run_off_gui(read_current, status=status, text=tr("Checking…"))
-                if current != self._original_data:
-                    reply = QMessageBox.question(
-                        self,
-                        tr("File Changed"),
-                        tr("File was modified on server. Overwrite?"),
-                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                        QMessageBox.StandardButton.No,
-                    )
-                    if reply != QMessageBox.StandardButton.Yes:
-                        return
-            except HexEditorReadLimitError as e:
+        def check_failed(exc: BaseException) -> None:
+            if isinstance(exc, HexEditorReadLimitError):
                 QMessageBox.warning(
                     self,
                     tr("File Too Large"),
-                    tr("Cannot safely check remote changes:\n{e}").format(e=e),
+                    tr("Cannot safely check remote changes:\n{e}").format(e=exc),
                 )
+                self._end_save(tr("Not saved"))
                 return
-            except OSError:
-                pass
+            if isinstance(exc, FileNotFoundError):
+                self._write()  # (gone from the server: nothing it could overwrite)
+                return
+            reply = QMessageBox.question(
+                self,
+                tr("Not Checked"),
+                tr("Whether the file was changed on the server could not be checked:\n"
+                   "{e}\n\nSave anyway?").format(e=exc),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                self._write()
+            else:
+                self._end_save(tr("Not saved"))
 
-            content = self._hex_widget.get_data()
+        self._set_saving(True)
+        task = background_task.start(
+            self, read_current, checked, failed=check_failed,
+            on_cancel=lambda: self._end_save(tr("Not saved: the check was cancelled.")),
+            timeout=CHECK_TIMEOUT_S, text=tr("Checking…"), title=tr("Save"))
+        if task is None:
+            self._end_save()
 
-            from core.atomic_io import atomic_write
+    def _write(self) -> None:
+        from core.atomic_io import atomic_write
+        from ui import background_task
 
-            # Off the GUI thread: the window keeps painting while a server
-            # takes the write (ui.off_gui); clicks wait until it is done.
-            run_off_gui(lambda: atomic_write(backend, path, content), status=status,
-                        text=tr("Saving…"))
+        backend, path = self._backend, self._file_path
+        content = self._hex_widget.get_data()
+        self._status_label.setText(SAVING_NOTE())
 
+        def written(_result) -> None:
             self._original_data = content
             self._hex_widget._modified_offsets.clear()
+            self._end_save(tr("Saved"))
             self._btn_save.setEnabled(False)
-            self._status_label.setText(tr("Saved"))
             log.info("Hex saved: %s (%d bytes)", self._file_path, len(content))
             self.saved.emit()
 
-        except Exception as e:  # noqa: BLE001 - any failure is "not saved", never "saved"
+        def not_written(e: BaseException) -> None:
             log.error("Cannot save file %s: %s", self._file_path, e,
                       exc_info=not isinstance(e, OSError))
-            QMessageBox.critical(self, tr("Save Error"), tr("Cannot save:\n{e}").format(e=e))
+            if isinstance(e, TimeoutError):
+                message = tr("The save did not end within {seconds} s; it may still finish "
+                             "in the background.").format(seconds=f"{SAVE_TIMEOUT_S:g}")
+            else:
+                message = tr("Cannot save:\n{e}").format(e=e)
+            QMessageBox.critical(self, tr("Save Error"), message)
+            self._end_save(tr("Not saved"))
+
+        # A write is not taken back: its Cancel only hides the note.
+        task = background_task.start(
+            self, lambda: atomic_write(backend, path, content), written, failed=not_written,
+            write=True, timeout=SAVE_TIMEOUT_S, text=tr("Saving…"), title=tr("Save"))
+        if task is None:
+            self._end_save(tr("Not saved"))
+
+    def _set_saving(self, saving: bool) -> None:
+        if sip.isdeleted(self):
+            return
+        from ui.background_task import FocusKeeper
+
+        if saving:
+            self._focus_keeper = FocusKeeper(self, fallback=self._hex_widget)
+        self._saving = saving
+        # Read-only while it saves, never disabled: a disabled view threw the
+        # keyboard focus away and the next keys were lost (N6-H1).
+        self._hex_widget.read_only = True if saving else self._read_only
+        self._btn_save.setEnabled(not saving and self._hex_widget.is_modified)
+        self._btn_reload.setEnabled(not saving)
+        if saving:
+            self._focus_keeper.disabled()
+            self._status_label.setText(SAVING_NOTE())
+        else:
+            getattr(self, "_focus_keeper", None) and self._focus_keeper.restore()
+
+    def _end_save(self, status: str = "") -> None:
+        if sip.isdeleted(self):
+            return
+        self._set_saving(False)
+        if status:
+            self._status_label.setText(status)
 
     def _on_search(self) -> None:
         query = self._search_edit.text().strip()
@@ -873,6 +959,9 @@ class HexEditorDialog(QDialog):
         self._update_status()
 
     def _on_close(self) -> None:
+        if self._saving:
+            self._status_label.setText(tr("Saving… – close once it is done."))
+            return
         if self._hex_widget.is_modified:
             reply = QMessageBox.question(
                 self,
@@ -892,6 +981,9 @@ class HexEditorDialog(QDialog):
         super().done(result)
 
     def reject(self) -> None:
+        if self._saving:
+            self._status_label.setText(tr("Saving… – close once it is done."))
+            return
         # Esc must not throw away edits silently either.
         if self._hex_widget.is_modified:
             reply = QMessageBox.question(
@@ -906,6 +998,16 @@ class HexEditorDialog(QDialog):
         super().reject()
 
     def closeEvent(self, event) -> None:
+        if self._saving:
+            # (a second close while it saves - a stuck server: asked, N6-L3)
+            from ui.background_task import close_while_saving
+
+            if close_while_saving(self, _shown(self._file_path)):
+                self._saving = False
+                event.accept()
+                return
+            event.ignore()
+            return
         if self._hex_widget.is_modified:
             reply = QMessageBox.question(
                 self,

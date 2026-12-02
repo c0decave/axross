@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import codecs
 import logging
 import os
@@ -30,6 +31,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core import shell_history as SH
 from core.i18n import tr
 from core.vt_screen import DEFAULT_SCROLLBACK, MAX_ROWS, VTScreen
 from ui.pane_drag import PANE_MIME_TYPE
@@ -84,19 +86,11 @@ def drain_output(session, feed, *, budget_s: float | None = None) -> tuple[int, 
             return taken, True
 
 
-# OpSec: shell-history suppression sent on every freshly-invoked
-# remote shell. Order matters — ``unset HISTFILE`` first so the
-# subsequent commands don't get logged. Bash + zsh + dash/sh all
-# silently no-op the knobs they don't recognise, so this is safe
-# across the common shell mix. Telnet's _setup_prompt sends the
-# same set; keep them aligned. See docs/OPSEC.md.
-_SHELL_HISTORY_SUPPRESSION_SCRIPT = (
-    b"unset HISTFILE; "
-    b"export HISTFILE=/dev/null HISTSIZE=0 HISTFILESIZE=0 LESSHISTFILE=/dev/null; "
-    b"set +o history 2>/dev/null; "
-    b"setopt HIST_IGNORE_SPACE 2>/dev/null; "
-    b"true\n"
-)
+# OpSec: what a freshly started shell keeps of its history - Off, Session
+# only or Full (core.shell_history, docs/OPSEC.md). The Off script is what
+# every remote shell got before 0.15.186; telnet's automation shell
+# (core.telnet_client._setup_prompt) keeps sending its own, Off.
+_SHELL_HISTORY_SUPPRESSION_SCRIPT = SH.script(SH.OFF)
 
 
 # Terminal colour themes — keys go to setStyleSheet on the
@@ -500,6 +494,12 @@ class TerminalEmulator(QPlainTextEdit):
         menu.addSeparator()
         select_all = menu.addAction(tr("Select All"))
         select_all.triggered.connect(self.selectAll)
+        menu.addSeparator()
+        # What the next shell started keeps of its history (this one keeps
+        # what it was started with: its title / status says which).
+        from ui.shell_history_menu import add_history_menu
+
+        add_history_menu(menu)
         hook = self.context_menu_hook
         if hook is not None:
             hook(menu)
@@ -710,6 +710,120 @@ class TerminalEmulator(QPlainTextEdit):
         return text.encode("utf-8")
 
 
+#: After the hangup (the master closed): how long a local shell has to save
+#: its history and end before SIGTERM, and then before SIGKILL (s). Waited
+#: on a reaper thread, never on the GUI thread (release review P2-M1).
+SHELL_HANGUP_GRACE_S = 2.0
+SHELL_TERM_GRACE_S = 1.0
+#: At exit: how long the shells still being reaped get, all together, before
+#: the rest are killed (the window is gone by then).
+SHELL_EXIT_GRACE_S = 1.0
+
+_reaping_lock = threading.Lock()
+#: The local shells closed but not reaped yet (pid).
+_reaping: set[int] = set()
+
+
+def _child_fd_limit() -> int:
+    """One above the highest fd a forked shell may have inherited: what
+    the child closes before exec (worked out in the parent)."""
+    try:
+        limit = int(os.sysconf("SC_OPEN_MAX"))
+    except (AttributeError, ValueError, OSError):
+        limit = 0
+    if limit <= 0:
+        limit = 1024
+    if not sys.platform.startswith("linux"):
+        # (no close_range there: closerange closes one fd after the other)
+        limit = min(limit, 65536)
+    return limit
+
+
+def _ended(pid: int, within: float) -> bool:
+    """Wait up to *within* seconds for child *pid* to end and reap it. True
+    when it is gone (or not ours to wait for)."""
+    deadline = time.monotonic() + within
+    pause = 0.005
+    while True:
+        try:
+            done, _status = os.waitpid(pid, os.WNOHANG)
+        except (OSError, ChildProcessError):
+            return True
+        if done:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(pause)
+        pause = min(pause * 2, 0.05)
+
+
+def _reap_shell(pid: int) -> None:
+    """The reaper thread of a closed local shell: its master is closed, so
+    it got the hangup - a shell saves its history then and ends. One that
+    does not gets SIGTERM, then SIGKILL; the final wait blocks this thread
+    only (a shell stuck in the kernel ends when the kernel lets it)."""
+    try:
+        if _ended(pid, SHELL_HANGUP_GRACE_S):
+            return
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        if _ended(pid, SHELL_TERM_GRACE_S):
+            return
+        log.info("Local terminal: shell %d ignored the hangup and SIGTERM; killing it", pid)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            os.waitpid(pid, 0)
+        except (OSError, ChildProcessError):
+            pass
+    finally:
+        with _reaping_lock:
+            _reaping.discard(pid)
+
+
+def _reap_in_background(pid: int) -> None:
+    with _reaping_lock:
+        _reaping.add(pid)
+    try:
+        threading.Thread(target=_reap_shell, args=(pid,), name=f"axross-shell-reaper-{pid}",
+                         daemon=True).start()
+    except RuntimeError as exc:  # no thread to be had (interpreter ending)
+        log.debug("Local terminal: no reaper thread for %d: %s", pid, exc)
+        with _reaping_lock:
+            _reaping.discard(pid)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def end_unreaped_shells() -> None:
+    """At exit: the reaper threads die with the interpreter, and a shell
+    that ignores the hangup would outlive axross. The shells still being
+    reaped get SHELL_EXIT_GRACE_S, all together; the rest are killed."""
+    deadline = time.monotonic() + SHELL_EXIT_GRACE_S
+    while True:
+        with _reaping_lock:
+            left = set(_reaping)
+        if not left:
+            return
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.02)
+    for pid in left:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+atexit.register(end_unreaped_shells)
+
+
 def local_shell() -> str:
     """The shell a local terminal starts: $SHELL when it names a program
     that can be run, /bin/sh otherwise (unset, gone, not executable, a
@@ -728,8 +842,11 @@ class LocalTerminalSession:
     never answers). A folder it cannot enter - gone, or not a folder -
     makes it start in the home folder, with a line saying so."""
 
-    def __init__(self, cwd: str | None = None):
+    def __init__(self, cwd: str | None = None, history: str | None = None):
         self._cwd = cwd
+        #: What the shell keeps of its history (core.shell_history); None:
+        #: the stored default, taken when the shell starts.
+        self.history_mode = history
         # Taken now, in the parent: a fork must not look anything up.
         self._fallback_cwd = str(Path.home())
         self._master_fd: int | None = None
@@ -769,16 +886,22 @@ class LocalTerminalSession:
         # undefined symbol: rl_trim_arg_from_keyseq".
         env = clean_child_env(TERM="xterm")
         folders = (self._cwd, self._fallback_cwd) if self._cwd else ()
+        max_fd = _child_fd_limit()
         pid, master_fd = pty.fork()
         if pid == 0:
             # The child must never come back into the parent's Python code:
             # that would run a second, hidden copy of the application.
             # Whatever fails here - execve included - ends it.
             try:
-                self._exec_shell(shell, env, folders)
+                self._exec_shell(shell, env, folders, max_fd)
             except BaseException:
                 pass
             os._exit(127)
+        # Never handed on: forkpty's master is inheritable, and every shell
+        # started later held the masters of all those before it - closing
+        # one of them hung up nothing (release review P2-M1). The child
+        # closes everything above stdio as well (_exec_shell).
+        os.set_inheritable(master_fd, False)
         # Non-blocking: a write the pty cannot take now is queued, never
         # waited for (write()).
         os.set_blocking(master_fd, False)
@@ -786,11 +909,29 @@ class LocalTerminalSession:
         self._master_fd = master_fd
         self._running = True
         log.info("Local terminal started (PID %d, %s)", pid, shell)
+        self._send_history_script(shell)
+
+    def _send_history_script(self, shell: str) -> None:
+        """Type the history mode's script for *shell* (nothing for Full): it
+        waits in the pty until the shell has read its start files."""
+        if self.history_mode is None:
+            self.history_mode = SH.default_mode(remote=False)
+        script = SH.script(self.history_mode, shell)
+        if script:
+            self.write(script)
+        log.info("Local terminal: shell history %s", self.history_mode)
 
     @staticmethod
-    def _exec_shell(shell: str, env: dict, folders: tuple) -> None:
-        """In the forked child: enter the first folder of *folders* that
-        works and replace the process with *shell*. Returns only by raising."""
+    def _exec_shell(shell: str, env: dict, folders: tuple, max_fd: int = 0) -> None:
+        """In the forked child: close every fd above stdio (below *max_fd*),
+        enter the first folder of *folders* that works and replace the
+        process with *shell*. Returns only by raising."""
+        # The shell gets its terminal (0, 1, 2) and nothing else of ours:
+        # not the other shells' pty masters - it could read and write their
+        # terminals, and kept them from hanging up when closed (P2-M1) -
+        # nor any other file, socket or pipe axross holds.
+        if max_fd > 3:
+            os.closerange(3, max_fd)
         # Without a folder the shell starts where axross runs, as always.
         for index, folder in enumerate(folders):
             try:
@@ -824,14 +965,25 @@ class LocalTerminalSession:
         from core.subprocess_env import clean_child_env
 
         shell = os.environ.get("COMSPEC", "cmd.exe")
-        # ConPTY takes the folder up front and refuses one that is gone.
-        cwd = self._cwd if self._cwd and os.path.isdir(self._cwd) else self._fallback_cwd
+        # ConPTY takes the folder up front and refuses one that is gone; one
+        # that does not answer in time (a hung network drive, P2-M2) is not
+        # waited for: home instead.
+        from core.terminal_here import local_folder_state
+
+        ok = bool(self._cwd) and local_folder_state(self._cwd) is True
+        cwd = self._cwd if ok else self._fallback_cwd
         self._winpty = PtyProcess.spawn(
             [shell], cwd=cwd or None, env=clean_child_env(TERM="xterm")
         )
         self._pid = getattr(self._winpty, "pid", None)
         self._running = True
         log.info("Local terminal started (ConPTY, PID %s)", self._pid)
+        # cmd.exe keeps its history in memory only (doskey): nothing to send;
+        # PowerShell's PSReadLine saves a file unless told otherwise.
+        if SH.shell_kind(shell) == "powershell":
+            self._send_history_script(shell)
+        elif self.history_mode is None:
+            self.history_mode = SH.default_mode(remote=False)
 
     def write(self, data: bytes) -> None:
         if self._winpty is not None:
@@ -991,18 +1143,13 @@ class LocalTerminalSession:
             fcntl.ioctl(self._master_fd, termios.TIOCSWINSZ, winsize)
 
     def close(self) -> None:
-        # Closing the master pty first signals EOF to the child shell so
-        # the common case ("user closes the tab") exits cleanly without
-        # SIGTERM. SIGTERM is the safety net for shells that ignore EOF
-        # (e.g. set -o ignoreeof), and SIGKILL the last resort.
-        #
-        # WNOHANG-only used to leak the child as <defunct>: returning
-        # before the shell actually exits means subsequent test runs
-        # (LocalTerminalSession spins one shell per session) accumulate
-        # zombies inside the pytest-xdist worker, growing the process
-        # table until the kernel refuses new clones. Block briefly here
-        # — the shell exits in ms — and escalate to SIGKILL if it does
-        # not.
+        # Closing the master pty hangs up the shell's terminal: the shell
+        # gets SIGHUP, saves its history and ends - no one else holds the
+        # master (start(), P2-M1). A reaper thread waits for that, sends
+        # SIGTERM to a shell that stays, then SIGKILL, and reaps it (a
+        # child never left <defunct>). Nothing here waits: closing a pane,
+        # or quitting with ten of them, used to sleep 0.5 s per shell on
+        # the GUI thread and wait for a SIGKILLed one without a limit.
         self._running = False
         self._pending.clear()
         if self._write_notifier is not None:
@@ -1034,45 +1181,14 @@ class LocalTerminalSession:
         pid = self._pid
         self._pid = None
         if pid is not None:
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except (OSError, ProcessLookupError):
-                pass
-            if not self._reap(pid, grace_s=0.5):
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except (OSError, ProcessLookupError):
-                    pass
-                # SIGKILL is guaranteed to terminate; final wait is
-                # blocking so we always reap the zombie.
-                try:
-                    os.waitpid(pid, 0)
-                except (OSError, ChildProcessError):
-                    pass
+            _reap_in_background(pid)
         log.info("Local terminal closed")
-
-    @staticmethod
-    def _reap(pid: int, grace_s: float) -> bool:
-        """Poll-wait for child ``pid`` up to ``grace_s`` seconds.
-
-        Returns True if the child was reaped within the grace window,
-        False otherwise (caller should escalate to SIGKILL).
-        """
-        deadline = time.monotonic() + grace_s
-        while True:
-            try:
-                gone, _ = os.waitpid(pid, os.WNOHANG)
-            except (OSError, ChildProcessError):
-                return True
-            if gone != 0:
-                return True
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(0.02)
 
 
 class SSHTerminalSession:
     """An SSH shell session using paramiko channel."""
+
+    _notice = b""  # (see __init__)
 
     def __init__(
         self,
@@ -1082,6 +1198,7 @@ class SSHTerminalSession:
         *,
         rows: int = 40,
         cols: int = 120,
+        history: str | None = None,
     ):
         self._transport = transport
         # The pty size the shell starts with; resize() follows the widget.
@@ -1096,73 +1213,141 @@ class SSHTerminalSession:
         # without a channel yet, leaving the new shell orphaned.
         self._starting = False
         self._closed_while_starting = False
-        # When False, we skip the post-shell history-suppression
-        # bytes — useful for users running their own boxes who want
-        # bash_history kept normally. The safe default is True (red-
-        # team / forensic engagements).
-        self._suppress_history = bool(suppress_history)
+        # What the remote shell keeps of its history (core.shell_history):
+        # *history* when given, else the older flag - True (the default
+        # argument) means the stored default, False the shell's own (Full).
+        if history is not None and SH.valid(history):
+            self.history_mode = history
+        else:
+            self.history_mode = None if suppress_history else SH.FULL
+        self._suppress_history = self.history_mode != SH.FULL
         # Input the channel has not taken yet (its send window is shut: the
         # remote does not read); it goes out on the next write or poll.
         self._pending = bytearray()
+        #: The shell being opened (start()): its channel or error, when there.
+        self._start_box: dict | None = None
+        self._start_error: BaseException | None = None
+        self._started_size = self._size
+        #: A line for the terminal from the start itself (a cd not sent).
+        self._notice = b""
 
     @property
     def is_active(self) -> bool:
-        if self._starting:
-            return True
+        if self._starting or self._start_error is not None:
+            return True  # (the error is read once: read() hands it out)
         return self._running and self._channel is not None and not self._channel.closed
 
     def start(self) -> None:
+        """Open the shell - on a thread of its own, and return at once.
+
+        Three round trips (the channel, the pty, the shell): Start, Open
+        Terminal Here and a restored terminal froze the window for them, a
+        slow server for its whole timeout; then (run_off_gui) every key and
+        click was held as long (release review 0.15.186, N4-H2). Now the
+        session counts as active while it starts; typed input waits in its
+        queue; the first :meth:`read` after the shell is up takes it over
+        on the GUI thread (or hands out why it could not be opened)."""
         rows, cols = self._size
         transport = self._transport
-
-        def open_shell():
-            channel = transport.open_session()
-            try:
-                channel.get_pty(term="xterm", width=cols, height=rows)
-                channel.invoke_shell()
-            except BaseException:
-                channel.close()  # not left open on the server
-                raise
-            return channel
-
-        from ui.off_gui import run_off_gui
-
-        # Three round trips (the channel, the pty, the shell): off the GUI
-        # thread - Start, Open Terminal Here and a restored terminal froze
-        # the window for them, a slow server for its whole timeout.
+        box: dict = {}
+        self._start_box = box
         self._starting = True
+        self._closed_while_starting = False
+
+        def open_shell() -> None:
+            try:
+                channel = transport.open_session()
+                try:
+                    channel.get_pty(term="xterm", width=cols, height=rows)
+                    channel.invoke_shell()
+                except BaseException:
+                    channel.close()  # not left open on the server
+                    raise
+                box["channel"] = channel
+                if self._closed_while_starting or box.get("closed"):
+                    # Closed while it started: closed here, on the server too -
+                    # nobody reads this session any more (a pane's close stops
+                    # its reads: the shell stayed open, N5-L2).
+                    channel.close()
+            except BaseException as exc:  # noqa: BLE001 - said in the terminal
+                box["error"] = exc
+
         try:
-            channel = run_off_gui(open_shell)
-        finally:
-            self._starting = False
-        if self._channel is None and not self._closed_while_starting:
-            self._channel = channel
-        else:  # closed while it started: the shell is not wanted any more
+            threading.Thread(target=open_shell, name="ssh-shell", daemon=True).start()
+        except RuntimeError as exc:
+            box["error"] = exc
+
+    def wait_started(self, seconds: float = 10.0) -> bool:
+        """Wait (here) until the shell is open or failed - for tests and
+        callers off the GUI thread; True when it runs."""
+        end = time.monotonic() + seconds
+        while self._starting and time.monotonic() < end:
+            if self._take_started() is None:
+                time.sleep(0.01)
+        return self._running
+
+    def _take_started(self):
+        """The started shell taken over (GUI thread): None while it is still
+        being opened, else what read() hands out first (b"" or the error)."""
+        box = self._start_box
+        if box is None or ("channel" not in box and "error" not in box):
+            return None
+        self._start_box = None
+        self._starting = False
+        if "error" in box:
+            self._running = False
+            self._pending.clear()
+            log.error("SSH terminal: the shell could not be opened: %s", box["error"])
+            if self._closed_while_starting:
+                self._closed_while_starting = False
+                return b""
+            self._start_error = box["error"]
+            return b""
+        channel = box["channel"]
+        if self._closed_while_starting or self._channel is not None:
+            # closed while it started: the shell is not wanted any more
             channel.close()
             self._closed_while_starting = False
-            return
+            return b""
+        self._channel = channel
         self._running = True
-        # OpSec: suppress shell history right after the shell starts.
-        # The very next thing the user types ought not to land in
-        # ~/.bash_history or the zsh history file. We send the
-        # commands silently — the prompt comes back empty because
-        # ``unset HISTFILE`` has no output. See docs/OPSEC.md.
-        # Skipped when the user explicitly opted out per-profile
-        # (``suppress_shell_history=False``).
-        if self._suppress_history:
+        if self._size != self._started_size:
+            self.resize(*self._size)
+        self._after_start()
+        if self._pending:
+            self._flush_pending()
+        return b""
+
+    def _after_start(self) -> None:
+        # OpSec: the history mode right after the shell starts, before the
+        # user types: Off and Session only keep anything typed out of
+        # ~/.bash_history and zsh's file (core.shell_history, the POSIX
+        # variant - the remote shell is not known). Full sends nothing.
+        # See docs/OPSEC.md.
+        if self.history_mode is None:
+            self.history_mode = SH.default_mode(remote=True)
+        script = SH.script(self.history_mode)
+        if script:
             try:
-                self._channel.sendall(_SHELL_HISTORY_SUPPRESSION_SCRIPT)
+                self._channel.sendall(script)
             except Exception as exc:  # noqa: BLE001 — defensive
-                log.debug("SSH terminal: history-suppression send failed: %s", exc)
-        else:
-            log.info("SSH terminal: history suppression disabled per profile")
+                log.debug("SSH terminal: history script send failed: %s", exc)
+        log.info("SSH terminal: shell history %s", self.history_mode)
         if self._initial_dir:
-            from core.terminal_here import remote_cd_command
+            from core.terminal_here import remote_cd_command, windows_server
 
             try:
-                self._channel.sendall(remote_cd_command(self._initial_dir))
+                self._channel.sendall(remote_cd_command(
+                    self._initial_dir, windows=windows_server(self._transport)))
             except ValueError as exc:
                 log.warning("SSH terminal: not changing folder: %s", exc)
+                # Said in the terminal too: the shell starts in the login
+                # folder, not where the user asked for it.
+                from core.i18n import tr
+
+                self._notice += ("\r\n--- " + tr(
+                    "The shell stays in the login folder: the folder's name cannot be "
+                    "sent to it safely.") + " ---\r\n").encode("utf-8", "replace")
             except Exception as exc:  # noqa: BLE001 — defensive, like the line above
                 log.debug("SSH terminal: cd send failed: %s", exc)
         log.info("SSH terminal session started")
@@ -1172,7 +1357,7 @@ class SSHTerminalSession:
         send window, which a remote that does not read (or a dead link)
         keeps shut - the window froze on a paste. What the channel does not
         take now waits in a bounded queue (PTY_WRITE_QUEUE_CAP)."""
-        if self._channel is None or self._channel.closed:
+        if not self._starting and (self._channel is None or self._channel.closed):
             return
         room = max(0, PTY_WRITE_QUEUE_CAP - len(self._pending))
         if len(data) > room:
@@ -1182,7 +1367,8 @@ class SSHTerminalSession:
             )
             data = data[:room]
         self._pending += data
-        self._flush_pending()
+        if self._channel is not None:  # (while the shell starts it waits in the queue)
+            self._flush_pending()
 
     def pending_input(self) -> int:
         """Bytes of input still waiting for the channel."""
@@ -1210,6 +1396,19 @@ class SSHTerminalSession:
             del self._pending[:sent]
 
     def read(self, size: int = 4096) -> bytes:
+        if self._starting:
+            self._take_started()
+            if self._starting:
+                return b""
+        if self._start_error is not None:
+            error, self._start_error = self._start_error, None
+            from core.i18n import tr
+
+            return ("\r\n--- " + tr("The shell could not be opened: {error}").format(error=error)
+                    + " ---\r\n").encode("utf-8", "replace")
+        if self._notice:
+            notice, self._notice = self._notice, b""
+            return notice
         if self._channel is None or self._channel.closed:
             self._running = False
             return b""
@@ -1228,6 +1427,7 @@ class SSHTerminalSession:
         return self.read(size)
 
     def resize(self, rows: int, cols: int) -> None:
+        self._size = (int(rows), int(cols))
         if self._channel is not None and not self._channel.closed:
             try:
                 self._channel.resize_pty(width=cols, height=rows)
@@ -1238,9 +1438,19 @@ class SSHTerminalSession:
         self._running = False
         self._pending.clear()
         if self._starting:
-            # Stop or a closed tab while the shell is being opened: start()
-            # closes the channel when it arrives.
+            # Stop or a closed tab while the shell is being opened: the
+            # opening thread closes the channel when it arrives - or here,
+            # when it is there already (either way it is closed on the server).
             self._closed_while_starting = True
+            box = self._start_box
+            if box is not None:
+                box["closed"] = True
+                channel = box.get("channel")
+                if channel is not None:
+                    try:
+                        channel.close()
+                    except Exception as e:  # noqa: BLE001 - only a clean-up
+                        log.debug("Could not close the arriving SSH channel: %s", e)
         if self._channel is not None:
             try:
                 self._channel.close()
@@ -1392,6 +1602,9 @@ class TerminalDock(QDockWidget):
         # Extra "Open Terminal Here" SSH entries -> the session name they
         # belong to, so remove_ssh_session takes them down as well.
         self._ssh_extra: dict[str, str] = {}
+        #: The saved connection of each SSH session name (None: none): its
+        #: own shell history choice wins, as in a Terminal Pane.
+        self._ssh_profiles: dict[str, object] = {}
         self._setup_ui()
 
     def _setup_ui(self) -> None:
@@ -1445,6 +1658,22 @@ class TerminalDock(QDockWidget):
         toolbar.addWidget(QLabel(tr("Theme:")))
         toolbar.addWidget(self._theme_combo)
 
+        # What the next shell keeps of its history (core.shell_history): shows
+        # the mode the shell of the chosen entry would get; choosing one is
+        # the start menu's choice (it wins over Settings > Terminal).
+        self._history_combo = _QCb()
+        self._history_combo.setAccessibleName(tr("Shell history"))
+        for mode in SH.MODES:
+            self._history_combo.addItem(tr(SH.LABELS[mode]), mode)
+            self._history_combo.setItemData(self._history_combo.count() - 1,
+                                            tr(SH.TIPS[mode]), Qt.ItemDataRole.ToolTipRole)
+        self._history_combo.setCurrentIndex(SH.MODES.index(self._shown_history_mode()))
+        self._history_combo.setToolTip(tr("Shell history of the next shell started here "
+                                          "(Settings ▸ Terminal sets the defaults)"))
+        self._history_combo.currentIndexChanged.connect(self._history_chosen)
+        toolbar.addWidget(QLabel(tr("History:")))
+        toolbar.addWidget(self._history_combo)
+
         toolbar.addStretch()
 
         self._status_label = QLabel(tr("Disconnected"))
@@ -1486,8 +1715,9 @@ class TerminalDock(QDockWidget):
         if tab is not None and tab.session is not None and tab.session.is_active:
             tab.session.resize(rows, cols)
 
-    def add_ssh_session(self, name: str, transport) -> None:
-        """Register an SSH transport as a terminal option.
+    def add_ssh_session(self, name: str, transport, profile=None) -> None:
+        """Register an SSH transport as a terminal option (*profile*: its
+        saved connection, whose shell history choice its shells take).
 
         An entry of the same name is re-pointed (and its running shell
         restarted) only when its own transport is gone - a reconnect. One
@@ -1495,6 +1725,8 @@ class TerminalDock(QDockWidget):
         new transport gets an entry of its own instead of taking over a
         running shell on a different machine."""
         label = f"SSH: {name}"
+        if profile is not None or name not in self._ssh_profiles:
+            self._ssh_profiles[name] = profile
         for i in range(self._session_combo.count()):
             if self._session_combo.itemText(i) == label:
                 current = self._session_combo.itemData(i)
@@ -1520,6 +1752,7 @@ class TerminalDock(QDockWidget):
                             session = SSHTerminalSession(
                                 transport, initial_dir=tab.remote_dir, rows=rows, cols=cols
                             )
+                            session.history_mode = self._remote_history_mode(label)
                             session.start()
                             tab.session = session
                             self._read_timer.start()
@@ -1554,6 +1787,7 @@ class TerminalDock(QDockWidget):
         labels = [f"SSH: {name}"] + [
             lbl for lbl, owner in self._ssh_extra.items() if owner == name
         ]
+        self._ssh_profiles.pop(name, None)
         for label in labels:
             self._ssh_extra.pop(label, None)
             for i in range(self._session_combo.count()):
@@ -1586,9 +1820,55 @@ class TerminalDock(QDockWidget):
 
         # Update button states
         has_active_session = tab.session is not None and tab.session.is_active
+        self.refresh_history_choice()
         self._btn_start.setEnabled(not has_active_session)
         self._btn_stop.setEnabled(has_active_session)
         self._status_label.setText(key if has_active_session else tr("Disconnected"))
+
+    def refresh_history_choice(self) -> None:
+        """Show the mode of the current entry (another menu may have changed it)."""
+        index = SH.MODES.index(self._shown_history_mode())
+        if self._history_combo.currentIndex() != index:
+            self._history_combo.blockSignals(True)
+            self._history_combo.setCurrentIndex(index)
+            self._history_combo.blockSignals(False)
+
+    def _current_is_remote(self) -> bool:
+        """True when the entry shown is an SSH transport (a local one has none)."""
+        return self._session_combo.currentData() is not None
+
+    def _shown_history_mode(self) -> str:
+        return SH.default_mode(remote=self._current_is_remote())
+
+    def history_mode(self, remote: bool = False) -> str:
+        """The history mode the next shell of this panel starts with."""
+        return SH.default_mode(remote=remote)
+
+    def _remote_history_mode(self, label: str) -> str:
+        """The history mode of an SSH shell of entry *label*: its saved
+        connection's own choice first (core.shell_history.mode_for), as
+        the docs say and a Terminal Pane does - the panel took the default
+        for every connection, a profile set to Off got Session only."""
+        name = self._ssh_extra.get(label) or label.removeprefix("SSH: ")
+        return SH.mode_for(self._ssh_profiles.get(name), remote=True)
+
+    def _history_chosen(self, _index: int) -> None:
+        mode = self._history_combo.currentData()
+        if SH.valid(mode) and mode != self._shown_history_mode():
+            try:
+                SH.set_override(mode)
+            except OSError as exc:  # (a full disk: not saved)
+                log.warning("Shell history choice not saved: %s", exc)
+
+    def _show_history(self, session) -> None:
+        mode = getattr(session, "history_mode", None)
+        if not SH.valid(mode):
+            return
+        label = tr(SH.LABELS[mode])
+        shown = tr("History: {mode}").format(mode=label)
+        self._status_label.setText(self._status_label.text() + "  ·  " + shown)
+        self._status_label.setToolTip(tr("Shell history: {mode} – {meaning}").format(
+            mode=label, meaning=tr(SH.TIPS[mode])))
 
     def _start_session(self) -> None:
         key = self._current_key()
@@ -1607,6 +1887,7 @@ class TerminalDock(QDockWidget):
                 tab.session = SSHTerminalSession(
                     transport, initial_dir=tab.remote_dir, rows=rows, cols=cols
                 )
+                tab.session.history_mode = self._remote_history_mode(key)
                 tab.session.start()
                 self._status_label.setText(tr("Connected: {name}").format(name=key))
             except Exception as e:
@@ -1616,6 +1897,7 @@ class TerminalDock(QDockWidget):
         else:
             # Local shell
             session = LocalTerminalSession(cwd=tab.cwd)
+            session.history_mode = self.history_mode(remote=False)
             try:
                 session.start()
                 session.resize(*self._terminal.grid_size())
@@ -1638,6 +1920,7 @@ class TerminalDock(QDockWidget):
         self._btn_stop.setEnabled(True)
         self._read_timer.start()
         self._terminal.setFocus()
+        self._show_history(tab.session)
 
     def _stop_session(self) -> None:
         key = self._current_key()
@@ -1782,8 +2065,13 @@ class TerminalDock(QDockWidget):
         Returns the new entry's label, or None (with the reason in the
         status line) when the folder no longer exists.
         """
+        from core.terminal_here import local_folder_state
+
         folder = os.path.abspath(directory)
-        if not os.path.isdir(folder):
+        # (asked on a worker, briefly: a folder on a hung mount froze the
+        # window here - P2-M2; one that does not answer in time is left to
+        # the shell, which starts at home with a line when it cannot enter it)
+        if local_folder_state(folder) is False:
             self._status_label.setText(tr("{folder} is no longer a folder").format(folder=folder))
             log.warning("Terminal dock: %s is no longer a folder", folder)
             return None
@@ -1795,9 +2083,16 @@ class TerminalDock(QDockWidget):
     def open_ssh_shell_at(self, name: str, transport, directory: str) -> str | None:
         """Open a fresh shell on *transport* (SSH session *name*) and cd to
         *directory*. Returns the label, or None when the folder name holds
-        a control character that cannot be sent to a remote tty."""
+        a control character that cannot be sent to a remote tty - or when
+        there is no *transport* (a link that went down): an entry without
+        one is a local shell, and what was meant for the server ran here."""
         from core.terminal_here import remote_cd_command
 
+        if transport is None:
+            self._status_label.setText(
+                tr("The SSH connection of this pane is not active; reconnect first."))
+            log.warning("Terminal dock: no transport for the SSH shell on %s", name)
+            return None
         try:
             remote_cd_command(directory)
         except ValueError as exc:

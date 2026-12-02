@@ -238,7 +238,9 @@ def test_happy_a_hex_save_refreshes_the_pane(window, folder):
         refresh.reset_mock()
         hex_window._hex_widget.setFocus()
         QTest.keyClicks(hex_window._hex_widget, "41")
-        hex_window._save_file()
+        from tests.bg_wait import saved
+
+        saved(hex_window)  # (checked and written in the background)
     assert (folder / "blob.bin").read_bytes()[:1] == b"\x41"
     refresh.assert_called()
 
@@ -320,6 +322,9 @@ def test_happy_checksum_and_elevated_viewers_are_non_modal(window, folder):
         assert _drain_checksum(pane)  # it runs off the GUI thread (0.14.158)
     with mock.patch.object(E, "elevated_read", return_value=b"root:x:0:0\n"):
         pane._open_as_root(str(folder / "notes.txt"))
+        from tests.bg_wait import wait_background
+
+        assert wait_background()  # (pkexec is waited for in the background)
     kinds = {type(w) for w in _all_independent() if w.isVisible()}
     assert {ChecksumDialog, ElevatedViewerDialog} <= kinds
     assert QApplication.activeModalWidget() is None
@@ -361,7 +366,9 @@ def test_happy_the_text_dialog_of_a_pane_without_main_window_is_non_modal(folder
                 time.sleep(0.01)
             assert dialog.loaded
             dialog._editor.setPlainText("changed\n")
-            dialog._save_file()
+            from tests.bg_wait import saved
+
+            saved(dialog)  # (checked and written in the background)
         assert (folder / "notes.txt").read_text() == "changed\n"
         refresh.assert_called()
         dialog.close()
@@ -374,7 +381,8 @@ def test_happy_report_text_windows_are_non_modal(window):
     from core.profiles import ConnectionProfile
 
     report = window._show_text_dialog("Diagnostics", "all good")
-    with mock.patch.object(window._profile_manager, "all_profiles",
+    # (the list is peeked: View All Profiles reads no secret - review 4, N4-M2)
+    with mock.patch.object(window, "_peek_all_profiles",
                            return_value=[ConnectionProfile(name="srv", host="h")]):
         window._view_all_profiles()
     shown = [w for w in _all_independent() if w.isVisible()]
@@ -431,8 +439,10 @@ def test_sad_an_image_that_cannot_be_decoded_opens_no_window(window, folder):
     pane.navigate(str(folder))
     from ui.image_viewer import ImageViewerDialog
 
-    with mock.patch("ui.image_viewer.QMessageBox.warning"):
+    with mock.patch("ui.image_viewer.QMessageBox.warning") as warning:
         pane._open_image_viewer(str(folder / "broken.png"))
+        # (decoded in the background: the failure is said when it is known)
+        assert wait_until(lambda: warning.called)
     pump()
     assert not [w for w in _all_independent()
                 if isinstance(w, ImageViewerDialog) and w.isVisible()]

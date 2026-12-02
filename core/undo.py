@@ -462,6 +462,20 @@ def plan_undo(event: dict) -> UndoPlan:
         operation=operation_name(operation)))
 
 
+def prepare_transfer_back(plan: UndoPlan, backend, source_backend) -> None:
+    """The server's part of a cross-backend undo before its transfer is
+    queued - on a worker (the caller's): the move's destination checked,
+    the source's folder made again, and an entry back at the source
+    refused (the transfer would replace it). Then ``apply_undo(...,
+    prepared=True)`` only queues the transfer."""
+    _refuse_replaced(plan, backend)
+    _recreate_parent(source_backend, plan.source)
+    if source_backend.exists(plan.source):
+        raise OSError(
+            f"{plan.source} exists again — undo would overwrite it. Move or rename it first."
+        )
+
+
 def apply_undo(
     plan: UndoPlan,
     backend,
@@ -469,6 +483,7 @@ def apply_undo(
     source_backend=None,
     transfer=None,
     trash_module=None,
+    prepared: bool = False,
 ) -> str:
     """Carry out ``plan``. Returns where the entry now lives.
 
@@ -513,8 +528,9 @@ def apply_undo(
                 "undoing a cross-backend move needs the source backend and a "
                 "transfer callable; the journal records only the destination host"
             )
-        _refuse_replaced(plan, backend)
-        _recreate_parent(source_backend, plan.source)
+        if not prepared:  # (else done on the caller's worker: prepare_transfer_back)
+            _refuse_replaced(plan, backend)
+            _recreate_parent(source_backend, plan.source)
         result = transfer(
             src_backend=backend,
             src_path=plan.dest,

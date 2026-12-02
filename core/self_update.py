@@ -11,7 +11,10 @@ Which file (:func:`detect_install`):
 
 =================  ==========================================================
 Python install     pip or a source checkout: never replaced, the answer is
-                   ``pip install -U axross``
+                   ``pip install -U axross``; installed by a distribution
+                   package (/etc/axross/no-update-check exists): never replaced,
+                   the package manager updates it, and the check at start
+                   stays off (:data:`DISTRIBUTION_MARKER`)
 axross-full        Linux x86-64 one-file binary (asset ``axross-full``), macOS
                    arm64 (``axross-full-macos-arm64``, from 0.15.179), Windows
                    x64 (``axross-full-windows-x64.exe``, from 0.15.179)
@@ -248,6 +251,9 @@ class Install:
     machine: str = ""
     #: the binary runs from inside axross.app (the macOS disk image)
     app_bundle: bool = False
+    #: a Python install that a distribution package put there (DISTRIBUTION_MARKER exists):
+    #: the package manager updates it, never axross
+    distribution: bool = False
 
     @property
     def can_download(self) -> bool:
@@ -265,6 +271,9 @@ class Install:
     def why_not(self) -> str:
         """Why the update cannot replace this axross ("" when it can)."""
         if not self.frozen:
+            if self.distribution:
+                return ("This axross was installed by your distribution's package manager; "
+                        "it brings the new version (apt, dnf, ...), axross does not replace itself.")
             return ("This axross runs from a Python installation (pip or a source checkout); "
                     f"update it with: {PIP_HINT}")
         if not self.flavor:
@@ -366,7 +375,7 @@ def _variant_of(bundle_dir) -> str:
 
 
 def detect_install(*, frozen=None, executable=None, bundle_dir=_UNSET, platform=None,
-                   machine=None, environ=None) -> Install:
+                   machine=None, environ=None, marker=None) -> Install:
     """This process's :class:`Install` (every argument is for tests). A
     binary inside an AppImage (:func:`appimage_of`) is the AppImage file:
     that is what an update replaces, with the AppImage asset of its flavour
@@ -375,7 +384,8 @@ def detect_install(*, frozen=None, executable=None, bundle_dir=_UNSET, platform=
     platform = platform or sys.platform
     machine = (machine or _platform.machine() or "").lower()
     if not frozen:
-        return Install(False, platform=platform, machine=machine)
+        return Install(False, platform=platform, machine=machine,
+                       distribution=packaged_by_distribution(marker))
     exe = Path(os.path.realpath(executable or sys.executable))
     if bundle_dir is _UNSET:
         bundle_dir = getattr(sys, "_MEIPASS", None)
@@ -1425,11 +1435,30 @@ def record_check(text: str, when: float | None = None) -> None:
     })
 
 
-def start_check_allowed(environ=None) -> tuple[bool, str]:
+#: A distribution package (deb, rpm, pacman, ...) installs this empty file: the package manager
+#: updates axross, so the start check against GitHub stays off (Check Now still works).
+DISTRIBUTION_MARKER = "/etc/axross/no-update-check"
+
+
+def packaged_by_distribution(marker: str | None = None) -> bool:
+    """True when a distribution package installed axross (its marker file exists). Not on
+    Windows: there /etc/... is C:\\etc\\..., a folder any local user may create - it switched
+    the update check off for everybody's pip install."""
+    if marker is None and sys.platform == "win32":
+        return False
+    try:
+        return os.path.exists(DISTRIBUTION_MARKER if marker is None else marker)
+    except (OSError, ValueError):
+        return False
+
+
+def start_check_allowed(environ=None, marker: str | None = None) -> tuple[bool, str]:
     """Whether the check at start may run, and why not."""
     environ = os.environ if environ is None else environ
     if (environ.get(NO_CHECK_ENV) or "").strip().lower() in _TRUTHY:
         return False, f"{NO_CHECK_ENV} is set"
+    if not getattr(sys, "frozen", False) and packaged_by_distribution(marker):   # (a bundle is not the package's)
+        return False, f"installed by a distribution package ({DISTRIBUTION_MARKER if marker is None else marker})"
     if not check_at_start():
         return False, "switched off in Settings > Updates"
     from core.security_mode import is_paranoid

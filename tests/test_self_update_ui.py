@@ -620,11 +620,19 @@ def test_sad_a_remote_image_is_never_fetched(counter):
 def test_sad_load_resource_returns_nothing(url):
     from ui.update_ui import ReleaseNotesView
 
+    from PyQt6.QtGui import QImage
+
     view = ReleaseNotesView()
     for kind in (QTextDocument.ResourceType.ImageResource,
                  QTextDocument.ResourceType.StyleSheetResource,
                  QTextDocument.ResourceType.HtmlResource):
-        assert view.loadResource(kind.value, QUrl(url)) is None
+        # A blank, never None: for None Qt read the file itself (review 0.15.186, C1).
+        for answer in (view.loadResource(kind.value, QUrl(url)),
+                       view.document().resource(kind.value, QUrl(url))):
+            if isinstance(answer, QImage):
+                assert answer.width() == 1 and answer.height() == 1
+            else:
+                assert bytes(answer).strip() == b""
 
 
 def test_sad_raw_html_is_shown_as_text_not_run(counter):

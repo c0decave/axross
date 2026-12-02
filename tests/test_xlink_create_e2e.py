@@ -40,6 +40,7 @@ from PyQt6.QtWidgets import (  # noqa: E402
 
 from core import xlink as XL  # noqa: E402
 from core.local_fs import LocalFS  # noqa: E402
+from tests.bg_wait import wait_background  # noqa: E402
 from tests.menu_walk import all_actions  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -201,6 +202,7 @@ def test_sad_an_existing_link_is_not_replaced_without_a_question(pane, folder):
     before = (folder / "jump.axlink").read_bytes()
     with mock.patch("ui.file_pane.QMessageBox.warning") as warning:
         run_dialog(pane, type_and_ok("jump", "s3://new/target"))
+        wait_background()  # (the check and the write run in the background: N5-H1)
     warning.assert_called_once()
     assert "already exists" in warning.call_args.args[2]
     assert (folder / "jump.axlink").read_bytes() == before
@@ -214,6 +216,7 @@ def test_sad_a_failed_write_is_reported_and_leaves_no_file(pane, folder):
         mock.patch("ui.file_pane.QMessageBox.critical") as critical,
     ):
         run_dialog(pane, type_and_ok("jump", "sftp://h/x"))
+        wait_background()  # (the check and the write run in the background: N5-H1)
     critical.assert_called_once()
     assert "Permission denied" in critical.call_args.args[2]
     assert not list(folder.glob("jump*"))

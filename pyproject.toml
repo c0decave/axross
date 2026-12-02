@@ -1,4 +1,10 @@
 [build-system]
+# setuptools 84.1.0 and wheel 0.46.2 clear the advisories known for older
+# releases (wheel: CVE-2026-24049); the releases are built with the
+# hash-locked tools of build/requirements-dist-tools.txt. A Linux
+# distribution builds against its own, older tools: the distro-native patch
+# of c0decave/axross-packaging (upstream-patches/axross-0003) lowers these
+# floors for its packages only.
 requires = ["setuptools>=84.1.0", "wheel>=0.46.2"]
 build-backend = "setuptools.build_meta"
 
@@ -44,14 +50,24 @@ classifiers = [
 # resolver that X is acceptable, so any advisory fixed after X stays
 # reachable for anyone with a pinned lockfile, an old index mirror, or a
 # co-dependency that drags the resolution downwards. Every floor below
-# is at or above the highest known fix for that distribution.
+# that a known advisory concerns is the first release free of it - the
+# table core/dep_floors.py ADVISORY_FLOORS, which tests/test_dep_floors.py
+# holds equal to these floors and to the one-file builds' lock input.
 # Verify with: python -m security.dep_floor_audit
+# Linux distributions package axross against their own, older libraries and
+# backport the security fixes into the versions they ship (Debian's
+# python3-pil 11.1.0-5+deb13u3 is not Pillow 11.1.0): the distro-native
+# patch of c0decave/axross-packaging (upstream-patches/axross-0003) lowers
+# the floors for those packages only, never for what pip installs.
 dependencies = [
-    # <6.12: PyQt6 6.12's wheels carry no QtPdf any more (the PDF viewer);
-    # Riverbank ships it as the separate PyQt6-Pdf, first released on
-    # 2026-11-02. The cap goes once the bundle lock moves to 6.12 together
-    # with PyQt6-Pdf.
-    "PyQt6>=6.6,<6.12",
+    # No upper bound: PyQt6 6.12's wheels carry no QtPdf (the PDF viewer);
+    # Riverbank ships it as the separate PyQt6-Pdf. The PDF viewer is
+    # optional - without QtPdf the file gets the generic viewer and the
+    # message names PyQt6-Pdf (core/media_load.py). The one-file builds
+    # stay below 6.12 (build/requirements-bundle.in) until their lock moves
+    # to 6.12 together with PyQt6-Pdf. 6.6 is the oldest release that has
+    # everything axross uses of Qt; Debian 13 ships 6.9, Fedora 6.11.
+    "PyQt6>=6.6",
     "paramiko>=5.0,<6.0",
     "PySocks>=1.7",
     "keyring>=25.0",
@@ -94,6 +110,8 @@ winrm = ["pywinrm>=0.4"]
 wmi = ["impacket>=0.11"]
 exchange = ["exchangelib>=5.0"]
 adb = ["adb-shell[usb]>=0.4"]
+# py7zr: the 7z code needs 1.0 (FileInfo.is_symlink; core/archive.py names an older one and turns 7z off);
+# 1.1.3 is the first release free of 8 advisories. Debian 13 has 0.22, Fedora none.
 archive = ["py7zr>=1.1.3", "rarfile>=4.0", "backports.zstd>=1.0; python_version < '3.14'"]
 tftp = ["tftpy>=0.8"]
 postgres = ["psycopg[binary]>=3.1"]
@@ -102,9 +120,12 @@ redis = ["redis>=5.0"]
 # (GHSA-98qm-wvgf-w4cf); axross decodes what a server sends.
 mongo = ["pymongo>=4.18.3"]
 # urllib3: core/proxy.py builds the proxied pool manager dulwich talks through.
+# dulwich 1.2.9: no endless loop on a crafted pack (a clone of an untrusted
+# repository); urllib3 2.8.0: the decompression and chunk advisories.
 git = ["dulwich>=1.2.9", "urllib3>=2.8.0"]
-# 2.9.0: no CPU exhaustion on a crafted compressed name (GHSA-45c3-73f7-pv4m).
-dns = ["dnspython>=2.9.0"]
+# 2.9.0: no CPU exhaustion on a crafted compressed name (GHSA-45c3-73f7-pv4m);
+# 2.9.2 fixes GHSA-vvf4-9x63-8xvv, which 2.9.0 still has.
+dns = ["dnspython>=2.9.2"]
 magic = ["puremagic>=1.20"]
 encoding = ["chardet>=5.2"]
 snmp = ["pysnmp>=6.2"]
@@ -115,12 +136,14 @@ mac = ["manuf>=1.1"]
 # the operating system while axross uses it.
 bluetooth-raw = ["bumble>=0.0.236"]
 whois = ["ipwhois>=1.3"]
-ntp = ["ntplib>=0.4"]
+ntp = ["ntplib>=0.3.3"]
 # Removing PDF metadata (Info dictionary + XMP, full rewrite). Reading works
 # without it through QtPdf. Not mutagen: GPL-2.0+ would bind the binary.
 # 6.21.4 fixes the parser advisories of 6.21.2 and 6.21.3
 # (GHSA-5849-834g-hvw5, GHSA-mfr5-77xh-9j7h, GHSA-cggf-277g-3q54 and four
-# fixed in 6.21.3); axross opens untrusted PDFs with it.
+# fixed in 6.21.3); axross opens untrusted PDFs with it. (A distribution's
+# older pypdf: 5.0 is the first release whose writer can drop the Info
+# dictionary, core.metadata_formats names an older one.)
 metadata = ["pypdf>=6.21.4"]
 # File analysis (Analysis dock), an opt-in extra: not part of "all".
 sift = ["sift-summarizer>=0.1.86"]
@@ -155,14 +178,14 @@ all = [
     "pymongo>=4.18.3",
     "dulwich>=1.2.9",
     "urllib3>=2.8.0",
-    "dnspython>=2.9.0",
+    "dnspython>=2.9.2",
     "puremagic>=1.20",
     "chardet>=5.2",
     "pysnmp>=6.2",
     "ldap3>=2.9",
     "manuf>=1.1",
     "ipwhois>=1.3",
-    "ntplib>=0.4",
+    "ntplib>=0.3.3",
     "pypdf>=6.21.4",
 ]
 
@@ -175,6 +198,7 @@ py-modules = ["main"]
 packages = [
     "axross",
     "core",
+    "core.arcade",
     "security",
     "ui",
     "models",

@@ -506,9 +506,11 @@ class RemoteWithoutSessionTest(_Window):
         bm = self.remote_bookmark()
         with (
             mock.patch.object(self.win._profile_manager, "get", return_value=self.profile()),
+            mock.patch.object(self.win._profile_manager, "peek", return_value=self.profile()),
             mock.patch.object(self.win, "_quick_connect_profile") as connect,
         ):
             self.transfer_drop(self.left, [self.a / "f.txt"], bm)
+            self.settle()  # (the profile's secrets are read on a worker first)
         self.assertEqual(connect.call_count, 1)
         self.assertEqual(connect.call_args.args[0].name, "far")
         post_connect = connect.call_args.kwargs["post_connect"]
@@ -535,6 +537,7 @@ class RemoteWithoutSessionTest(_Window):
         bm = self.remote_bookmark()
         with (
             mock.patch.object(self.win._profile_manager, "get", return_value=None),
+            mock.patch.object(self.win._profile_manager, "peek", return_value=None),
             mock.patch.object(self.win, "_quick_connect_profile") as connect,
         ):
             self.transfer_drop(self.left, [self.a / "f.txt"], bm)
@@ -550,9 +553,11 @@ class RemoteWithoutSessionTest(_Window):
         other.navigate(str(self.a))
         with (
             mock.patch.object(self.win._profile_manager, "get", return_value=self.profile()),
+            mock.patch.object(self.win._profile_manager, "peek", return_value=self.profile()),
             mock.patch.object(self.win, "_quick_connect_profile") as connect,
         ):
             self.transfer_drop(other, [self.a / "f.txt"], bm)
+            self.settle()
         self.win._close_pane(other)
         session = RamFsSession("far")
         session.mkdir("/drop")
@@ -569,9 +574,11 @@ class RemoteWithoutSessionTest(_Window):
         bm = self.remote_bookmark()
         with (
             mock.patch.object(self.win._profile_manager, "get", return_value=self.profile()),
+            mock.patch.object(self.win._profile_manager, "peek", return_value=self.profile()),
             mock.patch.object(self.win, "_quick_connect_profile") as connect,
         ):
             self.transfer_drop(self.left, [self.a / "f.txt"], bm)
+            self.settle()
         session = RamFsSession("elsewhere")
         session.mkdir("/drop")
         pane = self.ram_pane("elsewhere", profile_name="far", backend=session)

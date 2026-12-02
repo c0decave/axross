@@ -7,7 +7,7 @@ import math
 EXTENSION = {
     "name": "Entropy Heatmap",
     "version": "1.0",
-    "description": "Right-click a file: its entropy per 4 KiB block as a colour strip - "
+    "description": "Right-click a file: its entropy per 4 KiB block as a colour strip – "
     "compressed or encrypted regions glow red, text and padding stay blue.",
     "author": "axross",
 }

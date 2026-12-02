@@ -94,6 +94,10 @@ def test_sad_the_start_notice_names_the_extension_as_written():
         assert DESCRIPTION in text
         assert "was not loaded" in text
     finally:
+        # (answered here: a box left up failed the test at teardown, conftest's
+        # _no_message_box_left)
+        for box in window.findChildren(QMessageBox):
+            box.done(0)
         window.deleteLater()
 
 

@@ -404,7 +404,10 @@ def test_sad_no_resource_is_loaded_and_raw_html_is_text(book):
     plain = book.view.toPlainText()
     assert "<b>bold</b>" in plain and "<img" in plain
     assert "https://example.org/logo.png" in book.view.refused_resources
-    assert book.view.loadResource(2, QUrl("file:///etc/hostname")) is None
+    # a blank 1x1 image, never None: for None Qt read the file itself (review 0.15.186, C1)
+    answer = book.view.document().resource(2, QUrl("file:///etc/hostname"))
+    assert answer.width() == 1 and answer.height() == 1
+    assert book.view.loadResource(2, QUrl("file:///etc/hostname")).width() == 1
 
 
 def test_edge_return_in_the_find_field_does_not_close_the_handbook(book):

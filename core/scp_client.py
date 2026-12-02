@@ -55,7 +55,9 @@ from core.ssh_client import (
     drain_exec_channel,
     dropped_connection,
     host_key_aliases,
+    known_key_types,
     load_known_hosts,
+    prefer_host_key_algorithms,
     transport_answers,
     transport_suspect,
 )
@@ -590,6 +592,13 @@ class SCPSession(SessionLifecycle):
 
             from core import ssh_client
 
+            recorded = known_key_types(self._known_hosts, self._host_key_aliases())
+
+            def transport_factory(*args, **kwargs):
+                transport = _HostKeyOrderTransport(*args, **kwargs)
+                transport.recorded_key_types = recorded
+                return transport
+
             self._client.connect(
                 # The name the host keys are looked up by (the socket is
                 # open already): lower case, as OpenSSH (host_key_aliases).
@@ -598,6 +607,7 @@ class SCPSession(SessionLifecycle):
                 # Without it SSHClient waited for a stalled key exchange
                 # for ever (SFTP: the same limit).
                 timeout=ssh_client.SSH_HANDSHAKE_TIMEOUT,
+                transport_factory=transport_factory,
                 **auth_kw,
             )
 
@@ -1411,6 +1421,19 @@ class SCPSession(SessionLifecycle):
             total, used, free = _parse_df(output)
             return (total * 1024, used * 1024, free * 1024)
         return (0, 0, 0)
+
+
+class _HostKeyOrderTransport(paramiko.Transport):
+    """The Transport SCP's SSHClient connects over: just before the key
+    exchange - after SSHClient has put the recorded key's type first, SHA-1
+    "ssh-rsa" for an RSA key with paramiko 3 - the host key algorithms are
+    ordered as for SFTP (core.ssh_client.prefer_host_key_algorithms)."""
+
+    recorded_key_types: tuple[str, ...] = ()
+
+    def start_client(self, *args, **kwargs):
+        prefer_host_key_algorithms(self, self.recorded_key_types)
+        return super().start_client(*args, **kwargs)
 
 
 # ---------------------------------------------------------------------------

@@ -121,7 +121,9 @@ def test_sad_a_huge_long_name_header_is_not_read_whole(tmp_path, monkeypatch):
     path = tmp_path / "longname.tar.gz"
     head = _header("././@LongLink", 64 * 2**20, kind=tarfile.GNUTYPE_LONGNAME)
     path.write_bytes(gzip.compress(head + b"\0" * (64 * 2**20), 1))
-    with pytest.raises(AR.UnsafeArchive):
+    # (newer CPython - 3.13.1x, 3.14, 3.15 - refuses such a header in tarfile itself, with a ReadError: either
+    # way nothing is read whole)
+    with pytest.raises((AR.UnsafeArchive, tarfile.ReadError)):
         AR.list_archive(str(path))
     assert max(reads) <= AR.MAX_TAR_READ
 

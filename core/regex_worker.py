@@ -196,6 +196,17 @@ def _kill_with_parent_windows(proc: subprocess.Popen) -> None:
         log.warning("regex worker %s: no kill-on-exit job object: %s", proc.pid, exc)
 
 
+def spawn(argv: list[str], **kwargs) -> subprocess.Popen:
+    """``subprocess.Popen(argv, **kwargs)`` from axross's long-lived launcher
+    thread (core.process_launcher): PR_SET_PDEATHSIG fires when the *thread*
+    that forked the child ends, not the process, so a matcher made on a
+    short-lived worker thread died with it ("the regex worker is gone", the
+    Logcat search every second time)."""
+    from core.process_launcher import popen
+
+    return popen(argv, **kwargs)
+
+
 def _child_main() -> int:
     """The frozen build's ``--regex-worker`` entry point."""
     exec(compile(_CHILD_SOURCE, "<regex-worker>", "exec"), {"__name__": "__regex_worker__"})
@@ -204,6 +215,9 @@ def _child_main() -> int:
 
 class RegexMatcher:
     """One compiled pattern in one child process; use as a context manager.
+    Any thread may use it, one at a time (the child is started by the
+    launcher thread, :func:`spawn`, so it outlives the thread that made the
+    matcher).
 
     :meth:`matching_lines` returns the 1-based numbers of the lines of a
     text that the pattern finds something in (``re.search``), at most
@@ -221,7 +235,7 @@ class RegexMatcher:
         self._seconds = float(seconds_per_text)
         self._is_cancelled = is_cancelled or (lambda: False)
         self._replies: queue.Queue = queue.Queue()
-        self._proc = subprocess.Popen(
+        self._proc = spawn(
             worker_argv(self._seconds),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

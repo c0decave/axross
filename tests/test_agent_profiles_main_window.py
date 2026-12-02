@@ -46,8 +46,12 @@ def win(tmp_path, monkeypatch):
 
 
 def _tools(window):
-    return next(a.menu() for a in window.menuBar().actions()
-                if a.menu() is not None and a.text().replace("&", "") == "Tools")
+    """Tools ▸ Agent ▸, where the Agent's entries are since Tools has
+    submenus (UX audit of 2026-11-26)."""
+    tools = next(a.menu() for a in window.menuBar().actions()
+                 if a.menu() is not None and a.text().replace("&", "") == "Tools")
+    return next(a.menu() for a in tools.actions()
+                if a.menu() is not None and a.menu().objectName() == "axToolsAgentMenu")
 
 
 def _entry(menu, text):

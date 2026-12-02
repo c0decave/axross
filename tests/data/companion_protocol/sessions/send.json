@@ -1,0 +1,419 @@
+{
+  "name": "send",
+  "description": "An SMS to one recipient (with a client_ref): the answer, then sms.sent and sms.delivered, both naming the client_ref; sms.status from the send store (with the store's id and the time of acceptance); refusals by the check (too many recipients, a bad number) and by the phone (rate limit, not the default SMS app for a delete).",
+  "phone": {
+    "token": "5afa13f17c48638a818cf4fd0800db3d4ef51302933a4313d3eac1dbabd6f91f",
+    "hello": {
+      "revision": 2,
+      "app": "axross-android-companion",
+      "app_version": "0.1.3",
+      "app_version_code": 103,
+      "package": "io.github.c0decave.axross.companion",
+      "android": {
+        "sdk_int": 34,
+        "release": "14",
+        "manufacturer": "Google",
+        "model": "sdk_gphone64_x86_64"
+      },
+      "capabilities": [
+        "contacts",
+        "contacts.photo",
+        "threads",
+        "messages",
+        "messages.search",
+        "message.mark_read",
+        "message.delete",
+        "sms.send",
+        "sms.status",
+        "mms.parts",
+        "mms.part_data",
+        "subscribe",
+        "subscriptions",
+        "backup.export",
+        "backup.restore",
+        "sms.refs",
+        "backup.ack",
+        "sms.dropped"
+      ],
+      "limits": {
+        "max_frame": 16777216,
+        "max_request_json": 4194304,
+        "max_blob_in": 8388608,
+        "max_blobs_pending": 33554432,
+        "max_blob_out": 67108864,
+        "max_in_flight": 8,
+        "max_recipients": 10,
+        "max_text_chars": 5000,
+        "max_parts": 30,
+        "sends_per_minute": 20,
+        "sends_per_hour": 100,
+        "max_page": 500
+      },
+      "default_sms_app": false,
+      "permissions": {
+        "READ_SMS": true,
+        "SEND_SMS": true,
+        "RECEIVE_SMS": true,
+        "READ_CONTACTS": true,
+        "READ_PHONE_STATE": true,
+        "POST_NOTIFICATIONS": true
+      },
+      "sends": {
+        "store": "6feebacd6df89e21d7171200838883d5",
+        "keep_ms": 86400000,
+        "next_id": 1209435167,
+        "dropped_through": 0
+      }
+    },
+    "sends": {
+      "next_send_id": 1209435167
+    },
+    "answers": {
+      "sms.send": [
+        {
+          "result": {
+            "send_id": 1209435167,
+            "recipients": [
+              {
+                "index": 0,
+                "address": "+15555215554",
+                "parts": 1
+              }
+            ],
+            "client_ref": "6f1c2a4e-9b0d-4c7e-8a35-2d1f0e9b7c41",
+            "duplicate": false
+          },
+          "events": [
+            {
+              "event": "sms.sent",
+              "data": {
+                "send_id": 1209435167,
+                "index": 0,
+                "address": "+15555215554",
+                "client_ref": "6f1c2a4e-9b0d-4c7e-8a35-2d1f0e9b7c41"
+              }
+            },
+            {
+              "event": "sms.delivered",
+              "data": {
+                "send_id": 1209435167,
+                "index": 0,
+                "address": "+15555215554",
+                "status": "complete",
+                "client_ref": "6f1c2a4e-9b0d-4c7e-8a35-2d1f0e9b7c41"
+              }
+            }
+          ]
+        },
+        {
+          "error": {
+            "code": "rate_limited",
+            "message": "too many messages in the last minute",
+            "data": {
+              "retry_after_ms": 41000
+            }
+          }
+        }
+      ],
+      "message.delete": [
+        {
+          "error": {
+            "code": "not_default_sms_app",
+            "message": "only the default SMS app may delete messages",
+            "data": {
+              "default_sms_package": "com.google.android.apps.messaging"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "client": {
+        "id": 1,
+        "method": "hello",
+        "params": {
+          "protocols": [
+            2
+          ],
+          "client": "axross",
+          "client_version": "0.15.186",
+          "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee",
+          "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 1,
+        "ok": true,
+        "result": {
+          "protocol": 2,
+          "revision": 2,
+          "app": "axross-android-companion",
+          "app_version": "0.1.3",
+          "app_version_code": 103,
+          "package": "io.github.c0decave.axross.companion",
+          "android": {
+            "sdk_int": 34,
+            "release": "14",
+            "manufacturer": "Google",
+            "model": "sdk_gphone64_x86_64"
+          },
+          "capabilities": [
+            "contacts",
+            "contacts.photo",
+            "threads",
+            "messages",
+            "messages.search",
+            "message.mark_read",
+            "message.delete",
+            "sms.send",
+            "sms.status",
+            "mms.parts",
+            "mms.part_data",
+            "subscribe",
+            "subscriptions",
+            "backup.export",
+            "backup.restore",
+            "sms.refs",
+            "backup.ack",
+            "sms.dropped"
+          ],
+          "limits": {
+            "max_frame": 16777216,
+            "max_request_json": 4194304,
+            "max_blob_in": 8388608,
+            "max_blobs_pending": 33554432,
+            "max_blob_out": 67108864,
+            "max_in_flight": 8,
+            "max_recipients": 10,
+            "max_text_chars": 5000,
+            "max_parts": 30,
+            "sends_per_minute": 20,
+            "sends_per_hour": 100,
+            "max_page": 500
+          },
+          "default_sms_app": false,
+          "permissions": {
+            "READ_SMS": true,
+            "SEND_SMS": true,
+            "RECEIVE_SMS": true,
+            "READ_CONTACTS": true,
+            "READ_PHONE_STATE": true,
+            "POST_NOTIFICATIONS": true
+          },
+          "sends": {
+            "store": "6feebacd6df89e21d7171200838883d5",
+            "keep_ms": 86400000,
+            "next_id": 1209435167,
+            "dropped_through": 0
+          },
+          "auth": {
+            "companion_nonce": "*",
+            "proof": "*"
+          }
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 2,
+        "method": "auth",
+        "params": {
+          "proof": "*"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 2,
+        "ok": true,
+        "result": {}
+      }
+    },
+    {
+      "client": {
+        "id": 3,
+        "method": "sms.send",
+        "params": {
+          "recipients": [
+            "+1 555 521 5554"
+          ],
+          "text": "Hello from axross",
+          "sub_id": 1,
+          "delivery_report": true,
+          "client_ref": "6f1c2a4e-9b0d-4c7e-8a35-2d1f0e9b7c41"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 3,
+        "ok": true,
+        "result": "=phone"
+      }
+    },
+    {
+      "companion": {
+        "event": "sms.sent",
+        "data": {
+          "send_id": 1209435167,
+          "index": 0,
+          "address": "+15555215554",
+          "client_ref": "6f1c2a4e-9b0d-4c7e-8a35-2d1f0e9b7c41"
+        }
+      }
+    },
+    {
+      "companion": {
+        "event": "sms.delivered",
+        "data": {
+          "send_id": 1209435167,
+          "index": 0,
+          "address": "+15555215554",
+          "status": "complete",
+          "client_ref": "6f1c2a4e-9b0d-4c7e-8a35-2d1f0e9b7c41"
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 4,
+        "method": "sms.status",
+        "params": {
+          "send_id": 1209435167
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 4,
+        "ok": true,
+        "result": {
+          "send_id": 1209435167,
+          "recipients": [
+            {
+              "index": 0,
+              "address": "+15555215554",
+              "state": "delivered",
+              "reason": null
+            }
+          ],
+          "client_ref": "6f1c2a4e-9b0d-4c7e-8a35-2d1f0e9b7c41",
+          "store": "6feebacd6df89e21d7171200838883d5",
+          "accepted": "*"
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 5,
+        "method": "sms.send",
+        "params": {
+          "recipients": [
+            "+15550000000",
+            "+15550000001",
+            "+15550000002",
+            "+15550000003",
+            "+15550000004",
+            "+15550000005",
+            "+15550000006",
+            "+15550000007",
+            "+15550000008",
+            "+15550000009",
+            "+15550000010"
+          ],
+          "text": "Hi"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 5,
+        "ok": false,
+        "error": {
+          "code": "too_many_recipients",
+          "message": "*",
+          "data": {
+            "max": 10
+          }
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 6,
+        "method": "sms.send",
+        "params": {
+          "recipients": [
+            "Alice"
+          ],
+          "text": "Hi"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 6,
+        "ok": false,
+        "error": {
+          "code": "bad_request",
+          "message": "*",
+          "data": {
+            "field": "recipients"
+          }
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 7,
+        "method": "sms.send",
+        "params": {
+          "recipients": [
+            "+15555215554"
+          ],
+          "text": "again"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 7,
+        "ok": false,
+        "error": {
+          "code": "rate_limited",
+          "message": "*",
+          "data": {
+            "retry_after_ms": 41000
+          }
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 8,
+        "method": "message.delete",
+        "params": {
+          "kind": "sms",
+          "id": 123
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 8,
+        "ok": false,
+        "error": {
+          "code": "not_default_sms_app",
+          "message": "*",
+          "data": {
+            "default_sms_package": "com.google.android.apps.messaging"
+          }
+        }
+      }
+    }
+  ]
+}

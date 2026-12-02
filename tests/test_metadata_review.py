@@ -60,6 +60,15 @@ def _tree(root: Path) -> Path:
     return locked
 
 
+def _skip_when_root_reads(locked: Path) -> None:
+    """Skip when the mode-000 folder can be read anyway: root reads it (the
+    distro CI ran its tests as root in a container), so "could not be
+    read" cannot be made there."""
+    if os.access(locked, os.R_OK | os.X_OK):
+        pytest.skip("running as root: a mode-000 folder does not keep root out, so no "
+                    "unreadable folder can be made")
+
+
 def test_sad_a_folder_cleans_hidden_files_and_says_what_it_left(tmp_path):
     """Measured before: Remove Metadata on a folder with Include subfolders
     cleaned visible.jpg alone and said "Metadata removed from 1 file(s)" -
@@ -70,6 +79,7 @@ def test_sad_a_folder_cleans_hidden_files_and_says_what_it_left(tmp_path):
     root.mkdir()
     locked = _tree(root)
     try:
+        _skip_when_root_reads(locked)
         batch = MT.remove_folder(FS, str(root), recursive=True)
     finally:
         os.chmod(locked, 0o755)
@@ -115,6 +125,7 @@ def test_sad_the_dialog_does_not_report_a_folder_as_done_when_files_were_left(tm
     root.mkdir()
     locked = _tree(root)
     try:
+        _skip_when_root_reads(locked)
         dialog = MetadataDialog(FS, [(str(root), True)], action="remove", recursive=True)
         dialog.start()
         end = time.monotonic() + 30
@@ -225,7 +236,7 @@ def test_sad_pdf_xmp_on_images_and_forms_is_listed_and_removed(tmp_path):
     """Measured before: XMP on an image or form XObject and a form's
     PieceInfo were neither listed nor removed - with nothing else in the
     file the result was "unchanged" and the file stayed as it was."""
-    pytest.importorskip("pypdf")
+    K.need_pypdf_cleaning()
     path = tmp_path / "x.pdf"
     path.write_bytes(_xobject_pdf())
     report = MT.read_metadata(FS, str(path))
@@ -261,7 +272,7 @@ def test_sad_an_earlier_pdf_revision_is_listed_and_dropped(tmp_path):
     """Measured before: a PDF whose author is left only in an earlier
     revision (an incremental save that "removed" it) read as empty and was
     left "unchanged" - the author still in the file."""
-    pytest.importorskip("pypdf")
+    K.need_pypdf_cleaning()
     path = tmp_path / "old.pdf"
     path.write_bytes(_two_revisions())
     assert MT.read_metadata(FS, str(path)).removable >= 1
@@ -273,7 +284,7 @@ def test_sad_an_earlier_pdf_revision_is_listed_and_dropped(tmp_path):
 
 
 def test_sad_an_object_nothing_uses_is_listed_and_dropped(tmp_path):
-    pytest.importorskip("pypdf")
+    K.need_pypdf_cleaning()
     path = tmp_path / "orphan.pdf"
     path.write_bytes(_pdf([
         b"<< /Type /Catalog /Pages 2 0 R >>",
@@ -288,7 +299,7 @@ def test_sad_an_object_nothing_uses_is_listed_and_dropped(tmp_path):
 
 
 def test_happy_a_clean_pdf_is_still_unchanged(tmp_path):
-    pytest.importorskip("pypdf")
+    K.need_pypdf_cleaning()
     path = tmp_path / "plain.pdf"
     path.write_bytes(_pdf([
         b"<< /Type /Catalog /Pages 2 0 R >>",

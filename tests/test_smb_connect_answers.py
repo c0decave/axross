@@ -28,12 +28,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 pytest.importorskip("impacket.smbserver")
 pytest.importorskip("smbclient")
 
-from fake_smbd import PASSWORD, SHARE, USER, FakeSmbd  # noqa: E402
+from fake_smbd import PASSWORD, SHARE, USER, FakeSmbd, no_session_reason  # noqa: E402
 
 from core.smb_client import SmbSession  # noqa: E402
 from core.user_errors import describe  # noqa: E402
 
 ODD = "a b #%&+ ü"
+needs_a_session = pytest.mark.skipif(bool(no_session_reason()), reason=no_session_reason())
 
 
 @pytest.fixture
@@ -52,6 +53,7 @@ def _open(server, **kw) -> SmbSession:
     return SmbSession(**args)
 
 
+@needs_a_session
 def test_happy_odd_names_go_there_and_back(smbd):
     server, root = smbd
     session = _open(server)
@@ -75,6 +77,7 @@ def test_sad_a_wrong_password_is_a_refused_login(smbd):
     assert "refused the login" in text and "0xc000006d" not in text.lower()
 
 
+@needs_a_session
 def test_sad_a_missing_share_is_named(smbd):
     server, _root = smbd
     with pytest.raises(FileNotFoundError) as info:
@@ -84,6 +87,7 @@ def test_sad_a_missing_share_is_named(smbd):
     assert "refresh the folder" not in text and "NtStatus" not in text
 
 
+@needs_a_session
 def test_sad_a_server_that_went_away_is_named_as_the_server(smbd):
     server, _root = smbd
     session = _open(server)

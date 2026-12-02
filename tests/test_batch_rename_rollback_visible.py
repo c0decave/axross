@@ -19,6 +19,8 @@ from models.file_item import FileItem
 from ui.batch_rename_dialog import BatchRenameDialog
 
 
+from tests.bg_wait import wait_background  # noqa: E402
+
 class _FailingRenameFS(LocalFS):
     """LocalFS whose rename into one chosen leaf name fails."""
 
@@ -76,6 +78,7 @@ def _run(qtbot, backend, tmp_path, items, find, replace, monkeypatch):
     dlg._find_edit.setText(find)
     dlg._replace_edit.setText(replace)
     dlg._apply()
+    wait_background()  # (it runs in the background since N5-H1)
     return warnings
 
 
@@ -99,6 +102,7 @@ def test_chain_failure_with_taken_rollback_name_lands_visible(qtbot, tmp_path, m
         staticmethod(lambda _parent, _title, text, *a, **k: warnings.append(text)),
     )
     dlg._apply()
+    wait_background()  # (it runs in the background since N5-H1)
 
     assert _hidden_leftovers(tmp_path) == []
     assert (tmp_path / "a2").read_text() == "a1"
@@ -139,6 +143,7 @@ def test_recovery_name_also_failing_reports_hidden_name(qtbot, tmp_path, monkeyp
     qtbot.addWidget(dlg)
     monkeypatch.setattr(dlg, "_compute_new_names", lambda: [("b1", "b2"), ("b2", "b3")])
     dlg._apply()
+    wait_background()  # (it runs in the background since N5-H1)
     leftovers = _hidden_leftovers(tmp_path)
     assert len(leftovers) == 1
     assert warnings and leftovers[0] in warnings[0]

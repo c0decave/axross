@@ -584,9 +584,7 @@ def _add_path_twins(tools: list) -> None:
 
 #: Shared wording of the tool definitions (tools/list): core.mcp_terms.
 from core.mcp_terms import CLASS_TEXT as _CLASS_TEXT  # noqa: E402
-from core.mcp_terms import IDEMPOTENT as _IDEMPOTENT  # noqa: E402
 from core.mcp_terms import SECRET_TAG as _SECRET_TAG  # noqa: E402
-from core.mcp_terms import WRITE_TAG as _WRITE_TAG  # noqa: E402
 from core.mcp_terms import levels_text as _levels_text  # noqa: E402
 
 _DEPTH_TEXT = _levels_text()
@@ -4637,9 +4635,9 @@ def _build_tools(
                         "Create a folder, with missing parents on the local disk.\n"
                         "Use when: a folder must exist before writing into it.\n"
                         "Instead: copy_tree and copy_path_to_backend make their destinations.\n"
-                        f"Behavior: only adds. A repeat succeeds locally. Remote backends "
+                        "Behavior: only adds. A repeat succeeds locally. Remote backends "
                         "create no parents, and an existing folder fails there with 'exists'. A file "
-                        f"at path fails.\n"
+                        "at path fails.\n"
                         "Returns: {ok: true}."
                     ),
                     schema={
@@ -4656,10 +4654,10 @@ def _build_tools(
                         "Permanently delete a file, symbolic link or folder.\n"
                         "Use when: something must go for good.\n"
                         "Instead: move_path to move it aside.\n"
-                        f"Behavior: destructive, irreversible (no trash). A repeat fails "
+                        "Behavior: destructive, irreversible (no trash). A repeat fails "
                         "with 'No such file'. A non-empty folder needs recursive=true; a failure "
                         "half-way leaves the rest. A symlink is removed, not its target. "
-                        f"\n"
+                        "\n"
                         "Returns: {ok: true}."
                     ),
                     schema={
@@ -4683,11 +4681,11 @@ def _build_tools(
                         "Use when: renaming, or moving on the same backend - folders too.\n"
                         "Instead: copy_file to keep the original; move_file_to_backend to another "
                         "backend.\n"
-                        f"Behavior: destructive for the old path. A repeat fails with "
+                        "Behavior: destructive for the old path. A repeat fails with "
                         "'target already exists'. Native rename (atomic locally); a backend without "
                         "one copies, then deletes the source, and takes the copy back if that "
                         "delete fails. dst's parent must exist; an existing dst is never replaced. "
-                        f"A symlink moves itself; secret files cannot be moved.\n"
+                        "A symlink moves itself; secret files cannot be moved.\n"
                         "Returns: {ok: true}."
                     ),
                     schema={
@@ -4736,7 +4734,7 @@ def _build_tools(
                         "backends, or for files or trees that take over 5 min (resumable=true).\n"
                         "Behavior: breadth-first; src's entries land in dst, folders are created. "
                         "Existing files are skipped unless overwrite=true (destructive). "
-                        f"A repeat with overwrite=true rewrites the same files. Locally mode and "
+                        "A repeat with overwrite=true rewrites the same files. Locally mode and "
                         "mtime are kept. Symlinked files are copied as plain files; symlinked "
                         "folders and secret files give error entries. A rerun finishes a "
                         "truncated or timed-out copy (copied files are skipped).\n"
@@ -5042,7 +5040,7 @@ def _build_tools(
                         "Save Python source as a named script, replacing one of that name.\n"
                         "Use when: creating or changing a script for run_script.\n"
                         "Instead: write_file for files under the MCP root.\n"
-                        f"Behavior: destructive for a script of that name. Atomic, "
+                        "Behavior: destructive for a script of that name. Atomic, "
                         "mode 0600, in the script folder. Over 1 MiB of UTF-8 fails. Runs "
                         "nothing.\n"
                         "Returns: {name, path, size (bytes)}."
@@ -5067,7 +5065,7 @@ def _build_tools(
                         "Delete one saved script permanently.\n"
                         "Use when: a script is no longer needed.\n"
                         "Instead: write_script to replace its source.\n"
-                        f"Behavior: destructive, no trash. A repeat succeeds with "
+                        "Behavior: destructive, no trash. A repeat succeeds with "
                         "deleted false. A bad name fails.\n"
                         "Returns: {name, deleted (false: there was no such script)}."
                     ),
@@ -5788,8 +5786,13 @@ _OUTPUT_SCHEMAS.update({
         "port": {"type": ["integer", "null"]}, "username": {"type": ["string", "null"]},
         "auth_type": {"type": ["string", "null"]},
         "store_password": {"type": ["boolean", "null"]}, "production": _BOOLEAN,
-        "open_as": {"type": ["string", "null"]}, "openable": _BOOLEAN, "reason": _STR},
-        "name", "protocol", "production", "open_as", "openable", "reason")}}, "profiles"),
+        "open_as": {"type": ["string", "null"]}, "openable": _BOOLEAN, "reason": _STR,
+        "needs_secret": {"type": ["boolean", "null"]},
+        "protocol_name": {"type": ["string", "null"]}},
+        "name", "protocol", "production", "open_as", "openable", "reason")},
+        "protocols": {"type": "array", "items": _object({
+            "protocol": _STR, "name": _STR, "credential": _STR, "default_port": _INT0,
+            "is_local": _BOOLEAN}, "protocol", "name")}}, "profiles"),
     "extensions_list": _object({
         "allowed": {"type": "boolean",
                     "description": "extensions may load (false in paranoid mode)"},

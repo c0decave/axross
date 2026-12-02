@@ -252,6 +252,7 @@ class _AzureFiles:
     not kept: only sizes matter here)."""
 
     def __init__(self) -> None:
+        pytest.importorskip("azure.core.exceptions")      # (the Azure SDK is not in every system)
         from azure.core.exceptions import ResourceNotFoundError
 
         self.missing = ResourceNotFoundError

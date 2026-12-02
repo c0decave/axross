@@ -55,7 +55,11 @@ _SHOW = textwrap.dedent("""
     api.widget.show()
     api.show(SimpleNamespace(backend=Files(), folder="/r",
                              items=[SimpleNamespace(name="notes.md", is_dir=False)]))
-    app.processEvents()
+    import time
+    end = time.monotonic() + 30
+    while api.widget.state == "drawing" and time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.01)
     print("SHOWN", api.widget.toPlainText().replace("\\n", " | "), flush=True)
 """)
 
@@ -81,8 +85,7 @@ def test_sad_an_image_that_is_a_fifo_does_not_hang_the_window(tmp_path):
 
 def test_edge_a_real_image_next_to_the_file_is_not_read_either(tmp_path):
     """No resource is read at all - not even one that would load fine."""
-    from PyQt6.QtCore import QUrl
-    from PyQt6.QtGui import QImage, QTextDocument
+    from PyQt6.QtGui import QImage
     from PyQt6.QtWidgets import QApplication
 
     import importlib.util
@@ -125,12 +128,19 @@ def test_edge_a_real_image_next_to_the_file_is_not_read_either(tmp_path):
     try:
         api.show(SimpleNamespace(backend=Files(), folder="/r",
                                  items=[SimpleNamespace(name="a.md", is_dir=False)]))
-        app.processEvents()
-        assert "text" in view.toPlainText()
-        loaded = view.document().resource(QTextDocument.ResourceType.ImageResource,
-                                          QUrl(str(png)))
-        # The document holds a blank stand-in, never the 4 x 4 red file.
-        size = loaded.size() if hasattr(loaded, "size") else None
-        assert size is None or (size.width(), size.height()) != (4, 4)
+        import time
+
+        end = time.monotonic() + 30
+        while view.state == "drawing" and time.monotonic() < end:
+            app.processEvents()
+            time.sleep(0.01)
+        assert view.state == "shown" and "text" in view.toPlainText()
+        # Drawn by a child that loads nothing: the picture asked for, a blank
+        # drawn - no red pixel of the 4 x 4 file.
+        assert str(png) in " ".join(view.asked)
+        image = view.picture()
+        assert not any(image.pixelColor(x, y).red() > 200 and image.pixelColor(x, y).green() < 60
+                       for x in range(0, min(image.width(), 200)) for y in range(min(image.height(), 60)))
     finally:
+        view.shutdown()
         view.close()

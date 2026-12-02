@@ -151,7 +151,7 @@ def test_sad_an_announced_huge_literal_is_refused_before_reading():
     with pytest.raises(IC.ImapAnswerTooLarge) as info:
         reader.read(99_999_999_999)
     assert info.value.errno == errno.EFBIG and "larger than 256 KiB" in str(info.value)
-    assert reader.state == "LOGOUT" and reader.file.closed
+    assert reader.state == "LOGOUT" and reader._axross_stream().closed
 
 
 def test_sad_a_literal_that_lies_about_its_size_still_counts():
@@ -238,6 +238,14 @@ def test_edge_a_line_is_counted_and_cut_at_what_is_left():
 
 def _reader(data: bytes) -> IC._IMAP4:
     imap = IC._IMAP4.__new__(IC._IMAP4)
-    imap.file = io.BufferedReader(io.BytesIO(data))
+    reader = io.BufferedReader(io.BytesIO(data))
+    # where imaplib keeps the reply stream: 3.15 `_imaplib_file`, 3.14 `_file` (`file` is a property there)
+    # and before that `file`
+    import imaplib
+    import inspect
+
+    shutdown = inspect.getsource(imaplib.IMAP4.shutdown)
+    name = "_imaplib_file" if "_imaplib_file" in shutdown else "_file" if "_file" in shutdown else "file"
+    setattr(imap, name, reader)
     imap.state = "SELECTED"
     return imap

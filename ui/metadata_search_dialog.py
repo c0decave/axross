@@ -8,7 +8,7 @@ two operations:
   mtime window via ``search_all``. Results are returned newest-first.
 * **Index Current Pane** — walk the active pane's current directory
   (recursively, depth- and entry-capped per ``core.metadata_index``)
-  so subsequent searches find what's there. Edit > Index Active Folder…
+  so subsequent searches find what's there. Search > Index Active Folder…
   opens this window and starts it. The index is one SQLite file,
   :func:`core.metadata_index.default_db_path` (shown in the window).
 
@@ -342,7 +342,7 @@ class MetadataSearchDialog(QDialog):
         return self._pane_source()
 
     def start_index_active(self) -> None:
-        """Index the active pane's folder (Edit > Index Active Folder…)."""
+        """Index the active pane's folder (Search > Index Active Folder…)."""
         self._do_index_active()
 
     def _do_index_active(self) -> None:

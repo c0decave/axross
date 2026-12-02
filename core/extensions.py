@@ -104,6 +104,27 @@ class ExtensionInfo:
     description: str = ""
     author: str = ""
     error: str = ""  # why it cannot be loaded; "" when it can
+    #: What its ``activate()`` registers, read from the source like the
+    #: manifest (never run): :class:`DeclaredTool` entries, in source order.
+    tools: tuple = ()
+
+
+@dataclass(frozen=True)
+class DeclaredTool:
+    """One ``api.add_menu_action`` / ``add_dock`` / ``add_context_action``
+    call of an extension's source with a literal label (``"IRC"`` or
+    ``tr("IRC")``): what the extension adds once it is switched on. The
+    menus list a switched-off extension by it (ui.extension_offers)."""
+
+    kind: str  # "menu", "dock" or "context"
+    label: str
+    icon: str = ""
+
+
+#: The API calls :class:`DeclaredTool` reads, and their kind.
+_TOOL_CALLS = {"add_menu_action": "menu", "add_dock": "dock", "add_context_action": "context"}
+#: At most this many tools are read from one source.
+MAX_DECLARED_TOOLS = 40
 
 
 def extensions_dir() -> Path:
@@ -226,7 +247,42 @@ def _read_manifest(path: Path, size: int) -> tuple[dict, str]:
     fields = {
         key: str(manifest.get(key, "") or "")[:MAX_FIELD_CHARS].strip() for key in _FIELDS
     }
+    fields["tools"] = _declared_tools(tree)
     return fields, ""
+
+
+def _literal_text(node) -> str:
+    """The text of a string literal, or of ``tr("...")`` / ``_tr("...")``
+    around one; "" for anything else (a label built at run time)."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+            and node.func.id in ("tr", "_tr") and len(node.args) == 1:
+        node = node.args[0]
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value.strip()[:MAX_FIELD_CHARS]
+    return ""
+
+
+def _declared_tools(tree) -> tuple:
+    """The :class:`DeclaredTool` calls of a parsed source in the order of
+    the file, each label once."""
+    calls = sorted(
+        (node for node in ast.walk(tree)
+         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+         and node.func.attr in _TOOL_CALLS and node.args),
+        key=lambda node: (node.lineno, node.col_offset))
+    found: list[DeclaredTool] = []
+    seen: set[tuple[str, str]] = set()
+    for node in calls:
+        label = _literal_text(node.args[0])
+        kind = _TOOL_CALLS[node.func.attr]
+        if not label or (kind, label) in seen:
+            continue
+        seen.add((kind, label))
+        icon = next((_literal_text(k.value) for k in node.keywords if k.arg == "icon"), "")
+        found.append(DeclaredTool(kind, label, icon))
+        if len(found) >= MAX_DECLARED_TOOLS:
+            break
+    return tuple(found)
 
 
 def discover(*, include_bundled: bool = True, ids: set[str] | None = None) -> list[ExtensionInfo]:
@@ -252,6 +308,7 @@ def discover(*, include_bundled: bool = True, ids: set[str] | None = None) -> li
                     description=fields.get("description", ""),
                     author=fields.get("author", ""),
                     error=error,
+                    tools=tuple(fields.get("tools", ())),
                 )
             )
     return found

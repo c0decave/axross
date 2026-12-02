@@ -31,6 +31,7 @@ confinement and audit helpers the file tools use - and return
 
 from __future__ import annotations
 
+import contextvars
 import io
 import logging
 import os
@@ -1546,7 +1547,7 @@ def _build_index(env: GroupEnv) -> list:
             "Use when: before search_index, or to refresh it.\n"
             "Instead: search_index to query; walk_tree for the live state.\n"
             "Behavior: writes index rows, never files; reads listings only. "
-            f"prune=true drops rows of files now gone. Linked folders are "
+            "prune=true drops rows of files now gone. Linked folders are "
             "not followed; folders deeper than 50 levels go to unreadable. A cancelled "
             "run keeps its rows.\n"
             "Returns: {path, backend_id, recursive, indexed, pruned, truncated "
@@ -1705,7 +1706,7 @@ def _build_packer(env: GroupEnv) -> list:
             "archive. Folders go in recursively, hidden files too, up to 200,000 "
             "entries, no size cap (extract_archive refuses over 10,000 members or "
             "1 GiB). Symlinks and secret files go to skipped. "
-            f"\n"
+            "\n"
             "Returns: {path, format, files, folders, bytes_in, bytes_out, skipped, "
             "encrypted}.",
             {
@@ -1936,7 +1937,7 @@ def _build_archive(env: GroupEnv) -> list:
             "'x-1', 'x-2' ...; a repeat makes a new folder. An encrypted "
             "archive needs password. Zip-slip, over 10,000 members or 1 GiB unpacked, "
             "or zip bombs are refused, leaving nothing. "
-            f"\n"
+            "\n"
             "Returns: {path (the new folder), files}, plus skipped_links and note (how "
             "many links were left out) when there were links.",
             {
@@ -2124,7 +2125,7 @@ def _build_crypto(env: GroupEnv) -> list:
             "Behavior: only adds ('a.txt.axenc' -> 'a.txt', taken: 'a (2).txt'; a name "
             "without .axenc gets '.decrypted'); each call adds a file. A "
             "wrong passphrase or tampered file fails, leaving nothing. At most 1 GiB; new "
-            f"local files are mode 0600.\n"
+            "local files are mode 0600.\n"
             "Returns: {path, size}.",
             {
                 "path": _path_prop(
@@ -2148,6 +2149,12 @@ def _build_crypto(env: GroupEnv) -> list:
 #: Profiles one MCP session (one HTTP session, or the stdio server) may have
 #: open at the same time; each holds a live connection.
 MAX_REMOTE_BACKENDS = 8
+#: Connect threads the whole process may run at once, given-up ones (a
+#: cancel, a timeout, a close, a dropped HTTP session) included until their
+#: thread really ends: a client that drops its session and starts a new one
+#: again and again never piles up connects (each session has its own
+#: MAX_REMOTE_BACKENDS, the threads of the sessions it dropped run on).
+MAX_RUNNING_CONNECTS = 32
 
 #: Protocols whose first sign-in is an interactive browser flow: Dropbox
 #: reads the code with input() (core/dropbox_client.py), Google Drive runs
@@ -2299,6 +2306,84 @@ def _tear_down(backend, bid: str) -> None:
                 log.debug("remote_close: %s of %s failed: %s", name, bid, exc)
 
 
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def _unreadable_name(name: str) -> bool:
+    """*name* holds a character that changes how it reads without being
+    seen: a control character, a format character (Unicode category Cf: a
+    bidi override or isolate, U+202E, U+2066-2069; a zero-width space or
+    joiner, U+200B-200D; a soft hyphen) or a line or paragraph separator.
+    "prod\u200b" lists as "prod", "evil\u202egnp.exe" as "evilexe.png"."""
+    import unicodedata
+
+    return bool(_CONTROL_RE.search(name)) or any(
+        unicodedata.category(c) in ("Cf", "Zl", "Zp") for c in name)
+
+
+def profile_key_problem(key: str, profile) -> str | None:
+    """Why the saved profile stored under *key* is not offered over MCP, or
+    None. A profile is named by its key alone - listed, opened and closed
+    by it: one whose name field says another name (a hand-edited file: two
+    rows could read alike and open each other's host) or whose key holds
+    control, bidi or zero-width characters (it would read as another
+    name) is left out."""
+    if not isinstance(key, str) or not key or _unreadable_name(key):
+        return "its name holds control, bidi or zero-width characters"
+    if getattr(profile, "name", None) != key:
+        return "its stored name differs from its name field"
+    return None
+
+
+class _Connecting:
+    """A slot held by a profile being connected; abandoned by a close, a
+    cancel or the call's timeout (its cancel event). Its connect runs on
+    (``running``) until it ends - a given-up one still counts toward the
+    limit until then, and a new open of the same profile joins it."""
+
+    def __init__(self, cancel: threading.Event | None = None) -> None:
+        self._abandoned = False
+        self._cancel = cancel
+        self.running = True
+        #: Its connect has decided (under the registry's lock) what becomes
+        #: of its connection - registered, or released because it was given
+        #: up. A new open no longer joins it then: it would only be told
+        #: "given up" for a connect nobody cancelled.
+        self.decided = False
+        #: What its connect registered, set with ``decided``: an open whose
+        #: cancel comes after it returns this - the connection is open and
+        #: registered, never "given up" (review N-L3).
+        self.result: tuple | None = None
+        self.done = threading.Event()
+        self.box: dict = {}
+
+    def abandon(self) -> None:
+        self._abandoned = True
+
+    def revive(self, cancel: threading.Event | None) -> None:
+        """Taken up again by a new open of its profile (under the lock)."""
+        self._abandoned = False
+        self._cancel = cancel
+
+    @property
+    def abandoned(self) -> bool:
+        return self._abandoned or bool(self._cancel is not None and self._cancel.is_set())
+
+
+#: Every connect thread of the process still running (its _Connecting
+#: slot), whatever its registry or scope - given-up ones too, until the
+#: thread ends: MAX_RUNNING_CONNECTS counts them. A dropped HTTP session
+#: forgets its scope's slots; this set does not.
+_RUNNING_CONNECTS: set = set()
+_RUNNING_LOCK = threading.Lock()
+
+
+def running_connects() -> int:
+    """Connect threads running in this process (tests, diagnostics)."""
+    with _RUNNING_LOCK:
+        return len(_RUNNING_CONNECTS)
+
+
 class RemoteRegistry:
     """Saved profiles opened over MCP, per session.
 
@@ -2320,6 +2405,16 @@ class RemoteRegistry:
     def __init__(self, gate: Callable[[Any], None] | None = None) -> None:
         self._lock = threading.Lock()
         self._scopes: dict[str, dict[str, OpenedBackend]] = {}
+        # Profiles being connected, per scope: each holds a slot from the
+        # moment open() starts (the limit counts them), and close() or a
+        # cancel can abandon it - its connection is then released the
+        # moment it is made, never left holding a slot.
+        self._connecting: dict[str, dict[str, _Connecting]] = {}
+        # Connects given up (a cancel, a timeout, a close) whose thread
+        # still runs, per scope: they count toward the limit until they
+        # end - a client that gives up and tries again never piles up
+        # connects - and an open of the same profile joins one.
+        self._lingering: dict[str, dict[str, _Connecting]] = {}
         self._attached: dict[str, OpenedBackend] = {}
         self._gate = gate
         self._manager = None
@@ -2401,26 +2496,177 @@ class RemoteRegistry:
                     "shown over MCP)"
                 )
 
-    def open(self, name: str) -> tuple[str, OpenedBackend, bool]:
+    def open(
+        self, name: str, cancel: threading.Event | None = None
+    ) -> tuple[str, OpenedBackend, bool]:
+        bid = f"profile:{name}"
+        scope = self._scope()
+        if _unreadable_name(name):
+            raise ValueError("a profile name with control, bidi or zero-width characters is "
+                             "not opened over MCP")
+        while True:
+            outcome = self._take_slot(name, bid, scope, cancel)
+            if outcome[0] == "wait":
+                # (a given-up connect of this profile is releasing what it
+                # opened: once it has, this open starts afresh)
+                self._wait_for(outcome[1], name, cancel)
+                continue
+            break
+        kind, slot = outcome
+        if kind == "open":
+            return slot
+        joined = kind == "join"
+        # The connect runs on a thread of its own; this call waits for it
+        # or for its cancel (a client's notifications/cancelled, the
+        # server's own time limit): given up, the call returns at once - it
+        # never lingers as a worker that "did not stop" - and a connection
+        # that comes later is released unseen.
+        if not joined:
+            context = contextvars.copy_context()
+
+            def run() -> None:
+                try:
+                    slot.box["ok"] = self._connect(name, bid, scope, slot)
+                except BaseException as exc:  # noqa: BLE001 - handed to the waiting call
+                    slot.box["err"] = exc
+                finally:
+                    self._ended(scope, bid, slot)
+
+            # (in the call's context: its session, its log fields)
+            try:
+                threading.Thread(
+                    target=context.run, args=(run,), name=f"mcp-connect-{name}"[:60], daemon=True
+                ).start()
+            except RuntimeError:  # "can't start new thread": the slot goes back
+                self._ended(scope, bid, slot)
+                raise OSError(f"cannot open profile {name!r}: no thread could be started for "
+                              "its connect; try again later") from None
+        while not slot.done.wait(0.05):
+            if slot.abandoned:
+                kept = self._give_up(scope, bid, slot)
+                if kept is not None:  # (registered before the cancel came)
+                    return kept
+                from core.mcp_server import CancelledError
+
+                raise CancelledError(
+                    f"opening profile {name!r} was given up; it counts toward the limit until "
+                    "its connect ends"
+                )
+        if "err" in slot.box:
+            raise slot.box["err"]
+        return slot.box["ok"]
+
+    def _take_slot(self, name: str, bid: str, scope: str, cancel):
+        """Under the lock: ("open", result) - the profile is open in this
+        scope already; ("join", slot) - a given-up connect of it still runs
+        and is taken up again; ("new", slot) - a slot for a connect of its
+        own, counted; ("wait", slot) - a given-up connect of it has decided
+        to release its connection and is still at it."""
+        slot = _Connecting(cancel)
+        with self._lock:
+            mine = self._scopes.get(scope, {})
+            if bid in mine:
+                return "open", (bid, mine[bid], True)
+            connecting = self._connecting.setdefault(scope, {})
+            if bid in connecting:
+                raise ValueError(
+                    f"profile {name!r} is being connected already; wait for it, or "
+                    "close_remote_profile it to give it up"
+                )
+            lingering = self._lingering.setdefault(scope, {})
+            earlier = lingering.get(bid)
+            if earlier is not None and earlier.running:
+                if earlier.decided:
+                    return "wait", earlier
+                # (a connect of this profile given up a moment ago still
+                # runs and has not decided yet: taken up again - no second
+                # connect)
+                del lingering[bid]
+                earlier.revive(cancel)  # (its thread is counted already)
+                connecting[bid] = earlier
+                return "join", earlier
+            if earlier is not None:
+                del lingering[bid]
+            # (the limit counts the open ones, those being connected and
+            # given-up connects still running, under the lock: ten opens at
+            # once give exactly the slots, and cancelled ones pile up none)
+            if len(mine) + len(connecting) + len(lingering) >= MAX_REMOTE_BACKENDS:
+                raise ValueError(
+                    f"at most {MAX_REMOTE_BACKENDS} profiles may be open or being connected at "
+                    "once (a connect given up counts until it ends); call close_remote_profile "
+                    "first"
+                )
+            with _RUNNING_LOCK:
+                if len(_RUNNING_CONNECTS) >= MAX_RUNNING_CONNECTS:
+                    raise ValueError(
+                        f"at most {MAX_RUNNING_CONNECTS} connects may run in this MCP server at "
+                        "once, given-up ones (also of sessions that ended) until they end; try "
+                        "again later"
+                    )
+                _RUNNING_CONNECTS.add(slot)
+            connecting[bid] = slot
+        return "new", slot
+
+    def _wait_for(self, earlier: "_Connecting", name: str, cancel) -> None:
+        """Wait until the given-up connect *earlier* has ended - or for
+        this call's own cancel."""
+        while not earlier.done.wait(0.05):
+            if cancel is not None and cancel.is_set():
+                from core.mcp_server import CancelledError
+
+                raise CancelledError(f"opening profile {name!r} was given up")
+
+    def _ended(self, scope: str, bid: str, slot: "_Connecting") -> None:
+        """*slot*'s connect thread has ended (or never started): it no
+        longer counts anywhere."""
+        with self._lock:
+            slot.running = False
+            if self._connecting.get(scope, {}).get(bid) is slot:
+                del self._connecting[scope][bid]
+            if self._lingering.get(scope, {}).get(bid) is slot:
+                del self._lingering[scope][bid]
+            with _RUNNING_LOCK:
+                _RUNNING_CONNECTS.discard(slot)
+        slot.done.set()
+
+    def _give_up(self, scope: str, bid: str, slot: "_Connecting"):
+        """Under the lock: *slot*'s connect is given up - or, when it has
+        already registered its connection, what it registered is returned
+        (a cancel that comes after that gives up nothing)."""
+        with self._lock:
+            if slot.decided and slot.result is not None:
+                return slot.result
+            slot.abandon()
+            if self._connecting.get(scope, {}).get(bid) is slot:
+                del self._connecting[scope][bid]
+            if slot.running:
+                self._lingering.setdefault(scope, {})[bid] = slot
+        return None
+
+    def in_flight(self) -> int:
+        """Connects of this scope under way, given-up ones still running
+        included (tests)."""
+        with self._lock:
+            scope = self._scope()
+            return len(self._connecting.get(scope, {})) + len(self._lingering.get(scope, {}))
+
+    def _connect(
+        self, name: str, bid: str, scope: str, slot: _Connecting
+    ) -> tuple[str, OpenedBackend, bool]:
         from core.local_fs import LocalFS
+        from core.mcp_server import CancelledError
         from core.profiles import ProfileManager
         from core.redaction import redact_text
         from core.security_mode import require_protocol_allowed
 
-        bid = f"profile:{name}"
-        scope = self._scope()
-        with self._lock:
-            mine = self._scopes.get(scope, {})
-            if bid in mine:
-                return bid, mine[bid], True
-            if len(mine) >= MAX_REMOTE_BACKENDS:
-                raise ValueError(
-                    f"at most {MAX_REMOTE_BACKENDS} profiles may be open at once; "
-                    "call close_remote_profile first"
-                )
         profile = ProfileManager().get(name)
         if profile is None:
             raise ValueError(f"no saved profile named {name!r}; call list_remote_profiles")
+        problem = profile_key_problem(name, profile)
+        if problem:
+            raise PermissionError(
+                f"profile {name!r} is not opened over MCP: {problem} - fix it in axross's "
+                "connection manager")
         if self._gate is not None:
             self._gate(profile)
         require_protocol_allowed(profile.protocol)
@@ -2468,17 +2714,47 @@ class RemoteRegistry:
                 f"profile {name!r} would share its connection with "
                 f"{shared[0].profile.name!r}, which differs in the production flag; refused")
         with self._lock:
+            # given up while it connected (a cancel, a timeout, a close):
+            # released, never registered - decided under the lock a close
+            # abandons it under, so a close that said "closed" never
+            # leaves it registered
+            given_up = slot.abandoned
             mine = self._scopes.setdefault(scope, {})
-            if bid in mine:  # a concurrent open of the same profile won
-                manager.release(profile)
-                return bid, mine[bid], True
-            mine[bid] = opened
+            reused = None if given_up else mine.get(bid)
+            if not given_up and reused is None:
+                mine[bid] = opened
+            if not given_up:
+                slot.result = (bid, reused, True) if reused is not None else (bid, opened, False)
+            # Decided: no new open joins it from here on (it would be told
+            # "given up" for a release under way), and it is no longer
+            # being connected - a close from now on finds what was
+            # registered (and releases it) instead of giving up a connect
+            # that already registered its connection. A given-up one stays
+            # lingering (counted) until its thread ends.
+            slot.decided = True
+            if self._connecting.get(scope, {}).get(bid) is slot:
+                del self._connecting[scope][bid]
+        if given_up:
+            manager.release(profile)
+            raise CancelledError(f"opening profile {name!r} was given up; its connection is closed")
+        if reused is not None:  # a concurrent open of the same profile won
+            manager.release(profile)
+            return bid, reused, True
         return bid, opened, False
 
     def close(self, bid: str) -> bool:
         with self._lock:
             if bid in self._attached:
                 raise ValueError(f"{bid!r} is the connection of an axross pane; it stays open")
+            scope = self._scope()
+            connecting = self._connecting.get(scope, {}).pop(bid, None)
+            if connecting is not None:
+                # (being connected: given up - its connection is released
+                # when it comes; it counts toward the limit until then)
+                connecting.abandon()
+                if connecting.running:
+                    self._lingering.setdefault(scope, {})[bid] = connecting
+                return True
             opened = self._scopes.get(self._scope(), {}).pop(bid, None)
         if opened is None:
             return False
@@ -2511,6 +2787,11 @@ class RemoteRegistry:
     def _close_scope(self, scope: str) -> int:
         with self._lock:
             mine = self._scopes.pop(scope, {})
+            # (its connects under way: given up - what they open later is
+            # released, never registered under a scope that is gone)
+            for slot in self._connecting.pop(scope, {}).values():
+                slot.abandon()
+            self._lingering.pop(scope, None)
         self._release(mine.values())
         return len(mine)
 
@@ -2536,7 +2817,31 @@ def _host_key_errors() -> tuple[type, type]:
     return UnknownHostKeyError, HostKeyMismatchError
 
 
+#: Profiles in one page of list_remote_profiles (a few hundred bytes a
+#: row: a page stays well under a client's line limit).
+PROFILE_PAGE = 1000
+
 _PROFILE_FIELDS = ("name", "protocol", "host", "port", "username", "auth_type", "store_password")
+
+
+def protocol_registry() -> list[dict]:
+    """Every protocol axross has a backend for, from the backend registry
+    as it is at run time: its id, name, how it signs in, its default port,
+    whether it is this machine's own disk. No import of a backend's SDK, no
+    network, no secret."""
+    from core.backend_registry import all_backends
+
+    out = []
+    for info in all_backends():
+        caps = info.capabilities
+        out.append({
+            "protocol": info.protocol_id,
+            "name": info.display_name,
+            "credential": info.credential_kind.name.lower(),
+            "default_port": int(info.default_port or 0),
+            "is_local": bool(getattr(caps, "is_local", False)),
+        })
+    return sorted(out, key=lambda p: p["protocol"])
 
 
 def _build_remote(env: GroupEnv) -> list:
@@ -2545,23 +2850,91 @@ def _build_remote(env: GroupEnv) -> list:
     def _profiles(args, ctx):
         from core.profiles import ProfileManager
 
+        offset = _int_arg(args, "offset", 0, 0, 10_000_000)
+        limit = _int_arg(args, "max_profiles", PROFILE_PAGE, 1, PROFILE_PAGE)
         opened = dict(registry.entries())
+        known = {p["protocol"]: p["name"] for p in protocol_registry()}
+        manager = ProfileManager()
+        # No secret is read for the list - not even to see whether one is
+        # there: profiles come without their keyring fields (peek). Where
+        # the answer would depend on a keyring entry (a password kept there,
+        # an Azure key), it is said to be unknown (needs_secret: null).
+        # A profile is named by its key: one whose name field differs, or
+        # whose key holds control characters, is left out (counted).
+        # What a sandbox's allowed hosts refuse is not even named - nor
+        # counted: it is gated before the paging and the counts, so neither
+        # total, left_out nor a short page tells that something is hidden.
+        names = []
+        profiles = {}
+        left_out = 0
+        for name in manager.list_names():
+            profile = manager.peek(name)
+            if profile is None:
+                continue
+            if registry._gate is not None:
+                try:
+                    registry._gate(profile)
+                except PermissionError:
+                    continue
+            if profile_key_problem(name, profile):
+                left_out += 1
+                continue
+            names.append(name)
+            profiles[name] = profile
         out = []
-        for profile in sorted(ProfileManager().all_profiles(), key=lambda p: p.name):
+        for name in names[offset:offset + limit]:
+            profile = profiles[name]
+            proto = getattr(profile, "protocol", "")
             ok, reason = openable(profile)
+            needs = bool(password_prompt_needed(profile))
+            kept = bool(getattr(profile, "store_password", False))
+            azure = proto in ("azure_blob", "azure_files")
+            if azure and needs and not kept:
+                # (its connection string or SAS token may be in the keyring:
+                # not known without reading it)
+                needs_secret = None
+                ok, reason = True, ""
+            elif needs and kept:
+                needs_secret = None
+            elif proto in ("sftp", "scp") and getattr(profile, "auth_type", "") == "key":
+                # (whether the key file wants a passphrase is not known
+                # without reading it - and a passphrase is never stored)
+                needs_secret = None
+            else:
+                needs_secret = needs and not kept
             row = {field: getattr(profile, field, None) for field in _PROFILE_FIELDS}
-            bid = f"profile:{profile.name}"
+            row["name"] = name
+            bid = f"profile:{name}"
             row.update(
                 production=bool(getattr(profile, "production", False)),
                 open_as=bid if bid in opened else None,
                 openable=ok,
                 reason=reason,
+                # (true: only a password or passphrase to store in the GUI
+                # is missing; null: one is expected in the keyring - whether
+                # it is there is not read; never the secret itself)
+                needs_secret=needs_secret,
+                protocol_name=known.get(proto, None),
             )
             out.append(row)
-        return {"profiles": out}
+        end = offset + limit
+        result = {
+            "profiles": out,
+            "total": len(names),
+            "next_offset": end if end < len(names) else None,
+            "left_out": left_out,
+            # (the profile file could not be read whole - too big, broken:
+            # the list may be short, said rather than silent)
+            "incomplete": bool(getattr(manager, "_file_not_fully_loaded", False)),
+        }
+        if offset == 0:
+            result["protocols"] = protocol_registry()
+        return result
 
     def _open(args, ctx):
-        bid, opened, reused = registry.open(_str_arg(args, "profile"))
+        bid, opened, reused = registry.open(
+            _str_arg(args, "profile"), cancel=getattr(ctx, "cancel_event", None)
+        )
         production = bool(getattr(opened.profile, "production", False))
         return {
             "backend": bid,
@@ -2582,15 +2955,27 @@ def _build_remote(env: GroupEnv) -> list:
     return [
         _tool(
             "remote_profiles",
-            "List the saved connection profiles and whether open_remote_profile can open "
-            "each.\n"
-            "Use when: finding the name to pass to open_remote_profile.\n"
-            "Instead: list_backends for what is open now.\n"
-            "Behavior: read-only; no network, no keyring, never a secret.\n"
-            "Returns: {profiles: [{name, protocol, host, port, username, auth_type, "
-            "store_password (a password is kept), production, open_as (its backend id "
-            "when open), openable, reason}]}, by name.",
-            {},
+            "List saved connection profiles, whether open_remote_profile can open each.\n"
+            "Use when: the name for open_remote_profile.\n"
+            "Instead: list_backends for what is open.\n"
+            "Behavior: read-only; no network/keyring/secret; skips misnamed profiles.\n"
+            "Returns: {profiles: [{name, protocol(_name), host, port, username, auth_type, "
+            "store_password, production, open_as, openable, reason, needs_secret}], "
+            "next_offset, total, left_out, incomplete, protocols}.",
+            {
+                "offset": _int_prop(
+                    "Profiles to skip; pass the previous call's next_offset to continue.",
+                    minimum=0,
+                    maximum=10_000_000,
+                    default=0,
+                ),
+                "max_profiles": _int_prop(
+                    "Return at most this many; next_offset is null after the last.",
+                    minimum=1,
+                    maximum=PROFILE_PAGE,
+                    default=PROFILE_PAGE,
+                ),
+            },
             _profiles,
             group="remote",
             accepts_backend=False,
@@ -2627,7 +3012,7 @@ def _build_remote(env: GroupEnv) -> list:
             "Use when: done with a remote backend, or to free a slot.\n"
             "Instead: list_backends to see what is open.\n"
             "Behavior: changes no files; the id stops working and calls stuck on it end. "
-            f"A repeat fails with 'no open backend'. A connection lent by an "
+            "A repeat fails with 'no open backend'. A connection lent by an "
             "axross pane (lent in list_backends) is refused.\n"
             "Returns: {backend, closed: true}.",
             {

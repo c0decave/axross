@@ -1113,6 +1113,8 @@ class _MarkdownTab(QWidget):
         layout.setContentsMargins(2, 2, 2, 2)
         self._viewer = QTextBrowser()
         self._viewer.setOpenExternalLinks(False)
+        # (a relative link clicked took the tab to a local file: setSource)
+        self._viewer.setOpenLinks(False)
         layout.addWidget(self._viewer)
         self._render_callable = markdown_callable
         self._render()

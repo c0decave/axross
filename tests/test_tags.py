@@ -198,8 +198,8 @@ def test_happy_tag_from_the_context_menu_filter_and_tooltip(store, tmp_path, fol
         pane.navigate(str(folder))
         _select(pane, "a.txt")
         menu = pane._build_context_menu()
-        more = next(a.menu() for a in menu.actions() if a.property("axCommand") == "more-menu")
-        tags_menu = next(a.menu() for a in more.actions() if a.text().replace("&", "") == "Tags")
+        # Tags ▸ is on the first level since the findability work (UX audit of 2026-11-26).
+        tags_menu = next(a.menu() for a in menu.actions() if a.property("axCommand") == "tags-menu")
         important = next(a for a in tags_menu.actions() if a.text() == "Important")
         assert important.isCheckable() and not important.isChecked()
         important.trigger()
@@ -215,8 +215,8 @@ def test_happy_tag_from_the_context_menu_filter_and_tooltip(store, tmp_path, fol
         # Untick again
         _select(pane, "a.txt")
         menu = pane._build_context_menu()
-        more = next(a.menu() for a in menu.actions() if a.property("axCommand") == "more-menu")
-        tags_menu = next(a.menu() for a in more.actions() if a.text().replace("&", "") == "Tags")
+        # Tags ▸ is on the first level since the findability work (UX audit of 2026-11-26).
+        tags_menu = next(a.menu() for a in menu.actions() if a.property("axCommand") == "tags-menu")
         important = next(a for a in tags_menu.actions() if a.text() == "Important")
         assert important.isChecked()
         important.trigger()

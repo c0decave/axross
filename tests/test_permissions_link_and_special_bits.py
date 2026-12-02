@@ -290,6 +290,10 @@ def test_edge_dialog_writes_a_typed_sticky_mode_to_disk(tmp_path):
     try:
         _type(dlg._widget, "1777")
         dlg.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+        # (the chmod runs in the background since N5-H1; the dialog closes after it)
+        from tests.bg_wait import wait_background
+
+        assert wait_background()
         assert os.stat(d).st_mode & 0o7777 == 0o1777
     finally:
         dlg.deleteLater()

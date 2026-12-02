@@ -90,6 +90,7 @@ class WindowTest(unittest.TestCase):
         self.saved: list = []
         self.win._profile_manager = mock.Mock()
         self.win._profile_manager.get.return_value = None
+        self.win._profile_manager.peek.return_value = None  # (asked without the keyring)
         # The window's save at close applies the profile renames another
         # axross recorded, against the names the manager holds.
         self.win._profile_manager.list_names.return_value = []
@@ -110,6 +111,17 @@ class WindowTest(unittest.TestCase):
             mock.patch.object(self.MW.QMessageBox, "warning"),
         ):
             self.win._import_profiles_json()
+            # (the profiles are added on the keyring worker: waited for)
+            import time
+
+            from PyQt6.QtWidgets import QApplication
+
+            from ui import background_task as BT
+
+            end = time.monotonic() + 10
+            while BT.RUNNING and time.monotonic() < end:
+                QApplication.processEvents()
+                time.sleep(0.01)
 
     def test_happy_import_marks_a_proxy_command_unconfirmed(self) -> None:
         entry = _profile(self.marker).to_dict()

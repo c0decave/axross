@@ -362,7 +362,7 @@ Más capturas de pantalla, cada una con su explicación: **[la slideshow](../sli
     endings, New / Open… / Save As…, auto-indent; los archivos grandes
     se analizan fuera del hilo de la GUI.
 
-30. **Find Files.** **Edit → Find Files…** (Alt+F7) busca en carpetas
+30. **Find Files.** **Search → Find Files…** (Alt+F7) busca en carpetas
     de cualquier conexión abierta por nombre, preset de tipo, contenido,
     tamaño, fecha y tag, también dentro de archivos comprimidos. Los
     resultados van llegando mientras la ventana sigue usable, y una
@@ -429,7 +429,7 @@ Más capturas de pantalla, cada una con su explicación: **[la slideshow](../sli
     Engineering, Forensics read-only, Network & Web Recon, Code & Secrets,
     Remote Ops, Research - y los tuyos en **Settings → Agent → Profiles**,
     con una vista previa de lo que recibe un tab. La flecha **+** del dock
-    Agent y **Tools → New Agent Tab from Profile** abren un tab desde un
+    Agent y **Tools → Agent → New Agent Tab from Profile** abren un tab desde un
     perfil, **Apply Profile…** configura un tab abierto, y un servidor MCP
     que falta está a un clic (**Install from Catalog…**).
 
@@ -498,7 +498,7 @@ Más capturas de pantalla, cada una con su explicación: **[la slideshow](../sli
     (PipeWire o PulseAudio): dispositivos, los programas que reproducen o
     graban, valores por defecto y perfiles de tarjeta.
 
-47. **System Information.** **Tools → System Information…** abre una ventana
+47. **System Information.** **Tools → Devices → System Information…** abre una ventana
     con todo sobre el ordenador: un resumen con indicadores en vivo de CPU,
     memoria, swap, discos, batería y temperaturas, y una página por área
     (CPU, memoria, almacenamiento, pantallas, red, audio, USB, PCI, batería,

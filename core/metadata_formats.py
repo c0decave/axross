@@ -1714,6 +1714,22 @@ def have_pypdf() -> bool:
     return True
 
 
+def pypdf_cleaning_problem() -> str:
+    """"" when the installed pypdf can rewrite a PDF without its metadata, else why not: it needs a
+    settable ``PdfWriter.metadata`` and ``compress_identical_objects`` (pypdf 5.0; Fedora 44 ships 4.2,
+    which reads PDFs well and cannot do this)."""
+    try:
+        import pypdf
+        from pypdf import PdfWriter
+    except Exception:  # noqa: BLE001
+        return "pypdf is not installed"
+    if (getattr(getattr(PdfWriter, "metadata", None), "fset", None) is None
+            or not hasattr(PdfWriter, "compress_identical_objects")):
+        return (f"removing PDF metadata needs pypdf 5.0 or newer "
+                f"(installed: {getattr(pypdf, '__version__', 'unknown')})")
+    return ""
+
+
 def have_qtpdf() -> bool:
     try:
         from PyQt6.QtPdf import QPdfDocument  # noqa: F401
@@ -1926,6 +1942,9 @@ def pdf_clean(src: str, dst: str) -> None:
     """Full rewrite without Info dictionary, XMP and PieceInfo (pypdf)."""
     if not have_pypdf():
         raise Unavailable("removing PDF metadata needs pypdf (pip install 'axross[metadata]')")
+    problem = pypdf_cleaning_problem()
+    if problem:
+        raise Unavailable(problem)
     from pypdf import PdfReader, PdfWriter
 
     try:
@@ -1933,7 +1952,13 @@ def pdf_clean(src: str, dst: str) -> None:
         if reader.is_encrypted:
             raise FormatError("the PDF is encrypted; its metadata cannot be rewritten")
         writer = PdfWriter(clone_from=reader)
-        writer.metadata = None
+        # The Info dictionary emptied now (what it pointed at becomes
+        # unreferenced and is dropped below) and removed only after
+        # compress_identical_objects: pypdf 5.0 to 6.6 (Debian 13 ships
+        # 5.4) read the Info's object number there unconditionally and
+        # failed on a writer without one ("'NoneType' object has no
+        # attribute 'indirect_reference'").
+        writer.metadata = {}
         root = writer.root_object
         for key in ("/Metadata", "/PieceInfo"):
             if key in root:
@@ -1957,6 +1982,7 @@ def pdf_clean(src: str, dst: str) -> None:
         if compress is None:
             raise Unavailable("this pypdf is too old to drop unreferenced objects; update it")
         compress(**_pypdf_compress_options(compress))
+        writer.metadata = None
         with open(dst, "wb") as fh:
             writer.write(fh)
     except (FormatError, Unavailable):
@@ -2231,6 +2257,7 @@ __all__ = [
     "pdf_clean",
     "pdf_fields",
     "pixels_equal",
+    "pypdf_cleaning_problem",
     "run_bounded",
     "sniff_image",
 ]

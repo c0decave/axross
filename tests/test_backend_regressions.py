@@ -68,6 +68,11 @@ class ProfileSecretRegressionTests(unittest.TestCase):
             secret_store[(name, field)] = value
             return True
 
+        def _store_entry(entry: str, value: str) -> bool:
+            # (add() writes each secret by its keyring entry: "name:secret:field")
+            name, _sep, field = entry.partition(":secret:")
+            return _store_secret(name, field, value)
+
         def _get_secret(name: str, field: str) -> str | None:
             return secret_store.get((name, field))
 
@@ -75,7 +80,8 @@ class ProfileSecretRegressionTests(unittest.TestCase):
             with (
                 mock.patch("core.profiles.CONFIG_DIR", Path(tmpdir)),
                 mock.patch("core.profiles.PROFILES_FILE", Path(tmpdir) / "profiles.json"),
-                mock.patch("core.profiles.store_secret", side_effect=_store_secret),
+                mock.patch("core.profiles.store_password", side_effect=_store_entry),
+                mock.patch("core.profiles.read_entry_strict", return_value=None),
                 mock.patch("core.profiles.get_secret", side_effect=_get_secret),
                 mock.patch("core.profiles.delete_secret", return_value=True),
                 mock.patch("core.profiles.delete_password", return_value=True),
@@ -117,7 +123,8 @@ class ProfileSecretRegressionTests(unittest.TestCase):
             with (
                 mock.patch("core.profiles.CONFIG_DIR", Path(tmpdir)),
                 mock.patch("core.profiles.PROFILES_FILE", Path(tmpdir) / "profiles.json"),
-                mock.patch("core.profiles.store_secret", return_value=False),
+                mock.patch("core.profiles.store_password", return_value=False),
+                mock.patch("core.profiles.read_entry_strict", return_value=None),
                 mock.patch("core.profiles.delete_secret", return_value=True),
                 mock.patch("core.profiles.delete_password", return_value=True),
                 mock.patch("core.profiles.delete_proxy_password", return_value=True),

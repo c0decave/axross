@@ -112,6 +112,7 @@ TOOL_CATEGORIES: dict[str, str] = {
     "find-files": "files",
     "tag": "files",
     "trash": "files",
+    "command-palette": "files",
     # Media: images, video, audio.
     "thumbnails": "media",
     "media-view": "media",
@@ -124,6 +125,7 @@ TOOL_CATEGORIES: dict[str, str] = {
     "scripts": "system",
     "console": "system",
     "drives": "system",
+    "android": "system",
     "settings": "system",
     "features": "system",
     # Extensions: managing them; the Folder Treemap is an extension tool.

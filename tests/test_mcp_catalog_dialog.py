@@ -157,7 +157,10 @@ def test_happy_the_settings_dialog_and_the_tools_menu_reach_it(tmp_path, monkeyp
     try:
         tools = next(a.menu() for a in win.menuBar().actions()
                      if a.menu() is not None and a.text().replace("&", "") == "Tools")
-        action = next(a for a in tools.actions() if a.text().replace("&", "") == "MCP Servers…")
+        # Tools ▸ Agent ▸ since Tools has submenus (UX audit of 2026-11-26).
+        agent = next(a.menu() for a in tools.actions()
+                     if a.menu() is not None and a.menu().objectName() == "axToolsAgentMenu")
+        action = next(a for a in agent.actions() if a.text().replace("&", "") == "MCP Servers…")
         seen = {}
 
         def fake_exec(dialog):
@@ -360,6 +363,9 @@ def test_edge_uninstall_removes_the_image_on_save(tmp_path, monkeypatch, keyring
     assert dlg.server_list.count() == 0
     assert podman.calls("rmi") == []  # not before Save
     assert dlg.save()
+    from tests.bg_wait import wait_background
+
+    assert wait_background(30)  # (the image is removed in the background, after the save)
     assert ["rmi", image] in podman.calls("rmi")
     assert S.AgentSettings.load(path).mcp_servers == []
 
@@ -603,6 +609,9 @@ def test_live_the_dialog_installs_and_uninstalls_a_real_image(tmp_path, real_pod
     dlg.server_list.setCurrentRow(0)
     assert dlg.uninstall_server(confirm=False)
     assert dlg.save()
+    from tests.bg_wait import wait_background
+
+    assert wait_background(200)  # (podman image rm runs in the background)
     if server.package.get("preexisting") != "true":
         assert real_podman.inspect(image) is None
 

@@ -1025,7 +1025,12 @@ GUI und im Scripting blockiert, bleibt hier blockiert:
 * `list_remote_profiles` listet die gespeicherten Profile (Name, Protokoll,
   Host, Port, User, Auth-Typ, ob ein Passwort gespeichert ist,
   Production-Flag) und sagt pro Profil, ob `open_remote_profile` es verweigern
-  würde.
+  würde (`needs_secret`: es fehlt nur ein in der GUI zu speicherndes Passwort;
+  `null`, wo das von einem Keyring-Eintrag abhängt - die Liste liest keinen,
+  auch nicht, um zu sehen, ob einer da ist - oder von einer SSH-Schlüsseldatei,
+  die eine Passphrase wollen kann; eine Passphrase wird nie gespeichert). Daneben `protocols`: jedes Protokoll, für das axross
+  ein Backend hat, aus seiner Registry zur Laufzeit (ID, Name, Anmeldeart,
+  Standard-Port) - kein SDK importiert, kein Netz, kein Geheimnis.
 * `open_remote_profile(profile)` verbindet über den Connection-Manager der GUI
   und registriert das Backend `profile:<name>`; jedes andere Tool
   erreicht es mit `backend: "profile:<name>"`. `close_remote_profile` gibt es

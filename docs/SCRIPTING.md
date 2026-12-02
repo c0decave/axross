@@ -39,7 +39,7 @@ scripts.
 | **Console dock** (REPL) | Interactive exploration inside the GUI | Bottom dock, *Console* tab |
 | **`axross --script <file> [args…]`** | Headless / cron / CI | `axross --script myscript.py` |
 | **REPL slash-commands** | Save / load / run scripts from the prompt | `.save name`, `.run name` |
-| **Scheduled jobs** | Run a saved script on an interval | *View > Scheduled Jobs…* |
+| **Scheduled jobs** | Run a saved script on an interval | *Tools > Scheduled Jobs…* |
 | **MCP `script_*` tools** | LLM agent drives axross | Run with `--mcp-allow-scripts` |
 
 Every surface uses the same `core.scripting` module under the hood,
@@ -256,8 +256,8 @@ axross.security_mode("paranoid")  # block previews, scripts and legacy protocols
 
 ### Duplicate index
 
-The Duplicate Finder's index (*View > Duplicate Finder…*, Ctrl+Shift+D)
-and its scan history (*View > Duplicate Index & History…*). Every group
+The Duplicate Finder's index (*Tools > Duplicate Finder…*, Ctrl+Shift+D)
+and its scan history (*Tools > Duplicate Index & History…*). Every group
 lists its copies in survivor order: the oldest by modification time
 first, ties to the shorter, then the alphabetically first path; copies
 without a time sort last.

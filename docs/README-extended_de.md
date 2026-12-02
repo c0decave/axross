@@ -358,7 +358,7 @@ Weitere Screenshots, jeder mit Erklärung: **[die Slideshow](../slideshow_de.md)
     Endings, New / Open… / Save As…, Auto-Indent; große Dateien werden
     abseits des GUI-Threads gelext.
 
-30. **Find Files.** **Edit → Find Files…** (Alt+F7) durchsucht Ordner
+30. **Find Files.** **Search → Find Files…** (Alt+F7) durchsucht Ordner
     auf jeder offenen Verbindung nach Name, Typ-Preset, Inhalt, Größe,
     Datum und Tag, auch in Archiven. Treffer laufen ein, während das
     Fenster bedienbar bleibt, und eine Suche wird als **Smart Folder** in
@@ -495,7 +495,7 @@ Weitere Screenshots, jeder mit Erklärung: **[die Slideshow](../slideshow_de.md)
     `pactl` (PipeWire oder PulseAudio) - Geräte, die Programme, die
     abspielen oder aufnehmen, Defaults und Karten-Profile.
 
-47. **System Information.** **Tools → System Information…** öffnet ein
+47. **System Information.** **Tools → Devices → System Information…** öffnet ein
     Fenster mit allem über den Rechner: eine Übersicht mit Live-Anzeigen für
     CPU, Speicher, Swap, Laufwerke, Akku und Temperaturen und eine Seite je
     Bereich (CPU, Speicher, Storage, Displays, Netzwerk, Audio, USB, PCI,

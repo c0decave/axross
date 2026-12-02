@@ -388,6 +388,10 @@ class ReleaseNotesView(QTextBrowser):
         self._source: str | None = None
         #: The resources the notes asked for and did not get (for tests).
         self.refused_resources: set[str] = set()
+        # (an answer of None made Qt read the file itself: ui.no_resources)
+        from ui.no_resources import shield
+
+        shield(self, self._refused)
 
     def set_notes(self, text: str) -> None:
         """Render *text*; the same text again keeps the document."""
@@ -401,12 +405,17 @@ class ReleaseNotesView(QTextBrowser):
         # scrolls to it: the notes opened at their last line.
         self.moveCursor(QTextCursor.MoveOperation.Start)
 
+    def _refused(self, name: str) -> None:
+        if len(self.refused_resources) < 100:
+            self.refused_resources.add(name)
+
     def loadResource(self, kind: int, name: QUrl):  # noqa: N802 - Qt
         """Nothing, for every resource: release notes load no image or
-        style sheet, remote or local."""
-        if len(self.refused_resources) < 100:
-            self.refused_resources.add(name.toString())
-        return None
+        style sheet, remote or local (the document answers first)."""
+        from ui.no_resources import blank_resource
+
+        self._refused(name.toString())
+        return blank_resource(kind)
 
     def _link_text(self, href: str) -> str:
         """The text of the notes' first link to *href* ("" when none)."""

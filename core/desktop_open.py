@@ -36,6 +36,34 @@ BROWSER_NAME = "axross-xdg-open"
 _install_lock = threading.Lock()
 _installed = False
 
+#: Not looked up yet (:func:`known_xdg_open`).
+_UNKNOWN = object()
+#: ``(PATH, where xdg-open is or None)`` once :func:`find_xdg_open` ran;
+#: an answer for another PATH is not one.
+_xdg_open: object = _UNKNOWN
+
+
+def find_xdg_open() -> str | None:
+    """Look xdg-open up on the PATH and keep the answer. ``shutil.which``
+    stats every PATH folder, and one on a dead NFS or sshfs mount does not
+    answer: call this on a worker (the start's warm-up, ui.import_warmup,
+    or the file pane's probe), never on the GUI thread (final release
+    review 1, P2-M3)."""
+    global _xdg_open
+    path = os.environ.get("PATH")
+    found = shutil.which("xdg-open")  # (on os.environ["PATH"], as Popen would)
+    _xdg_open = (path, found)
+    return found
+
+
+def known_xdg_open() -> tuple[bool, str | None]:
+    """``(True, path or None)`` once xdg-open was looked up on the current
+    PATH, else ``(False, None)`` - never a look at the disk itself."""
+    kept = _xdg_open
+    if kept is _UNKNOWN or kept[0] != os.environ.get("PATH"):  # type: ignore[index]
+        return False, None
+    return True, kept[1]  # type: ignore[index]
+
 
 def needs_clean_opener(frozen: bool | None = None) -> bool:
     """True where Qt and webbrowser would start the opener with this
@@ -52,7 +80,10 @@ def spawn_opener(target: str) -> bool:
     if not target or target.startswith("-"):
         log.warning("desktop open: refusing a target that reads as an option: %r", target)
         return False
-    opener = shutil.which("xdg-open")
+    _known, opener = known_xdg_open()
+    if opener is None:
+        # (not looked up yet, or not there then: perhaps installed since)
+        opener = find_xdg_open()
     if opener is None:
         return False
     try:

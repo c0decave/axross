@@ -135,6 +135,7 @@ def test_sad_a_single_file_bomb_is_refused(tmp_path, monkeypatch) -> None:
 
 def test_sad_zst_without_any_zstd_is_not_offered(monkeypatch) -> None:
     monkeypatch.setattr(PK, "_zstd_module", lambda: None)
+    monkeypatch.setattr(PK, "_zstd_installed", lambda: False)  # (looked up, not imported)
     assert not ARCH.is_supported_archive("a.tar.zst")
     assert not ARCH.is_supported_archive("a.zst")
     assert ARCH.is_supported_archive("a.gz")

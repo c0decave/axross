@@ -181,6 +181,18 @@ class Files:
         return io.BytesIO(b"# B is shown")
 
 
+def _drawn(view) -> str:
+    import time
+
+    from PyQt6.QtWidgets import QApplication
+
+    end = time.monotonic() + 30
+    while view.state == "drawing" and time.monotonic() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    return view.toPlainText()
+
+
 def test_sad_a_late_error_does_not_replace_the_newer_preview():
     MD = _load("markdown_preview")
     api = Api()
@@ -189,9 +201,9 @@ def test_sad_a_late_error_does_not_replace_the_newer_preview():
     api.handlers["selection_changed"][0](Ctx(files, "/r", [Item("a.md")]))
     api.handlers["selection_changed"][0](Ctx(files, "/r", [Item("b.md")]))
     api.run(1)
-    assert api.widget.toPlainText() == "B is shown"
+    assert _drawn(api.widget) == "B is shown"  # (drawn by a child: rendered_page)
     api.run(0)  # a.md's error arrives last
-    assert api.widget.toPlainText() == "B is shown"
+    assert _drawn(api.widget) == "B is shown"
     # The current file's own error is still shown.
     api.handlers["selection_changed"][0](Ctx(files, "/r", [Item("a.md")]))
     api.run(2)

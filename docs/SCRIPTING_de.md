@@ -39,7 +39,7 @@ LLM-Agent eigene Skripte schreiben und ausführen kann.
 | **Console-Dock** (REPL) | Interaktives Erkunden in der GUI | Unteres Dock, Tab *Console* |
 | **`axross --script <datei> [argumente…]`** | Headless / Cron / CI | `axross --script myscript.py` |
 | **REPL-Slash-Commands** | Skripte am Prompt speichern / laden / starten | `.save name`, `.run name` |
-| **Scheduled Jobs** | Ein gespeichertes Skript im Intervall starten | *Ansicht → Geplante Jobs…* |
+| **Scheduled Jobs** | Ein gespeichertes Skript im Intervall starten | *Tools → Geplante Jobs…* |
 | **MCP `script_*`-Tools** | Ein LLM-Agent steuert axross | Mit `--mcp-allow-scripts` starten |
 
 Alle Wege nutzen darunter dasselbe Modul `core.scripting` — was im
@@ -261,8 +261,8 @@ axross.security_mode("paranoid")  # sperrt Vorschauen, Skripte und Legacy-Protok
 
 ### Duplikat-Index
 
-Der Index der Duplikatsuche (*Ansicht → Duplikatsuche…*,
-Strg+Umschalt+D) und seine Scan-Historie (*Ansicht → Duplikat-Index &
+Der Index der Duplikatsuche (*Tools → Duplikatsuche…*,
+Strg+Umschalt+D) und seine Scan-Historie (*Tools → Duplikat-Index &
 Verlauf…*). Jede Gruppe listet ihre Kopien in Behalten-Reihenfolge: die
 nach Änderungszeit älteste zuerst, bei Gleichstand der kürzere, dann
 der alphabetisch erste Pfad; Kopien ohne Zeit kommen zuletzt.

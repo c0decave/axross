@@ -450,10 +450,75 @@ die lokale Shell in Terminal-Lesezeichen und gespeicherten Layouts.
   verwendbar aufgeführt. *Umbenennen*, *Neuer Ordner*, *Neue Datei…* und
   *Mehrere umbenennen…* nehmen unter Linux/macOS einen Backslash in einem
   lokalen Namen an, wie es Kopien tun.
-- **Panes vergleichen** (*Ansicht → Panes vergleichen…*): *Löschen…*
+- **Panes vergleichen** (*Tools → Panes vergleichen…*): *Löschen…*
   entfernt nur Einträge, von denen feststeht, dass es sie nur auf einer
   Seite gibt; eine Zeile, deren andere Seite nicht gelesen werden konnte,
   bleibt unangetastet.
+
+### Terminals zwischen den Panes
+
+Ein Terminal öffnet sich als eigenes Pane zwischen den File-Panes –
+mehrere gleichzeitig, jedes mit eigenem Ordner und eigener Verbindung:
+
+- **Terminal hier öffnen** (Rechtsklick in einem File-Pane, auf der
+  ersten Ebene) öffnet rechts neben dem Pane ein neues Terminal-Pane:
+  eine lokale Shell im Ordner (ein gewählter Ordner, sonst der
+  angezeigte) oder bei einem SFTP-/SCP-Pane eine Shell auf derselben
+  SSH-Verbindung, die in den Ordner wechselt. Ein weiteres Mal geöffnet,
+  reiht sich die nächste Shell hinter den früheren ein. Ein Ordnername,
+  der sich einer entfernten Shell nicht sicher schicken lässt (ein
+  Steuerzeichen; auf einem Windows-Server, dessen Shell cmd.exe oder
+  PowerShell ist, ein Operator wie `&` oder ein Anführungszeichen wie `'`
+  oder `‘`; ein Backslash vor einem Anführungszeichen, den fish
+  als Escape liest), wird nicht geschickt: Die Shell bleibt in ihrem
+  Anmeldeordner und sagt das.
+- **Terminal öffnen** – der `>_`-Button der Haupt-Toolbar, **Pane →
+  Terminal öffnen**, **Ansicht → Terminal öffnen** oder
+  **Strg+Umschalt+T** – öffnet ein neues Terminal-Pane für das
+  fokussierte Pane: im Ordner eines File-Panes, auf seiner SSH-Verbindung,
+  wenn es eine hat; ist ein Terminal-Pane fokussiert, dieselbe Shell noch
+  einmal (eine lokale im Ordner, in dem ihre Shell gerade steht, eine
+  entfernte auf derselben Verbindung). Ohne Pane oder bei einer
+  Verbindung ohne Shell (WebDAV, S3, …) öffnet sich eine lokale Shell im
+  Home-Ordner, und die Statusleiste sagt warum. Ein SFTP-/SCP-Pane, dessen
+  Verbindung getrennt ist, öffnet keine Shell – auch keine lokale an
+  ihrer Stelle, in der Befehle für den Server hier liefen: Die
+  Statusleiste bittet, zuerst neu zu verbinden. Der Pfeil des Buttons hat
+  **Terminal-Pane auf Host…** (den lokalen Rechner oder eine der offenen
+  SSH-Verbindungen aus einer Liste wählen) und das Menü *Shell-Verlauf*.
+- Öffnet sich ein Terminal, bekommen alle Panes des Workspaces gleich
+  viel Platz, ebenso wenn eines schließt (sein **✕**); **Pane-Größen
+  ausgleichen** gleicht von Hand aus. Hat eine Reihe keinen Platz mehr
+  für ein weiteres Pane, kommt das nächste Terminal unter das zuletzt
+  dort geöffnete, und hat auch keine Spalte mehr Platz, öffnet es sich in
+  einem neuen Workspace (die Statusleiste sagt es): Shells schieben das
+  Fenster nie über den Bildschirmrand.
+- Der Titel nennt die Shell (bei einer entfernten die Verbindung), ihren
+  Ordner und ihren Shell-Verlauf, z. B. `Lokale Shell · ~/src · Verlauf:
+  Vollständig`; der Ordner einer lokalen Shell folgt ihrem `cd`. In einem
+  schmalen Pane fällt zuerst der Verlauf weg, und der Ordner wird vorne
+  gekürzt; der Tooltip zeigt alles. Die Buttons im Kopf: ☆ Bookmark, ⇄ An
+  Workspace senden, die Pinnadel, Neustart (eine frische Shell im
+  Ordner, in dem sie startete) und ✕ Schließen.
+- Die Tastatur: **Strg+F6** / **Strg+Umschalt+F6** wechseln zwischen den
+  Panes, Terminals eingeschlossen; im Terminal gehören Tab und die
+  Pfeiltasten der Shell. Am Titel gezogen, wandert das Pane wie ein
+  File-Pane an seinem Kopf.
+- *Bearbeiten → Einstellungen… → Terminal → „Terminal hier öffnen“
+  öffnet* wählt *Ein neues Terminal-Pane neben den Dateien* (der
+  Standard) oder *Das Terminal-Panel unten* (das Dock, wie bisher).
+  „Terminal öffnen“ öffnet immer ein Pane; das Terminal-Panel bleibt
+  unter **Ansicht → Panels → Terminal**.
+- Die Wahl *Shell-Verlauf* (Aus / Nur Session / Vollständig) gilt für
+  ein Terminal-Pane wie für jede Shell: die eigene Wahl einer
+  gespeicherten Verbindung für ihre Terminals, sonst die im Startmenü,
+  sonst *Bearbeiten → Einstellungen… → Terminal*.
+- Das Layout behält Terminal-Panes: Beim nächsten Start ist ein lokales
+  eine frische Shell im Ordner, in dem die alte stand, ein entferntes
+  einer gespeicherten Verbindung ein Platzhalter, dessen **Neu
+  verbinden** eine frische Shell öffnet und sie in den Ordner schickt, in
+  dem sie geöffnet wurde. Nichts Getipptes wird wiederholt: kein Befehl,
+  kein Bildschirminhalt und kein Verlauf steht im Layout.
 
 ### Workspaces – mehrere Layouts, auf mehreren Bildschirmen
 
@@ -542,7 +607,10 @@ nächste Start baut es automatisch wieder auf:
 - lokale Panes auf ihren Ordnern – ein inzwischen gelöschter Ordner
   öffnet stattdessen den Home-Ordner, ohne Dialog;
 - lokale Terminal-Panes als frische Shell an derselben Stelle, im
-  Ordner, in dem die alte Shell stand (Home, wenn er fehlt).
+  Ordner, in dem die alte Shell stand (Home, wenn er fehlt); ein
+  entferntes Terminal-Pane behält den Ordner, in dem es geöffnet wurde.
+  Kein Befehl und kein Bildschirminhalt bleibt: eine wiederhergestellte
+  Shell beginnt leer.
 
 **Ein Start verbindet nie.** Ein Pane oder Terminal eines gespeicherten
 Verbindungsprofils kommt als Platzhalter zurück, *Nicht verbunden –
@@ -793,15 +861,18 @@ Das Rechtsklick-Menü ist eine Spalte; **F10**, **Umschalt+F10** und die Menüta
 öffnen es von der Tastatur aus an der aktuellen Zeile. **Öffnen** steht oben (ein Ordner
 öffnet sich im Pane, eine Datei in ihrem Viewer, wie mit `Eingabe`), dann
 *Öffnen mit ▸* (als Text, als Hex, als root, Ausgewählte Medien ansehen…,
-Archiv-Preview) und bei einem Archiv *Entpacken…*; dann *Kopieren*
-(`Strg+C`), *Ausschneiden*, *Einfügen*, *Umbenennen*; *Ins Ziel-Pane
-kopieren*, *Ins Ziel-Pane verschieben*, *Packen ▸*; *In den Papierkorb
-verschieben* (`Entf`) und *Endgültig löschen* (`Umschalt+Entf`); *Neuer
-Ordner*, *Neue Datei…*; *Eigenschaften…*, *Analysieren ▸* (Dateityp,
-Disk-Image, Prüfsumme, Versionen, Größe, sift, Duplikatsuche, In diesem
-Ordner suchen) und *Weitere ▸*: *Aktualisieren*, Ansicht, Medien ansehen…,
-Bookmark, Papierkorb anzeigen…, *Pfad kopieren*, *Links ▸* (Link-Ziel, neuer
-Symlink / Hardlink / XLink), *Metadaten ▸*, *Tags ▸*, Terminals, FUSE,
+Archiv-Preview) und bei einem Archiv *Entpacken…*, dann *Terminal hier
+öffnen* (bei einer Datei der Ordner, der sie enthält, bei einem Ordner dieser
+Ordner; grau und mit dem Grund, wo die Verbindung keine Shell hat); dann
+*Kopieren* (`Strg+C`), *Ausschneiden*, *Einfügen*, *Umbenennen*; *Ins
+Ziel-Pane kopieren*, *Ins Ziel-Pane verschieben*; *In den Papierkorb
+verschieben* (`Entf`) und *Endgültig löschen* (`Umschalt+Entf`); *Neu ▸*
+(*Neuer Ordner* `F7`, *Neue Datei…*), *Eigenschaften…*, *Analysieren ▸*
+(Dateityp, Disk-Image, Prüfsumme, Versionen, Größe, sift, Duplikatsuche, In
+diesem Ordner suchen), *Tags ▸* und *Weitere ▸*: *Aktualisieren*, Ansicht,
+Medien ansehen…, Bookmark, Papierkorb anzeigen…, *Packen ▸*, *Pfad
+kopieren*, *Links ▸* (Link-Ziel, neuer Symlink / Hardlink / XLink),
+*Metadaten ▸*, externes Terminal, FUSE,
 Berechtigungen…, Ver- und Entschlüsseln, der Agent und am Ende *An
 Workspace senden ▸* für das Pane selbst. Die oberste Ebene bleibt auch auf
 einem Bildschirm mit 1024x600 eine Spalte. Mehr als drei Einträge von
@@ -811,7 +882,7 @@ seiner Beschriftung.
 | Aktion | Aufruf | Was passiert |
 |---|---|---|
 | Disk-Image… | Rechtsklick (eine `.img .raw .dd .iso .qcow2 .vdi .vmdk .vhd(x) .e01 …`-Datei) | Container (qcow2, VDI, VMDK, VHD/VHDX, E01), Partitionstabelle (MBR mit logischen Partitionen, GPT) sowie Dateisystem und Label jedes Volumes, in reinem Python über jedes Backend gelesen. Ein lokales Image mountet ein Volume über ein Loop-Device genau über dessen Bytes: zuerst `udisksctl` ohne Abfrage (wo polkit es erlaubt), dann `sudo`, dann `pkexec`, zuletzt `udisksctl` mit polkit-Abfrage. Das sudo-Passwort wird einmal gefragt und im Speicher gehalten, solange axross läuft (nie auf Platte, nie auf einer Kommandozeile); *Das sudo-Passwort merken* (*Bearbeiten → Einstellungen… → Sicherheit*) schaltet das ab, dann gilt wieder `udisksctl` (polkit fragt), `pkexec`, `sudo` mit Abfrage jedes Mal. Im paranoiden Sicherheitsmodus wird es nie gemerkt. sudo, pkexec und udisksctl laufen nur aus root-eigenen Systemordnern, nie aus `$PATH`. **Nur lesend**, außer *Schreiben erlauben* ist angehakt und bestätigt. Der Mount-Ordner öffnet sich in einem neuen Pane; *Unmounten* gibt das Loop-Device zurück. Von axross angelegte Mounts bleiben über Neustarts bekannt (`~/.config/axross/mounts.json`, nur noch gemountete kommen zurück). *Dateityp erkennen…* erkennt Disk-Images auch am Inhalt (GPT, MBR, virtuelle Disks) und bietet für so eine Zeile *Disk-Image…* an, egal wie die Datei heißt. qcow2 / dynamisches VDI / VMDK erst konvertieren (`qemu-img convert -O raw`); ein festes VDI mountet direkt. |
-| Tags ▸ | Rechtsklick auf eine Auswahl | Einen farbigen Tag anhaken (Wichtig und Später ansehen gibt es; Neuer Tag… legt einen an) für jede gewählte Datei auf jedem Backend; Punkte in der Namensspalte, die Tags im Tooltip; `tag:<name>` im Filterfeld zeigt nur diese Dateien; *Ansicht → Getaggte Dateien…* listet die Dateien jedes Tags; *Zur Datei gehen* zeigt die Datei ausgewählt in einem Pane (eine geschlossene Verbindung wird wie ein Lesezeichen geöffnet, im Ordner der Datei). Gespeichert in `~/.config/axross/tags.json`. |
+| Tags ▸ | Rechtsklick auf eine Auswahl | Einen farbigen Tag anhaken (Wichtig und Später ansehen gibt es; Neuer Tag… legt einen an) für jede gewählte Datei auf jedem Backend; Punkte in der Namensspalte, die Tags im Tooltip; `tag:<name>` im Filterfeld zeigt nur diese Dateien; *Suche → Getaggte Dateien…* listet die Dateien jedes Tags; *Zur Datei gehen* zeigt die Datei ausgewählt in einem Pane (eine geschlossene Verbindung wird wie ein Lesezeichen geöffnet, im Ordner der Datei). Gespeichert in `~/.config/axross/tags.json`. |
 | Neuer Ordner | Rechtsklick | `backend.mkdir(path)` auf jedem schreibfähigen Backend. |
 | Neue Datei… | Rechtsklick | Leere Datei (0 Byte) über `backend.open_write(path).write(b"")`; ersetzt nie eine Datei dieses Namens (auch keine, die inzwischen gespeichert wurde). |
 | Neuer Symlink… | Rechtsklick | Zwei Abfragen. Nur sichtbar auf Backends mit `supports_symlinks=True`. |
@@ -822,9 +893,9 @@ seiner Beschriftung.
 | Dateien in diesem Ordner identifizieren… | Rechtsklick (auch auf freie Fläche); der Button im Fenster *Dateityp erkennen* | Jede Datei direkt im Ordner (ein gewählter Ordner, sonst der angezeigte; Unterordner werden gezählt, nicht betreten; versteckte Dateien eingeschlossen) wie bei *Dateityp erkennen…* am Inhalt erkannt, im Hintergrund und über die Verbindung – also auch in Remote-Panes. Begrenzt: höchstens 2000 Dateien, 64 KiB je Datei, 15 s Zeitlimit je Lesevorgang, *Abbrechen*; `file(1)` wird nicht gefragt. Die Spalten sortieren: Name, erkannter Typ, MIME-Typ, das Urteil *Abweichung*, Größe, eine Notiz – bei einem Disk-Image Container, Partitionstabelle und Partitionszahl (`Raw disk image, MBR, 2 partitions, 4.0 MiB`; dafür höchstens 4 MiB gelesen) – und für lokale Dateien mit installiertem `sift`-Extra die Art laut sift. Eine Zeile öffnet *Disk-Image…* (Disk-Images) oder *Eigenschaften…*; Doppelklick nimmt das Passende. |
 | Mit sift analysieren / Ordner mit sift analysieren | Rechtsklick (der Ordner-Eintrag auch auf freie Fläche), das Menü Aktionen, *Tools → Mit sift analysieren* | Öffnet das Dock *Analyse (sift)* (sifts Sieb-Icon, `Strg+Umschalt+I`) und erklärt die Datei dort ohne Modell. Mehrere gewählte Dateien oder ein Ordner (der gewählte, sonst der angezeigte) werden als ein Batch für das aktive LLM-Profil angeboten; *Tools → Mit sift analysieren* nimmt die Auswahl, ohne Auswahl den angezeigten Ordner. sifts eigene Ordner-Zusammenfassung (`sift --dir-summary`, ab sift 0.1.96) gehört nicht zum Dock: ein Ordner wird Datei für Datei analysiert. Ohne sift (axross-slim oder eine Installation aus dem Quellcode ohne das Extra `sift`) sagt jeder Eintrag, dass sift in axross-full oder im Extra `axross[sift]` steckt, mit Link auf *Hilfe → Funktionen…*. |
 | Dateityp erkennen… | Rechtsklick (Auswahl) | Eine Zeile pro Eintrag: der echte Typ laut Inhalt (Magic Bytes über Qts MIME-Datenbank, puremagic, eine eingebaute Signaturtabelle), der MIME-Typ, was die Endung behauptet, und eine hervorgehobene *Abweichung*, wenn sie sich widersprechen, Größe, bei Text die Zeichenkodierung und die Zeilenenden. Liest höchstens 64 KiB je Datei über das Backend, außerhalb des GUI-Threads, mit 15 s Zeitlimit je Datei – ein Server, der nicht antwortet, ergibt eine Zeile „timed out“. Lokale Dateien zeigen auch die Beschreibung von `file(1)`, wenn es installiert ist. Skripte: `axross.file_type(b, path)`. |
-| Terminal hier öffnen | Rechtsklick (auch auf freie Fläche) | Öffnet eine Shell im Terminal-Dock im Ordner: ein gewählter Ordner, sonst der angezeigte. Lokale Panes bekommen eine lokale Shell, die in dem Ordner startet; SFTP-/SCP-Panes eine Shell auf derselben SSH-Verbindung, gefolgt von `cd -- '<ordner>'` (mit `shlex.quote` maskiert). Ausgegraut, mit dem Grund als Tooltip, bei Protokollen ohne Shell. |
+| Terminal hier öffnen | Rechtsklick (auch auf freie Fläche) | Öffnet eine Shell in einem neuen Terminal-Pane neben dem Pane (oder im Terminal-Panel, wenn *Bearbeiten → Einstellungen… → Terminal* es so festlegt) im Ordner: ein gewählter Ordner, sonst der angezeigte. Lokale Panes bekommen eine lokale Shell, die in dem Ordner startet; SFTP-/SCP-Panes eine Shell auf derselben SSH-Verbindung, gefolgt von `cd -- '<ordner>'` (mit `shlex.quote` maskiert). Ausgegraut, mit dem Grund als Tooltip, bei Protokollen ohne Shell. |
 | Externes Terminal hier öffnen | Rechtsklick (lokale Panes) | Startet `$TERMINAL`, sonst das erste installierte von x-terminal-emulator, gnome-terminal, konsole, xfce4-terminal, alacritty, kitty, foot, wezterm, xterm – mit dem Ordner als Arbeitsverzeichnis, eigenständig, ohne Shell dazwischen. |
-| Duplikatsuche | Menü Ansicht, `Strg+Umschalt+D` | Gruppiert indizierte Dateien nach Inhalts-Hash und verschiebt überzählige Kopien in den Papierkorb – siehe *Duplikatsuche* unter *Werkzeuge*. |
+| Duplikatsuche | Menü Tools, `Strg+Umschalt+D` | Gruppiert indizierte Dateien nach Inhalts-Hash und verschiebt überzählige Kopien in den Papierkorb – siehe *Duplikatsuche* unter *Werkzeuge*. |
 | Medien ansehen… / Ausgewählte Medien ansehen… | Rechtsklick, Menü Ansicht | Bilder, PDFs und Videos des Ordners (optional rekursiv) oder der Auswahl als Übersichtsraster, Viewer zum Durchklicken oder Diashow – siehe *Editoren und Viewer*. |
 | Metadaten anzeigen… / entfernen… / exportieren… | Rechtsklick | EXIF / GPS / XMP / IPTC, Office-Eigenschaften, PDF-Info, Audio-/Video-Tags der Auswahl – oder des ganzen Ordners, wenn nichts ausgewählt ist (Unterordner optional) – siehe *Datei-Metadaten*. |
 | Kopieren / Ausschneiden / Einfügen | Rechtsklick (Einfügen auch auf freier Fläche), `Strg+C` / `Strg+X` / `Strg+V` | Kopieren merkt sich die Auswahl für Einfügen und legt ihre Pfade als Text für andere Programme in die Zwischenablage; Ausschneiden merkt sich die Auswahl und entfernt nichts (die Einträge sind abgeblendet); Einfügen in einem beliebigen Pane kopiert die kopierten Einträge oder verschiebt die ausgeschnittenen über die Übertragungen in dessen Ordner – siehe *Übertragungen*. Ausgeschnitten, aber nie eingefügt, bleibt alles, wo es ist. *Weitere ▸ Pfad kopieren* legt nur die Pfade in die Zwischenablage. |
@@ -845,7 +916,7 @@ seiner Beschriftung.
 
 ## Dateien finden
 
-**Bearbeiten → Dateien finden…** (`Alt+F7` oder `Strg+Alt+F`; im Rechtsklick eines
+**Suche → Dateien finden…** (`Alt+F7` oder `Strg+Alt+F`; im Rechtsklick eines
 Panes *In diesem Ordner suchen…*) durchsucht Ordner auf allen offenen
 Verbindungen gleichzeitig – lokal, SFTP, SMB, S3, … – und auf Wunsch den
 Offline-Index. `Strg+F` bleibt der Live-Filter des Panes.
@@ -883,9 +954,9 @@ Bookmarks-Menü, mit Lupen-Icon); ein Klick führt sie erneut auf den
 Ordnern aus, deren Verbindung offen ist. Gespeichert wird sie in
 `bookmarks.json` bei den anderen Bookmarks.
 
-**Bearbeiten → Aktiven Ordner indizieren…** trägt Namen, Größen und Daten unterhalb
+**Suche → Aktiven Ordner indizieren…** trägt Namen, Größen und Daten unterhalb
 des Ordners des aktiven Panes in den Offline-Index ein – nur so wird er
-gefüllt. *Ansicht → Im Index suchen…* (`Strg+Umschalt+F`) durchsucht ihn in einem
+gefüllt. *Suche → Im Index suchen…* (`Strg+Umschalt+F`) durchsucht ihn in einem
 Fenster, das neben dem Hauptfenster offen bleibt (Strg+Umschalt+F holt es
 wieder nach vorn); das Fenster zeigt die Index-Datei.
 
@@ -901,7 +972,7 @@ wieder nach vorn); das Fenster zeigt die Index-Datei.
   Gebrauch, solange es am neuen keinen gibt – `XDG_DATA_HOME` zu setzen
   verwaist also nichts. `cas.sqlite` folgt denselben Regeln
   (`$AXROSS_CAS_DB`). *Bearbeiten → Einstellungen… → Suche* zeigt beide Pfade.
-- **Wie er gefüllt und aktualisiert wird.** *Bearbeiten → Aktiven Ordner indizieren…*
+- **Wie er gefüllt und aktualisiert wird.** *Suche → Aktiven Ordner indizieren…*
   (oder *Aktuelles Pane indizieren…* in *Im Index suchen*) durchläuft den Ordner des
   aktiven Panes rekursiv über seine Verbindung – jedes Backend, versteckte
   Einträge eingeschlossen, höchstens 50 Ebenen und 1 000 000 Einträge pro
@@ -1032,6 +1103,35 @@ Panel – auch wo der Window Manager keine Titelleiste zeichnet
 vom Window Manager verschieben. Ein Doppelklick auf die Titelleiste
 eines floating Panels dockt es wieder an.
 
+Was ein Doppelklick (oder `Eingabe`, *Öffnen*) öffnet, hängt allein von der
+Datei ab, nie davon, wo sie liegt: Markdown im Markdown-Viewer, ein Bild
+im Bildbetrachter, ein PDF oder ein Video im Medien-Viewer, eine
+Audiodatei im Mediaplayer, eine Schrift in der Schriftvorschau, ein
+Archiv (ZIP, tar) in der Archivansicht, eine SQLite-Datenbank (an ihren
+ersten Bytes erkannt) im SQLite-Browser, ein Office-Dokument oder ein
+HEIC-Bild in der Anwendung des Desktops (axross hat dafür keinen eigenen
+Viewer; *Öffnen mit ▸ Archiv-Preview* listet eine .docx trotzdem),
+andere Binärdateien im Hex-Editor, Text (auch HTML; *Öffnen mit ▸
+Gerendert öffnen (sicher)* zeichnet es, ohne etwas zu laden, das es nennt) im
+Editor; eine Datei, deren Name nichts sagt, wird an ihren ersten Bytes
+erkannt (ein PNG ohne Endung öffnet als Bild), ein bekannter Textname ist
+Text. F3 öffnet dasselbe, die Editoren schreibgeschützt. Auf einem Server,
+einem Telefon oder im RAM-Workspace bekommen der Bildbetrachter, die
+Archivansicht, die Schriftvorschau, ein Video und die Anwendung des
+Desktops eine private Kopie (nur du kannst sie lesen, im Spool-Ordner von
+axross), geholt mit einem Fortschrittsfenster und Abbrechen; über 64 MB
+erst nach einer Rückfrage. Die Kopie der System-Anwendung ist
+schreibgeschützt: Was jenes Programm speichert, wird nicht auf den Server
+zurückgeschrieben (kopiere die Datei in ein lokales Pane, um sie dort zu
+bearbeiten). Text- und Hex-Editor und der SQLite-Browser schreiben selbst
+zurück, nachdem sie geprüft haben, ob sich die Datei inzwischen geändert
+hat. Die Kopie geht, wenn das Bild dekodiert ist, wenn die Archivansicht
+schließt oder ein anderes Archiv zeigt, und spätestens, wenn axross
+endet. Eine entfernte Datei, die in ein anderes Programm gezogen wird,
+kommt als solche Kopie an: Das erste Ziehen holt sie im Hintergrund, das
+nächste übergibt sie. Ein Sicherheitsmodus ohne Vorschauen öffnet Bilder,
+PDFs, Videos und Datenbanken in den Editoren, überall gleich.
+
 - **Texteditor** (built-in) – jede zum Bearbeiten geöffnete Datei ist
   ein Tab eines Editor-Fensters (F4 oder *Öffnen mit ▸ Als Text öffnen* im Pane, lokal oder
   remote): Syntax-Highlighting (Pygments; die Sprache nach Name oder
@@ -1062,6 +1162,216 @@ eines floating Panels dockt es wieder an.
   umgebrochen; ohne Hauptfenster geöffnet, wird die Datei im Hintergrund
   gelesen („Wird geladen…“).
 - **Hex-Editor** – nützlich für Triage auf Remote-Dateien.
+- **SQLite-Browser** – ein Doppelklick oder Eingabe auf eine SQLite-Datenbank
+  öffnet sie in einem eigenen Fenster: links ihre Tabellen, Ansichten,
+  Indizes und Trigger, rechts die Zeilen der gewählten. Eine Datenbank wird
+  an ihren ersten 16 Bytes erkannt, nicht am Namen: Eine Datei namens `.db`,
+  die keine ist, öffnet weiterhin der Hex-Viewer, und *Öffnen mit ▸ Als
+  SQLite-Datenbank öffnen* (auch *Pane → Als SQLite-Datenbank öffnen*)
+  öffnet jede Datei. F3 öffnet sie schreibgeschützt (in einem eigenen
+  Fenster, wenn sie schon zum Schreiben offen ist).
+  - **Lokal und entfernt.** Eine lokale Datei wird an Ort und Stelle
+    geöffnet, gelesen und geschrieben. Eine Datei auf jeder anderen
+    Verbindung (SFTP, S3, WebDAV, ADB, ein MTP-Telefon, …) wird in eine
+    private temporäre Kopie heruntergeladen (über 64 MB mit Rückfrage) und
+    in dieser Version nur gelesen: Das Fenster sagt *Entfernte Datenbank:
+    in dieser Version nur lesbar* und bietet keinen Schalter – um sie zu
+    ändern, kopiere sie in einen lokalen Ordner, bearbeite sie dort und
+    kopiere sie zurück. Das Zurückschreiben einer entfernten Datenbank ist
+    für eine spätere Version geplant. Ein lokaler Pfad, der der Mount
+    eines entfernten Dateisystems ist, wird ebenso behandelt – in eine
+    private Kopie geholt und nur gelesen, dort wird nichts geschrieben
+    (auch nicht SQLites `-shm`) –, und das Fenster sagt, welcher: der Ordner
+    eines MTP-Telefons (axross' eigener oder der `gvfs/mtp:`-Ordner eines
+    Desktops), jeder andere GVFS-Mount, ein FUSE-Mount (sshfs, rclone, *Als
+    FUSE mounten*), ein Netzwerk-Dateisystem (NFS, SMB/CIFS, 9p, Ceph, …),
+    ein mit einem Host oder einer virtuellen Maschine geteilter Ordner
+    (vboxsf, virtiofs, drvfs von WSL, …);
+    ein FUSE-Dateisystem auf einer lokalen Platte (NTFS, exFAT) ist eine
+    lokale Platte. Bis der Pfad geprüft ist, sagt das Fenster *WIRD
+    GEÖFFNET…*. (Ein Hochladen, das eine frühere Version nicht
+    abschloss, wird einmal gemeldet, mit jeder Datei, die es auf dem Server
+    gelassen haben kann, und wie der alte Stand wiederherzustellen ist;
+    daran wird nichts automatisch geändert.) Die Kopie wird entfernt, wenn
+    das Fenster schließt.
+  - **Daten.** Zeilen kommen seitenweise (200; *Einstellungen → Dateien &
+    Panes → SQLite-Browser*), beim Scrollen mehr – nie eine ganze Tabelle.
+    Ein Klick auf einen Spaltenkopf sortiert, die Zelle über jeder Spalte
+    filtert (`abc` enthält, `=abc`, `<>abc`, `<5`, `>=5`, `NULL`, `!NULL`),
+    *Gehe zu* (Strg+G) beginnt bei einer rowid – alles erledigt SQLite,
+    nichts geschieht im Speicher. Die Zeilenzahl wird im Hintergrund
+    gelesen. Eine Zelle zeigt, was gespeichert ist: `NULL` in Grau, ein
+    BLOB als seine Größe und ersten Bytes, und die Statuszeile nennt die
+    Speicherklasse (SQLite typisiert Werte, nicht Spalten: Ein Text in
+    einer INTEGER-Spalte wird als Text gezeigt, und das wird gesagt). Ein
+    Doppelklick auf ein BLOB oder einen langen Text öffnet die Zelle: der
+    Text zum Bearbeiten, ein Hex-Dump, ein Bild, wo das BLOB eines ist,
+    *In Datei speichern…* und *Aus Datei laden…* (ein Text, den der Editor
+    verändert zurückgäbe – CRLF-Zeilenenden, ein geschütztes Leerzeichen,
+    ein Zeilentrenner –, wird gezeigt, nicht bearbeitet: *Speichern als*
+    NULL lässt sich weiter übernehmen, einen anderen Text setzt ein UPDATE
+    im SQL-Editor). Eine Änderung im Zellenfenster, die nicht gespeichert
+    wird – die Zeile hat sich inzwischen geändert, durch eine eigene frühere
+    Änderung, einen Trigger oder ein anderes Programm –, öffnet das Fenster
+    wieder mit dem Eingegebenen und dem, was an der Zeile anders ist (wird
+    die Zeile nicht mehr gezeigt, kommt der Text in die Zwischenablage). Das
+    Kontextmenü wirkt auf die Zeile der Tabelle, auf der es geöffnet wurde,
+    oder sagt, dass sie nicht mehr da ist (*Zelle öffnen…*, *Nach diesem
+    Wert filtern*, *Nach dieser Spalte sortieren* – Sortieren auch von der
+    Tastatur –, *Zeile duplizieren*); *Auf NULL setzen* und *Zeilen
+    löschen…* wirken auf die Auswahl – *Zeilen löschen…* höchstens 2.000
+    Zeilen auf einmal, *Auf NULL setzen* höchstens 200 Zeilen (2.000
+    Zellen), und es sagt, wenn es dort aufhört – und tun nichts, wenn die
+    Zeilen neu gelesen wurden, während das Menü offen war. *Auf NULL
+    setzen* ist eine Änderung für alle seine Zeilen: Es lässt den INTEGER
+    PRIMARY KEY, den Schlüssel einer WITHOUT-ROWID-Tabelle und
+    NOT-NULL-Spalten aus (unter dem Raster gesagt), und eine Zeile, die es
+    nicht setzen kann, nimmt die ganze Änderung zurück, einmal gesagt.
+    *Kopieren* nimmt höchstens 5.000 Zeilen und 8 MB Text (es sagt, wenn
+    es dort aufhört); eine große Kopie entsteht im Hintergrund, unter dem
+    Raster gesagt, und entfällt, wenn inzwischen anderer Text kopiert,
+    eine andere Tabelle gezeigt oder das Fenster geschlossen wird. Bei
+    einer Tabelle mit
+    mehr als 256 Spalten wählt *Spalten…*, welche angezeigt werden.
+  - **Änderungen warten auf Festschreiben.** Eine Zelle an Ort und Stelle
+    bearbeiten, *Zeile hinzufügen…* (Einfg), *Duplizieren* (Strg+D: die
+    ausgewählten Zeilen, höchstens 200, als eine Änderung; die aktuelle
+    Zeile, wenn keine ausgewählt ist), *Löschen…* (Entf), *NULL setzen*
+    (Strg+0): Jede Änderung kommt in eine
+    ausstehende Transaktion. Die Leiste zeigt, wie viele warten, der Reiter
+    *Änderungen* führt sie mit ihren Anweisungen auf, *Letzte zurücknehmen*
+    (Strg+Z) nimmt die neueste zurück, *Verwerfen* alle, und *Festschreiben*
+    (Strg+S) schreibt sie. Bis dahin sehen andere Programme die Datenbank,
+    wie sie war – und können nicht in sie schreiben: Das Fenster hält ihre
+    Schreibsperre, solange Änderungen ausstehen (nach einer großen Änderung
+    können sie sie womöglich nicht einmal lesen), also schreibe bald fest
+    oder verwirf. Eine Zeile wird nur geändert, solange sie noch enthält,
+    was gelesen wurde: Hat ein anderes Programm sie inzwischen geändert,
+    wird die Änderung abgelehnt und die Zeilen werden neu gelesen; über eine
+    Ansicht nur, wenn genau eine Zeile der Ansicht diese Werte hat. Andere
+    SQLite-Programme hält SQLites eigene Sperre in Ordnung.
+  - **Lass kein anderes Programm eine Datei über eine Datenbank kopieren
+    oder verschieben, während sie hier offen ist** – das verlangt SQLite
+    selbst (sqlite.org, *How To Corrupt An SQLite Database File*). axross
+    lehnt das Festschreiben ab, wenn eine andere Datei an ihre Stelle
+    umbenannt oder sie verschoben oder gelöscht wurde (es prüft beim
+    Festschreiben, ob es noch dieselbe Datei ist), und bietet *Kopie
+    speichern…* und *Verwerfen* an. Ein Überschreiben an Ort und Stelle
+    (`cp andere.db app.db`) wird nie erkannt: Ein Festschreiben danach
+    schreibt in die andere Datei und kann sie beschädigen. Eine ausstehende
+    Änderung liegt bis 256 MB im Speicher, nicht in der Datei; eine
+    inzwischen darüber verschobene Datei beschädigt sie nicht. Eine größere
+    Änderung wird vor dem Festschreiben zum Teil in die Datei geschrieben,
+    wie SQLite es tut, und die Zeile unter der Leiste sagt es: Bis zum
+    Festschreiben oder Verwerfen wird dann eine Datei, die ein anderes
+    Programm über die Datenbank verschiebt, beim nächsten Öffnen
+    beschädigt. Schreibe fest oder verwirf, bevor ein anderes Programm die
+    Datei ersetzt. *Aktualisieren* (Strg+R) einer Arbeitskopie holt die
+    Datei erneut, sobald nichts aussteht.
+    *Datenbank ▸ Kopie speichern…* schreibt die Datenbank, wie das Fenster
+    sie zeigt – mit den ausstehenden Änderungen –, jederzeit in eine neue
+    Datei (steht nichts aus, als SQLites eigene Seitenkopie, genau): unter
+    einem vorläufigen Namen daneben angelegt und an ihren
+    Platz umbenannt, nie über eine Datenbank, die ein anderes axross-Fenster
+    offen hat, und nie über eine Datei, neben der ein Journal oder Log liegt
+    (das nächste Programm spielte es in die Kopie). *Aktualisieren*
+    (Strg+R) öffnet die Datei, die jetzt den Namen trägt, sobald nichts
+    aussteht. Rollt SQLite die ausstehenden Änderungen von sich aus zurück –
+    beim Festschreiben auf eine volle Platte, bei einer Anweisung, der der
+    Speicher ausgeht, bei einer angehaltenen schreibenden Anweisung –, sagt
+    das Fenster es sofort, und was sie waren, kommt als Skript in den
+    SQL-Editor, um es wieder auszuführen, sobald die Ursache weg ist;
+    Festschreiben meldet nie Änderungen, die es nicht geschrieben hat.
+  - **Sicherungen.** Vor der ersten Änderung einer lokalen Datei wird
+    daneben eine Sicherungskopie geschrieben (`name.axross-datum.bak`,
+    unter einem vorläufigen Namen geschrieben und umbenannt, wenn sie
+    vollständig ist; eine Einstellung); nur die neuesten drei davon bleiben
+    (*Sicherungen je Datenbank*, 0 behält alle) – eine eigene `.bak`-Datei
+    wird nie angerührt. Lässt sich die Sicherung nicht schreiben (eine
+    volle Platte), wird gefragt, ob ohne sie geändert werden soll. Eine Datenbank mit Triggern sagt das zuerst
+    – sie laufen, wenn Zeilen geschrieben werden.
+  - **Schema.** Spalten, Typen, Schlüssel, Standardwerte, Fremdschlüssel,
+    Indizes, Trigger und die `CREATE`-Anweisung; *Tabelle anlegen…*,
+    *Tabelle umbenennen…*, *Spalte hinzufügen / umbenennen / löschen…*,
+    *Index anlegen…*, *Löschen (DROP)…*. Was SQLite nicht an Ort und Stelle
+    ändern kann (eine Spalte, die indiziert oder Teil eines Schlüssels
+    ist), wird gesagt; der Browser baut keine Tabellen neu auf.
+  - **SQL.** Ein Editor mit Hervorhebung, ein Verlauf je Datenbank, Werte
+    für `?` und `:name`, *Abfrageplan erklären*. F5 oder Strg+Eingabe führt
+    das Skript aus (oder den markierten Teil), *Stopp* unterbricht es. Ein
+    Skript, zu lang für den Editor – über 2.000.000 Zeichen oder 10.000
+    Zeilen, eine Zeile über 100.000 Zeichen oder lange Zeilen von über
+    300.000 insgesamt, gemessen an dem, was der Editor nach einem Einfügen
+    hielte –, wird beiseite geladen: sein Anfang wird gezeigt, Ausführen
+    führt alles aus, weitere Einfügungen kommen dazu, und *Geladenes Skript
+    verwerfen* gibt den Editor zurück, wie er vorher war (nichts Getipptes
+    geht verloren; Schließen fragt, solange so ein Skript nicht ausgeführt
+    wurde). Ein Skript aus dem Verlauf ersetzt den Text des Editors als eine
+    Bearbeitung, die Strg+Z zurücknimmt. Ein Skript, das die Datenbank ändert, läuft in der ausstehenden Transaktion
+    und fragt zuerst, wenn es etwas löscht (DROP), jede Zeile löscht oder
+    ändert oder aus mehr als einer Anweisung besteht. `ATTACH`, `VACUUM`,
+    Transaktionsanweisungen und die Pragmas, die einen Schutz schwächen,
+    werden abgelehnt – auch `journal_mode` `OFF` oder `MEMORY` und
+    `synchronous=OFF`: Sie geben das atomare Festschreiben auf, und
+    Verwerfen könnte eine halbe Änderung in der Datei lassen. Wird eine schreibende Anweisung angehalten, rollt
+    SQLite die ganze ausstehende Transaktion zurück, nicht nur diese
+    Anweisung: Warten Änderungen, fragt das Fenster vorher.
+  - **Datenbank.** Seitengröße, Kodierung, Journal-Modus, Journal-Dateien,
+    der geltende Schutz sowie *Integritätsprüfung*, *Schnellprüfung*,
+    *Fremdschlüsselprüfung*. *Datenbank ▸ CSV importieren…* (eine Vorschau
+    mit erratenem Trennzeichen, Kodierung und Typen) und *Exportieren…*
+    (die angezeigten Zeilen oder das Ergebnis als CSV, JSON oder SQL; die
+    ganze Datenbank als SQL-Skript, mit `user_version`, `application_id`
+    und ihren FTS- und R*Tree-Tabellen) – nie auf die offene Datenbank
+    selbst.
+  - **Schreibgeschützt** öffnet eine Datenbank, wenn die Datei nicht
+    geschrieben werden kann oder die Einstellung es sagt; das Abzeichen
+    zeigt es, und die Schaltfläche daneben schaltet um (gibt es keine, sagt
+    die Zeile unter der Leiste, warum). Eine Datenbank eines als Produktion
+    markierten Profils oder eine aus einem Archiv wird hier nur gelesen,
+    ganz ohne Schalter: Nimm die Markierung vom Profil, oder exportiere eine
+    Kopie. Eine leere Datei öffnet schreibgeschützt, als noch keine
+    Datenbank: *Schreibbar machen…* macht sie mit der ersten Änderung zu
+    einer. Eine Datenbank im WAL-Modus, die nur angesehen wird, öffnet
+    schreibgeschützt, wie SQLite sie für jeden Leser öffnet, und die `-wal`
+    und `-shm`, die das anlegt, werden beim Schließen wieder entfernt, wenn
+    kein anderes Programm sie nutzt; nur wo ihr Ordner keine solche Datei
+    nimmt, öffnet sie *unveränderlich* (immutable) und wird neu gelesen,
+    sobald ein anderes Programm sie geschrieben hat. Eine Datei schreibt
+    immer nur ein Fenster. In einem schmalen
+    Fenster kommt, was nicht passt, unter *Mehr* (auch *Zu rowid gehen…*),
+    und unter 640 Pixeln klappt die Schema-Liste weg (*Datenbank ▸
+    Schema-Liste* oder Strg+F holt sie zurück; von dir weggeklappt, bleibt
+    sie weg); in einem niedrigen Fenster rollt der Reiter. Der Zustand der
+    Datenbank – Produktion, eine entfernte oder nur lesbare Datei, eine
+    Arbeitskopie – bleibt in höchstens zwei Zeilen unter der Leiste,
+    *Details…* sagt alles. Escape leert ein Feld mit Text, sonst schließt es
+    das Fenster (im SQL-Editor tut es nichts).
+  - **Eine Datenbank von woanders gilt als feindlich.** Das SQL in ihren
+    Ansichten und Triggern darf keine Funktionen mit Nebenwirkungen
+    aufrufen und keine Erweiterungen laden, keine andere Datei lässt sich
+    anhängen, jede Anweisung hat ein Stopp, jedes Lesen – eine Seite, eine
+    Zählung, ein Export, eine Kopie, eine Zelle –, das mehr als 3 GB von
+    SQLites Speicher braucht, wird angehalten (die ausstehenden Änderungen
+    bleiben; eine schreibende Anweisung, auch eine TEMP-Tabelle, hält es
+    nie an), ein Wert, den eine Ansicht, eine Anweisung des SQL-Editors oder
+    eine generierte Spalte
+    berechnet oder liest, ist höchstens 256 MB groß – auch ein gespeicherter
+    Wert einer Tabelle, durch sie gelesen (lies ihn im Raster der Tabelle
+    selbst, das jeden Wert liest, oder mit `length()` oder `substr()`) –, und
+    eine TEMP-Tabelle oder -Ansicht
+    darf nicht den Namen einer Tabelle der Datei tragen (sie träte an ihre
+    Stelle). Eine Zeile entsteht ganz, bevor sie angehalten werden kann:
+    Ihr Speicher ist durch 256 MB mal ihre Spalten begrenzt. (SQLites
+    `printf()` und `format()` geben für einen längeren Wert NULL, keinen
+    Fehler: Ein solcher Wert erscheint als NULL.) Eine Pipe, ein Gerät oder
+    ein Ordner mit dem Namen der Datenbank, ihres Journals, ihres WAL oder
+    ihres gemeinsamen Speichers wird in Worten abgelehnt – erscheint er,
+    während das Fenster offen ist, vor dem nächsten Lesen oder Ändern, das
+    für immer darauf warten würde. Eine Datei, deren
+    Ansichten, Trigger oder Fremdschlüssel tief genug verkettet sind, um
+    SQLite zum Absturz zu bringen, wird nicht geöffnet. Nichts davon läuft
+    im Thread des Fensters.
 - **Markdown-Viewer** – F3 / Doppelklick auf eine `.md`-, `.markdown`-,
   `.mdown`- oder `.mkd`-Datei, lokal oder remote (F4 bearbeitet sie
   weiterhin): GitHubs Markdown (Tabellen, Aufgabenlisten, Durchstreichen,
@@ -1393,7 +1703,7 @@ eines floating Panels dockt es wieder an.
   100 000 Kanäle). Ein Schloss an jedem Konto und Gespräch zeigt den Schutz:
   TLS zum Server, Ende-zu-Ende verschlüsselt (alle Schlüssel geprüft oder
   nicht) oder Klartext.
-- **Bluetooth** (mitgelieferte Extension; *Tools → Bluetooth* bietet
+- **Bluetooth** (mitgelieferte Extension; *Tools → Geräte → Bluetooth* bietet
   an, sie einzuschalten) – ein Panel, um Lautsprecher, Kopfhörer und andere
   Bluetooth-Geräte über BlueZ (`bluetoothd`) am System-D-Bus zu
   verbinden; es startet kein Programm. Es zeigt den Adapter (bei
@@ -1475,7 +1785,7 @@ eines floating Panels dockt es wieder an.
   nicht verfügbar). Ohne System-D-Bus, ohne laufenden `bluetoothd` oder
   ohne Adapter sagt das Panel das und bietet nichts weiter an; es merkt,
   wenn der Dienst startet oder ein Adapter eingesteckt wird. Nur Linux.
-- **Audio-Mixer** (mitgelieferte Extension, **Tools → Audio-Mixer**
+- **Audio-Mixer** (mitgelieferte Extension, **Tools → Audio → Audio-Mixer**
   bietet an, sie einzuschalten) – alle Sound-Einstellungen in einem Panel.
   *axross*: die Master-Lautstärke mit Mute und Ausgabegerät und je Quelle
   – Media Player, Agent voice, Media preview – ein Kanal mit eigener
@@ -1583,12 +1893,12 @@ jedem von ihnen öffnet seinen Teil dieses Abschnitts.
 
 ### Duplikatsuche
 
-*Ansicht → Duplikatsuche…* (`Strg+Umschalt+D`; im Pane Rechtsklick →
+*Tools → Duplikatsuche…* (`Strg+Umschalt+D`; im Pane Rechtsklick →
 *Analysieren → Duplikatsuche…*) arbeitet mit dem Duplikat-Index (`cas.sqlite`,
 siehe *Der Offline-Index*).
 Er gruppiert indizierte Dateien nach Inhalts-Hash, die größte Verschwendung zuerst: jede Gruppe zeigt den Platz, den sie freigäbe, die Statuszeile die Summe. Leere Dateien und Gruppen, die nur Hardlinks einer Datei sind, bleiben verborgen, solange *Leere Dateien* / *Hardlinks* nicht angehakt ist. *Filter* (Text oder Muster wie `*.jpg *.png`; `Strg+F`), *Mindestens* (eine Größe) und *Sortieren* (freizugebender Platz, Größe, Kopien, Name, Ordner) grenzen die Liste ein; die Kopien einer Gruppe stehen in der Reihenfolge, in der sie behalten werden (die erste bleibt). *Aus aktivem Pane neu aufbauen…* hasht den Ordner im Hintergrund mit Anzahl, Bytes und *Abbrechen*: Unveränderte Dateien werden nicht neu gehasht, seit dem letzten Scan verschwundene Dateien verlassen den Index, und der Bericht nennt Dateien, die nicht lesbar waren, Ordner, die sich nicht auflisten ließen, und übersprungene FIFOs, Sockets oder Geräte (nie gelesen: das könnte hängen). Ein Backend ohne eigene Inhalts-Prüfsumme (SMB, einfaches FTP, WebDAV nur mit ETags) lässt seine Dateien stattdessen lesen – nur die, deren Größe eine andere Datei teilt, und nur so weit, wie ihre ersten 64 KiB übereinstimmen; ein ETag zählt nie als Hash. *Alle Duplikate markieren (erste behalten)* behält die älteste Kopie; *Markieren und behalten…* (auch im Kontextmenü) behält die neueste Kopie, den kürzesten Pfad oder eine Kopie in einem Ordner, oder markiert die Kopien in einem Ordner; ein Hardlink einer behaltenen Kopie wird nie markiert, und Hardlinks zählen nicht als freizugebender Platz. *Auswahl in den Papierkorb verschieben…* (`Entf`) verschiebt die markierten Kopien in den axross-Papierkorb, nachdem live geprüft ist, dass eine echte andere Kopie bleibt. `Eingabe` öffnet den enthaltenden Ordner, die Zeile unter der Liste zeigt die aktuelle Zeile vollständig (exakte Größe, Hash, Hardlinks), und `ax-cas://…`-URLs lassen sich kopieren. Tausende Gruppen erscheinen stückweise, während das Fenster bedienbar bleibt.
 
-*Ansicht → Duplikat-Index & Verlauf…* zeigt den Index für sich: jeder
+*Tools → Duplikat-Index & Verlauf…* zeigt den Index für sich: jeder
 Neuaufbau wird als Scan festgehalten und mit Ordner, Backend, Beginn und
 Ende, den indizierten Dateien, den noch im Index stehenden Dateien, den
 Duplikatgruppen und seinem Status gelistet. *Duplikate zeigen* öffnet die
@@ -1603,7 +1913,7 @@ Ordner ist unbekannt).
 
 ### Speicherbelegung
 
-*Ansicht → Speicherbelegung…* ist eine Tabelle mit der Kapazität jeder offenen
+*Tools → Speicherbelegung…* ist eine Tabelle mit der Kapazität jeder offenen
 Verbindung (jede Verbindung einmal, egal wie viele Panes sie zeigen):
 Backend, Protokoll, gesamt, belegt, frei und ein Balken des belegten
 Anteils. Die Abfragen laufen außerhalb des GUI-Threads, jede mit eigenem
@@ -1614,7 +1924,7 @@ nicht 0 %; die Zeile darunter zählt sie. *Aktualisieren* misst neu.
 
 ### Geplante Jobs
 
-*Ansicht → Geplante Jobs…* startet ein gespeichertes Skript (das
+*Tools → Geplante Jobs…* startet ein gespeichertes Skript (das
 Scripts-Dock) in einem Intervall: dem Job einen Namen, den Namen des
 Skripts und ein Intervall geben (5 Minuten, 15 Minuten, 1 Stunde, 6
 Stunden, 1 Tag oder ein eigenes von mindestens 300 s) und *Hinzufügen*.
@@ -1658,13 +1968,250 @@ Job-Zeile, die sich nicht lesen lässt, wird vor dem nächsten Speichern in
   *Papierkorb anzeigen…* stellt wieder her, und Reste, die älter als eine
   Stunde sind, entfernt ein Pane, wenn es ihren Ordner öffnet.
 
+### Nachrichten
+
+**Tools → Nachrichten…** (Strg+Alt+M) öffnet SMS und MMS eines
+Telefons, seine Unterhaltungen und Kontakte in einem eigenen Fenster –
+gelesen, geschrieben und gesendet – über USB (ADB, mit der Begleit-App)
+oder Bluetooth. Es öffnet sich auch aus dem Android-Gerät-Fenster (*SMS →
+Nachrichten öffnen…*) und aus dem Bluetooth-Panel (*Nachrichten…* bei
+einem gekoppelten Telefon). **Ein Fenster je Telefon:** Ein Fenster gehört
+sein Leben lang zu einem Telefon – seiner eigenen Seriennummer (ein
+Telefon über USB und über das Netzwerk ist ein Fenster) oder seiner
+Bluetooth-Adresse –, und zwei Telefone, auch zwei desselben Modells, haben
+zwei Fenster, die nichts teilen. Die Liste *Telefon* oben nennt jedes
+gerade verbundene Telefon (Modell, Seriennummer oder Profilname und den
+Weg dorthin); ein anderes zu wählen öffnet dessen Fenster.
+
+- **Unterhaltungen und der Chat.** Links stehen die Unterhaltungen (Foto
+  oder Initialen, Name, die letzte Nachricht, ihre Zeit, die Zahl der
+  ungelesenen), gefiltert durch das Suchfeld beim Tippen; Eingabe darin
+  durchsucht die Nachrichten auf dem Telefon. *Kontakte* zeigt das
+  Adressbuch; Eingabe oder Doppelklick schreibt an einen Kontakt. Rechts
+  ist der Chat: empfangene Nachrichten links, deine rechts mit ihrem
+  Zustand (… wird gesendet, ✓ gesendet, ✓✓ zugestellt, ⚠ fehlgeschlagen –
+  Rechtsklick *Erneut senden*; ? vielleicht gesendet – Rechtsklick *Beim
+  Telefon nachfragen*), eine Zeile je Tag, die Bilder einer MMS
+  im Chat (Doppelklick: *Anhänge speichern…*). Ältere Nachrichten werden
+  beim Hochscrollen gelesen – eine Unterhaltung mit 100.000 Nachrichten
+  wird seitenweise gelesen, nie ganz. Rechtsklick auf eine Unterhaltung:
+  *Als gelesen markieren*, *Als ungelesen markieren*, *Unterhaltung
+  exportieren…*, *Unterhaltung löschen…*; auf eine Nachricht: *Text
+  kopieren*, *Anhänge speichern…*, *Löschen…* (fragt; Android lässt nur
+  die Standard-SMS-App Nachrichten ändern).
+- **Schreiben.** Unter dem Chat tippen; Strg+Eingabe oder *Senden* sendet
+  - nichts sonst. *Neue Nachricht* (Strg+N) nimmt Empfänger mit Namen
+  (aus den Kontakten ergänzt) oder Nummer, mehrere durch Kommas getrennt;
+  mehr als einer fragt zuerst und nennt sie, und jeder bekommt eine
+  eigene SMS (über die Begleit-App höchstens 10 Empfänger je Versand,
+  5000 Zeichen, 30 Teile und 20 Nachrichten pro Minute, 100 pro Stunde –
+  ihre Grenzen). Die Zeile unter dem Text zählt wie das Telefon: GSM-7 (160
+  Zeichen je Teil, 153 wenn geteilt; `€ [ ] { } \ ^ ~ |` zählen doppelt)
+  oder UCS-2 (70, 67 wenn geteilt; ein Emoji zählt doppelt) und die
+  Teile. Ein Telefon mit zwei SIMs zeigt eine SIM-Liste.
+- **Neue Nachrichten** erscheinen sofort (die Meldung der Begleit-App, der
+  Event-Report von Bluetooth – oder ein Blick jede Minute, wo das Telefon
+  keinen schickt), mit einer Desktop-Benachrichtigung, wenn das Fenster
+  oder die Unterhaltung nicht vorne ist. *Nachrichten → Bei neuen
+  Nachrichten benachrichtigen* schaltet das ab; *Den Text in
+  Benachrichtigungen zeigen* (aus, bis du es einschaltest) setzt den Text
+  hinein – sonst nennt sie nur, wer schrieb.
+- **Export und Sicherung.** *Nachrichten → Exportieren…* schreibt diese
+  Unterhaltung oder alle als Text, HTML-Seite (kein Skript, nichts von
+  außen) oder CSV (eine Zelle, die eine Formel begänne, bekommt ein `'`).
+  *Alle Nachrichten sichern…* schreibt jede Nachricht samt MMS-Teilen in
+  eine Datei (das Format unten). *Sicherung auf dem Telefon
+  wiederherstellen…* (nur mit der Begleit-App) schreibt die SMS einer
+  Sicherung zurück, nachdem am Telefon *Wiederherstellen* getippt wurde.
+  Jede Datei ist nur für dich lesbar (Modus 0600) und erscheint erst,
+  wenn sie vollständig ist.
+- **Nur lesen.** Ein Telefon, dessen Verbindungsprofil als Produktion
+  markiert ist, und jedes Telefon im paranoiden Sicherheitsmodus wird nur
+  gelesen: kein Senden, kein Löschen, kein Markieren, kein
+  Wiederherstellen, keine Installation der Begleit-App.
+- **Wurde sie gesendet?** Ein Versand ist sein Leben lang eine Nachricht:
+  Beim Druck auf *Senden* bekommt er eine Kennung, seine Sprechblase
+  erscheint (auch bei *Neue Nachricht*), und er wird im Postausgang des
+  Telefons auf diesem Rechner notiert, bevor irgendetwas hinausgeht – erst
+  dann wird das Textfeld geleert. *Anhalten* hält einen Versand an, der
+  noch nicht hinausging: Er erreicht das Telefon nie, und sein Text kommt
+  zurück. Ist das Ende eines Versands unklar (Kabel gezogen, während er
+  hinausging, Antwort verloren, unterwegs angehalten), zeigt die Nachricht
+  **?** „vielleicht gesendet", ein Hinweis über dem Textfeld sagt es, und
+  axross fragt das Telefon nach der Kennung (sofort, nach dem
+  Wiederverbinden, nach einem Neustart von axross), bis es antwortet – nie
+  „nicht gesendet" für eine Nachricht, die hinausgegangen sein kann. Die
+  Begleit-App merkt sich die Kennungen ihrer Versände 24 Stunden, auch
+  über ihre eigenen Neustarts, und lehnt eine Kennung ein zweites Mal ab;
+  ein erneuter Versuch kommt also nie doppelt an. Jeder Fehler, nachdem
+  ein Versand übergeben war – welcher Art auch immer –, heißt „?"; „nicht
+  gesendet" heißt es nur bei einer Ablehnung, die das Telefon antwortete,
+  oder wenn er nachweislich nie hinausging. „Das Telefon hat sie nie
+  bekommen" gilt nur auf den eigenen Beweis der Begleit-App (0.1.3: keine
+  Sendung dieser Verbindung wurde je aus ihrem Speicher entfernt – ohne
+  jede Uhr, eine springende Telefonuhr kann es also nicht vortäuschen) und
+  erst, wenn es zweimal mit mindestens drei Sekunden Abstand gesagt wurde;
+  dann sendet *Erneut senden* sie unter ihrer eigenen Kennung. Ein
+  Empfänger, den das Netz ablehnte, und eine Nachricht, über die das
+  Telefon nichts mehr sagen kann (eine ältere Begleit-App, App-Daten
+  gelöscht, älter als ein Tag, ein Bluetooth-Versand mit unklarem Ende –
+  auch einer, der nach seinem Beginn mit einem Fehler endete), wird nur
+  als *neue* Nachricht nach einer Frage erneut gesendet – schau vorher auf
+  dem Telefon nach. Über Bluetooth zeigt ein halb angehaltener Versand
+  jeden Empfänger, wie er ist: gesendet, ? oder nicht gesendet. Ein
+  Versand, der beim Schließen des Fensters noch hinter einem anderen
+  wartete, ging nicht hinaus: Das nächste Fenster des Telefons zeigt ihn
+  als nicht gesendet, mit *Erneut senden*. Nur ein solcher Versand – einer,
+  den dieses Fenster eingereiht hat – wird durch das Schließen „nicht
+  gesendet"; einer, den ein früheres Fenster unterwegs ließ, behält seinen
+  Stand und wird erneut erfragt. Eine nicht gesendete Nachricht bleibt, in
+  ihrem Gespräch und im Postausgang, bis du sie erneut sendest oder
+  vergisst: Die Gesprächsliste markiert ihr Gespräch mit *Nicht gesendet*,
+  und der Hinweis über dem Textfeld zählt sie, mit *Anzeigen*. Jeder Versand
+  geht durch dieselben Prüfungen, auch die Frage bei mehreren Empfängern
+  und *Erneut senden* (nur für SMS: die Bilder einer MMS gingen verloren).
+  Der Zähler teilt wie Android: nie mitten in einer Flagge, einer
+  Emoji-Folge oder einem Buchstaben mit seinen Akzenten.
+- **Benachrichtigungen** kommen höchstens alle fünf Sekunden („12 neue
+  Nachrichten, von …"); Kontaktfotos und MMS-Bilder werden im Hintergrund
+  geladen, eines nach dem anderen. Nur JPEG, PNG, GIF, WebP und BMP werden
+  dekodiert, erkannt an ihren ersten Bytes (nie am angegebenen Typ: ein
+  SVG-, svgz- oder PDF-„Bild" wird nie gezeichnet); ein JPEG über 40
+  Megapixel, ein anderes Bild über 12 oder eine Datei über 32 MB zeigt
+  Initialen oder einen Platzhalter.
+- **Der Postausgang.** Die Versände, deren Ende noch nicht feststeht,
+  liegen in `~/.config/axross/messages-outbox/` (ein Ordner je Telefon,
+  Modus 0700, mit einer Datei je Versand, nur für dich lesbar, Modus 0600)
+  mit Empfängern und Text, damit eine Nachricht, die vielleicht nicht
+  hinausging, beim Schließen von axross nicht verloren geht – sie wird
+  beim Druck auf *Senden* geschrieben, bevor sie hinausgeht (im
+  Hintergrund: Das Fenster wartet nie auf die Platte; das Textfeld behält
+  den Text, bis die Datei steht). Die Datei eines Versands verschwindet,
+  sobald sein Ende feststeht oder du *Diese Nachricht vergessen* wählst;
+  einer mit offenem Ende, oder einer, der nicht gesendet wurde und um den
+  du dich nicht gekümmert hast, wird nie von selbst entfernt, was auch
+  immer die Uhr des Rechners sagt. Zwei axross-Fenster oder -Prozesse
+  überschreiben nie die Versände des anderen; hält ein anderes axross den
+  Postausgang eines Telefons länger als fünf Sekunden (angehalten,
+  hängend), sagt *Senden* es und sendet nichts. Eine Datei, die sich nicht
+  lesen lässt, wird beiseitegelegt (Endung `.corrupt`), und jedes Fenster
+  sagt es, bis du *Ausblenden* wählst (sie bleibt, als `.corrupt.seen`);
+  Reste eines Absturzes werden beim Öffnen entfernt, und Versände unter
+  einer älteren Begleit-App desselben Telefons – desselben nach seiner
+  eigenen Gerätekennung, nicht nur nach Modell und Seriennummer – werden
+  übernommen.
+- **Namen, Nummern und Texte verbergen** (Menü *Nachrichten*,
+  Strg+Umschalt+P): ein Präsentationsmodus für Bildschirmfotos und
+  geteilte Bildschirme – alle heißen „Kontakt 1", „Kontakt 2", keine
+  Fotos, Texte als Punkte, Anhänge nur mit ihrer Art; das Empfängerfeld
+  zeigt Punkte und schlägt keine Kontakte vor, der Entwurf wird nicht
+  gezeichnet (auch unter den Themes von axross), *Text kopieren* ist aus, Suchergebnisse, Fragen, offene
+  Export-Dialoge und Desktop-Benachrichtigungen nennen niemanden. Er gilt für jedes
+  Nachrichten-Fenster und bleibt an, bis du ihn ausschaltest (Einstellung
+  `messages_private`).
+- **Nur lesen** wird bei jeder Änderung neu geprüft: Der paranoide Modus,
+  bei offenem Fenster eingeschaltet, gilt sofort.
+- **Nichts verlässt den Rechner.** Nachrichten und Kontakte werden nie
+  protokolliert (Log-Bereich *Nachrichten*, der nur Zahlen und
+  Fehlercodes schreibt) und nirgends hingeschickt; die einzige
+  Netzwerknutzung ist der Download der Begleit-App, wenn du ihn willst.
+
+**Über USB (ADB): die Begleit-App.** Android lässt einen Rechner SMS über
+ADB nur auf manchen Builds lesen und nie senden. *axross-android-companion*
+(eine Open-Source-App des axross-Projekts) hält die SMS- und
+Kontakt-Berechtigungen auf dem Telefon und spricht mit axross über einen
+abstrakten lokalen Socket, den nur ADB erreicht – sie nimmt nur den
+Shell-Benutzer (ADB) oder root an, nie eine andere App, und kein TCP-Port
+wird geöffnet. Beide Seiten beweisen sich: axross startet den Dienst der
+Begleit-App mit einem frischen geheimen Token (`am start-foreground-service
+… --es token`; den Dienst kann nur die Shell starten, keine App), und die
+Begleit-App muss in ihrer ersten Antwort zeigen, dass sie es kennt (ein
+HMAC über zwei Zufallszahlen), bevor axross ihr irgendetwas schickt – eine
+App, die den Namen des Sockets belegt hat, wird abgewiesen, ebenso eine,
+die jedes Token ablehnt. Bevor axross der App Berechtigungen erteilt, sie
+startet, sich mit ihr verbindet oder ihr ein Token gibt – vor jedem neuen
+Token wieder, auch Stunden später –, prüft es, dass die App unter dem
+Namen der Begleit-App die Begleit-App *ist*: Ihre APK ist Byte für Byte
+die Veröffentlichung, an die axross gebunden ist (oder eine früher
+gebundene oder deine eigene APK unter `messages_companion_apk`). Alles
+andere – wer auch immer es signiert hat – bekommt keine Berechtigung;
+installiere die Begleit-App dann aus axross neu. Der Debug-Build (`io.github.c0decave.axross.companion.debug`)
+zählt nur mit der Einstellung `messages_companion_debug` auf `true` in
+`settings.json`. Das Fenster zeigt, was die Begleit-App braucht:
+
+- *nicht installiert* – **Begleit-App installieren…** installiert die
+  Veröffentlichung, an die dieses axross gebunden ist (über ihren Tag, nie
+  „die neueste"): Ihre SHA-256 muss die in axross eingebaute sein, und
+  `SHA256SUMS` der Veröffentlichung und GitHubs Digest müssen stimmen; die
+  zwischengespeicherte APK wird vor jeder Installation noch einmal geprüft.
+  Die Einstellung `messages_companion_apk` nennt stattdessen eine eigene
+  APK (Entwicklung: nicht gegen die Bindung geprüft, das Fenster sagt es).
+  Dann `adb install` und `pm grant`;
+- *braucht Berechtigungen* – **Berechtigungen erteilen** (`pm grant`);
+  was das Telefon über ADB ablehnt (bei manchen Herstellern
+  „USB-Debugging (Sicherheitseinstellungen)") erteilst du in der App:
+  **App auf dem Telefon öffnen**;
+- *verbunden* – axross startet den Dienst der Begleit-App
+  (`am start-foreground-service`; wo Android das ablehnt, über die
+  Start-Activity der Begleit-App, die nur die Shell öffnen darf); er zeigt
+  auf dem Telefon „axross is connected" und endet fünf Minuten nachdem das
+  letzte Fenster schloss.
+
+Als gelesen markieren und Löschen brauchen die Begleit-App als
+Standard-SMS-App des Telefons (Androids Regel; nur ein Tippen am Telefon
+macht sie dazu). Willst du eines davon, sagt es das Fenster und bietet
+**Standard-Apps auf dem Telefon öffnen** und **Erneut prüfen**. **Solange
+die Begleit-App die Standard-SMS-App ist, werden ankommende MMS nicht
+empfangen und Chat-Nachrichten (RCS) bleiben aus** – mach deine eigene
+Nachrichten-App gleich danach wieder zum Standard; das Fenster sagt es,
+solange die Begleit-App die Rolle hat. Eine Wiederherstellung
+macht die Begleit-App für ihre Dauer zum Standard, und das Telefon
+erinnert dich, zurückzuwechseln. **Ohne die Begleit-App** (*Ohne sie lesen*) werden die
+Nachrichten über `content query` gelesen, wo Android die Shell lässt, und
+*Senden* wird zu *Auf dem Telefon öffnen*: Die SMS-App des Telefons öffnet
+sich mit Nummer und Text, und am Telefon tippt jemand auf Senden.
+
+**Über Bluetooth: MAP und PBAP.** Ein gekoppeltes Telefon wird über den
+OBEX-Dienst von BlueZ erreicht (`obexd`, Paket `bluez-obexd` oder Teil
+von `bluez`): Message Access (MAP) listet, liest und sendet
+(*PushMessage*) die Nachrichten, markiert sie gelesen und löscht sie;
+Phone Book Access (PBAP) liest die Kontakte mit ihren Fotos. Auf dem
+Telefon braucht es keine App; das Telefon fragt einmal, ob dieser Rechner
+seine Nachrichten und Kontakte sehen darf (bei Android:
+Bluetooth-Einstellungen → der Rechner → *SMS* und *Kontakte* erlauben).
+MAP kennt keine Unterhaltungen – axross gruppiert die Nachrichten nach
+dem Gegenüber – und keine Zustellbestätigung: ✓ heißt, das Telefon hat
+die Nachricht übernommen. Das Fenster nennt, was fehlt: kein obexd, das
+Telefon nicht gekoppelt, kein Message Access auf dem Telefon.
+
+#### Format der Nachrichten-Sicherung
+
+Eine Sicherung ist die Sicherungsdatei des Begleit-Protokolls: **JSON
+Lines**, UTF-8. Zeile 1 ist der Kopf,
+
+```json
+{"format": "axross-sms-backup", "version": 1, "created": 1764150000000, "device": {"label": "Pixel 7 · 1A2B3C4D · USB"}, "app_version": "0.1.0", "transport": "adb"}
+```
+
+danach ein Nachrichten-Objekt je Zeile, genau wie das Protokoll der
+Begleit-App es beschreibt (ihre docs/PROTOCOL.md, Abschnitt 6): `kind`
+(`sms` oder `mms`), `id`, `thread_id`, `date` und `date_sent`
+(Millisekunden seit 1970, UTC), `box` (`inbox`, `sent`, `draft`,
+`outbox`, `failed`, `queued`), `read`, `sub_id`; eine SMS hat `address`,
+`body` und `status` (`none`, `complete`, `pending`, `failed`); eine MMS hat
+`addresses` (`address`, `role`: `from`, `to`, `cc`, `bcc`), `subject`,
+`text` und `parts` (`part_id`, `mime`, `name` und die Daten als
+`"data": {"base64": "...", "mime": "..."}`). Eine über Bluetooth gemachte
+Sicherung hat dieselbe Form (ihre ids sind durchnummeriert). Unbekannte
+Felder soll ein Leser übergehen.
+
 ## Mitgelieferte Extensions
 
 axross bringt Extensions in `resources/extensions/` mit; jede ist zu
 Beginn ausgeschaltet, und *Extensions → Extensions verwalten…* schaltet
 sie ein und aus. Ein Symbolleisten-Knopf (Media Player, Ordner-Treemap,
-Laufwerksübersicht) und die Einträge *Tools → Audio-Mixer*, *Tools →
-Bluetooth* und *Tools → Systeminformationen…* bieten an, ihre Extension
+Laufwerksübersicht) und die Einträge *Tools → Audio → Audio-Mixer*, *Tools → Geräte →
+Bluetooth* und *Tools → Geräte → Systeminformationen…* bieten an, ihre Extension
 einzuschalten, wenn sie aus ist. Media Player, Chat, Bluetooth und
 Audio-Mixer beschreibt *Editoren und Viewer*, Agent Stats das *Agent-Dock*.
 Die übrigen: Laufwerksübersicht und Markdown Preview sind Panels,
@@ -1752,7 +2299,7 @@ jedem Backend; das Pane lädt neu, wenn der Stapel fertig ist.
 
 ### Systeminformationen
 
-**Systeminformationen** (mitgelieferte Extension, **Tools →
+**Systeminformationen** (mitgelieferte Extension, **Tools → Geräte →
 Systeminformationen…** bietet an, sie einzuschalten; danach auch *Extensions →
 Systeminformationen…*) – ein Fenster mit allem über den Rechner, auf dem
 axross läuft. *Übersicht*: Name, Hersteller, Modell und OS des Rechners
@@ -1833,6 +2380,25 @@ neu. Das Fenster behält seine Größe.
   Windows – wartet in einer Warteschlange (bis 16 MiB) und geht hinaus,
   sobald die Shell liest; das Fenster friert nie ein.
   Command-Shortcuts auf macOS und die Zoom-Tasten bleiben bei axross.
+- **Shell-Verlauf** bestimmt, was die Shell eines Terminals von ihren
+  Befehlen behält: *Aus* (nichts: keine Verlaufsdatei, Pfeil hoch und
+  Strg+R holen nichts zurück), *Nur Session* (der Standard für Remote-Shells: Pfeil hoch,
+  Pfeil runter und Strg+R funktionieren in dieser Shell, auf die Platte
+  kommt nichts – keine Verlaufsdatei, kein `less`-Verlauf, und der Verlauf
+  früherer Sitzungen wird nicht gezeigt) oder *Vollständig* (der eigene
+  Verlauf der Shell, gespeichert wie sonst; der Standard für lokale
+  Shells). Die beiden Standards stehen unter *Bearbeiten → Einstellungen…
+  → Terminal* (*Lokale Shells*, *Remote-Shells*), eine Wahl für beide im Menü *Shell-Verlauf* am
+  Pfeil des Buttons Terminal öffnen, bei Terminal hier öffnen und im
+  Rechtsklick eines Terminals oder in der Liste *Verlauf* des
+  Terminal-Panels; er gilt für die Shells, die danach starten, und der
+  Titel des Terminals (der Status des Panels) sagt, welchen eine Shell hat.
+  Das eigene `shell_history` einer gespeicherten Verbindung (`off`,
+  `session`, `full`; das ältere `suppress_shell_history`: `false` ist
+  Vollständig) gilt für ihre Terminals. Eine lokale Shell bekommt die Form
+  für bash, zsh, fish oder PowerShell; eine entfernte Shell ist nicht
+  bekannt und bekommt die POSIX-Form (bash, zsh, ksh, dash, busybox sh).
+  Siehe [OPSEC.md](OPSEC.md#shell-history-in-terminals).
 - Während eines Datei-Drags über einer Pane bekommt die Zeile, in die
   der Drop geht, einen Rahmen, und ein Hinweis am Cursor nennt den
   Ordner: *Nach … verschieben* oder mit Strg *Nach … kopieren*. Die Zeile `..` ist
@@ -1986,7 +2552,8 @@ TCP-Verbindung + paramiko-Transport. Folge-Operationen multiplexen
 darauf:
 
 - **SFTP/Datei-Ops** laufen auf einem dedizierten Channel.
-- **Terminal hier öffnen** (Terminal-Dock) allokiert einen weiteren
+- **Terminal hier öffnen** (ein Terminal-Pane oder das Terminal-Dock)
+  allokiert einen weiteren
   Channel mit PTY – voll-interaktive Shell, kein zweites Login,
   kein zweiter Key-Challenge. Funktioniert gleich für SSH und SCP.
 
@@ -2062,7 +2629,7 @@ an. Hat eine Antwort den Context gefüllt, sagt der Tab das.
 **Tabs.** Jeder Tab ist ein eigener Verlauf mit eigenem Modell,
 Protection-Mode, Sandbox, Ordner und Tools: „+“ oder Strg+T öffnet
 einen, ein Doppelklick benennt ihn um. Mit *Tabs und ihre Unterhaltungen behalten*
-(Tools → Agent-Einstellungen…) ist jeder Tab eine JSON-Datei in
+(Tools → Agent → Agent-Einstellungen…) ist jeder Tab eine JSON-Datei in
 `~/.config/axross/agent/sessions/` (`0o600`) und kommt beim nächsten
 Start wieder. Strg+Eingabe sendet, Esc oder Stop beendet die Aufgabe
 sofort – auch während das Modell noch an der Antwort schreibt (der
@@ -2074,7 +2641,7 @@ ein Modell ganz ohne Antwort, steht das da.
 
 **Verläufe als eigene Panels.** Rechtsklick auf einen Tab → **Als Panel
 lösen** – oder den Tab weit aus der Tab-Leiste ziehen – macht den
-Verlauf zu einem eigenen Panel; **Tools → Neues Agent-Fenster** (oder ⧉
+Verlauf zu einem eigenen Panel; **Tools → Agent → Neues Agent-Fenster** (oder ⧉
 neben „+“) öffnet einen neuen Verlauf gleich als Panel. **An Workspace senden** im selben Tab-Menü erledigt es in einem Schritt: der Verlauf
 wird abgelöst und auf den gewählten Workspace gelegt, mit **Neuer Workspace** allein auf einen neuen, wo er die Hauptansicht ist – per
 Rechtsklick auf dessen Tab → **In eigenes Fenster lösen** bekommt er ein eigenes
@@ -2371,7 +2938,7 @@ installiert wurde, z. B. *Security: Reverse Engineering*; *Kategorie* in
 Agent-Einstellungen → MCP-Server setzt eine von Hand) und/oder **nach Name**
 (oder nach dem Catalog-Eintrag, aus dem er stammt – ein umbenannter
 Server passt weiter). Der Pfeil neben „+“ im Agent-Dock bietet **Neuer Tab aus Profil**, **Profil anwenden…** (auch im Rechtsklick-Menü eines Tabs)
-und **Agent-Profile bearbeiten…**; Tools → Neuer Agent-Tab aus Profil öffnet
+und **Agent-Profile bearbeiten…**; Tools → Agent → Neuer Agent-Tab aus Profil öffnet
 einen Tab für den Ordner des aktiven Panes. *Profil anwenden…* zeigt
 vorher, was der Tab bekäme; es ändert die Settings des Tabs, Ordner und
 Konversation bleiben, und ein Tab mit laufendem Task lehnt ab (erst
@@ -2501,7 +3068,7 @@ Log-Zeile), und eine Container-Zeile mit erweiternden Flags
 (`--privileged`, `--cap-add`, Host-Namespaces, andere Mounts) wird
 abgelehnt.
 
-*Tools → MCP-Server…* öffnet diese Seite (Bearbeiten → Einstellungen… → Agent →
+*Tools → Agent → MCP-Server…* öffnet diese Seite (Bearbeiten → Einstellungen… → Agent →
 MCP-Server). **Aus Katalog hinzufügen…** durchsucht die *MCP-Quellen* und
 installiert einen Server in **rootless podman**; nichts davon läuft auf
 dem Host:
@@ -2644,10 +3211,10 @@ bevor er eine Aufnahme hört). Antworten spricht eine lokale Piper-Stimme.
 - **Mikrofon-Modi** (Einstellungen → Stimme): *Push-to-talk* (Button halten,
   oder die Hold-Taste, Default **F9**, solange das Agent-Dock den Fokus
   hat), *Toggle* (Klick startet, erneuter Klick oder eine Pause beendet)
-  und *Conversation* (nach jeder gesprochenen Antwort hört es wieder zu;
+  und *Gespräch* (nach jeder gesprochenen Antwort hört es wieder zu;
   Klick auf den Button beendet).
 - **Erkannter Text** landet im Aufgabenfeld zum Lesen und Senden, oder
-  wird sofort gesendet (eine Conversation sendet immer).
+  wird sofort gesendet (ein Gespräch sendet immer).
 - **Was gesprochen wird:** nur die Antwort – keine Tool-Aufrufe, kein Code
   (ein kurzer Satz sagt, dass Code angezeigt wird), keine URLs oder langen
   Pfade. Stop, Esc, Tippen oder eine neue Aufgabe beenden es. Lehnt axross
@@ -2681,7 +3248,7 @@ bevor er eine Aufnahme hört). Antworten spricht eine lokale Piper-Stimme.
 
 ## Mail-Docks und Mail-Projekte
 
-**Tools → Mail-Docks…** richtet Agenten ein, die je ein Postfach beobachten (ein
+**Tools → Mail → Mail-Docks…** richtet Agenten ein, die je ein Postfach beobachten (ein
 gespeichertes IMAP-, POP3- oder Exchange-Profil und ein Ordner). Jedes Dock hat ein
 eigenes Panel: was es beobachtet, wann es wieder läuft, sein Log (mit jedem
 Tool-Aufruf seines Agenten), *Jetzt ausführen*, *Stopp* (beendet den laufenden
@@ -2734,7 +3301,7 @@ Lauf ist beim nächsten Lauf wieder neu. SMTP:
 STARTTLS oder TLS mit geprüftem Zertifikat, unverschlüsselt nur zu diesem Rechner; das
 Passwort liegt im Schlüsselbund.
 
-**Tools → Mail-Projekt…** importiert `.eml`- und Outlook-`.msg`-Dateien, Outlook-Datendateien
+**Tools → Mail → Mail-Projekt…** importiert `.eml`- und Outlook-`.msg`-Dateien, Outlook-Datendateien
 (`.pst`, `.ost`, auch die von Outlook 2013; jede Nachricht als `.eml` mit ihren originalen
 Transport-Headern), mbox, Maildir,
 ganze Ordner oder den Ordner eines Postfach-Profils in einen Projektordner und analysiert
@@ -2765,7 +3332,7 @@ rechts die Seite der gewählten, darüber ein Feld, das eine Einstellung
 | Allgemein | Sprache (gilt ab dem nächsten Start), Layout der letzten Session beim Start wiederherstellen, wann ein Pane aktiv wird (per Klick oder nach 0,5–3 s Maus im Pane), die Tour „Erste Schritte“ beim nächsten Start anbieten (siehe [Handbuch und Touren](#handbuch-und-touren)) |
 | Darstellung | Theme, kompakter Modus, einfarbige Symbole, Symbolfarben (*Wie das Theme*; *Eigene Farben in jedem Theme* – auch in Hacker und Amber, die jedes Symbol in einer Farbe zeichnen; *Eine Farbe* nach Wahl), Schriftgröße (Zoom), versteckte Dateien hervorheben und ihre Farbe (eine Farbe, die auf dem Theme schwer lesbar ist, erst nach Rückfrage) |
 | Symbolleiste | Die Knöpfe nach Kategorie gruppieren, die Farbe jeder Kategorie hinter ihren Knöpfen zeigen, die Farbe jeder Kategorie (Verbindungen, Fenster & Panes, Dateien & Suche, Medien, LLM & Agent, Tools & System, Extensions), *Auf Standard zurücksetzen* |
-| Dateien & Panes | Versteckte Dateien anzeigen, Größenlimit beim Öffnen, parallele Übertragungen, RAM-Workspaces (an / aus, Größenlimit, frei gehaltener Speicher) und temporäre Dateien im RAM (gilt ab dem nächsten Start) |
+| Dateien & Panes | Versteckte Dateien anzeigen, Größenlimit beim Öffnen, parallele Übertragungen, der SQLite-Browser (Zeilen je Seite, die Sicherung vor der ersten Änderung und wie viele bleiben, standardmäßig schreibgeschützt), RAM-Workspaces (an / aus, Größenlimit, frei gehaltener Speicher) und temporäre Dateien im RAM (gilt ab dem nächsten Start) |
 | Netzwerk & Proxy | Der Standard-Proxy, die Ausnahmen (*Kein Proxy für*), ein PAC-Skript, ein Test |
 | LLM-Profile | Die LLM-Server des Agent-Docks und des Docks *Analyse (sift)*; *Modelle abrufen* öffnet eine Liste mit Größe, Parametern, Quantisierung und dem geladenen Modell, soweit der Server sie meldet |
 | Analyse (sift) | Automatische Analyse der gewählten Datei (aus: eine Auswahl nennt die Datei nur, *Analysieren* erklärt sie), das LLM-Profil von *Mit LLM analysieren* (das aktive oder ein eigenes – der Agent behält seine Wahl), höchstens gelesene Bytes pro Datei (begrenzt auch die Kopie einer Remote-Datei), Zeitbudget pro Datei, Vision, Kontext-Tokens (0 = was der Server meldet), Tags pro Datei, Kategorien (eine pro Zeile), Ergebnisse von sift im Cache behalten, *Cache leeren*; die Version von sift, oder ein Link auf *Hilfe → Funktionen…*, wenn dieser Build kein sift hat |

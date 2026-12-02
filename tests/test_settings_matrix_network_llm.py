@@ -17,6 +17,7 @@ the stored one stays (check_secret).
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import threading
 import time
@@ -140,6 +141,15 @@ def effect_auth(ctx, win, value) -> None:
         ctx.monkeypatch.setenv("NTLM_USER_FILE", "")  # the fake points it at its store
     proxy = SMX.keep_open(ctx, FakeHttpProxy(_routes(ctx), auth=value if value == "ntlm"
                                              else "basic", users={"alice": "s3cret"}))
+    if value == "ntlm" and importlib.util.find_spec("spnego") is None:
+        # pyspnego is optional (smbprotocol and pywinrm bring it; Debian 13
+        # and Fedora 44/45 core installs have none): NTLM then says what
+        # to install instead of talking - the rows after it still run.
+        from core.proxy_http import ProxyAuthError
+
+        with pytest.raises(ProxyAuthError, match="pyspnego"):
+            _talk(cfg, proxy.port)
+        return
     assert _talk(cfg, proxy.port) == b"HI\n"
     assert proxy.legs[-1] == ("ntlm" if value == "ntlm" else "basic"), proxy.legs
 

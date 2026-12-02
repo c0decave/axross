@@ -55,6 +55,7 @@ import os
 import posixpath
 import secrets
 import shlex
+import stat
 import threading
 import time
 from datetime import datetime, timezone
@@ -72,18 +73,20 @@ log = logging.getLogger(__name__)
 
 
 try:  # pragma: no cover — optional dep
-    from adb_shell.adb_device import AdbDevice, AdbDeviceUsb  # type: ignore[import-not-found]
+    from adb_shell.adb_device import AdbDevice  # type: ignore[import-not-found]
     from adb_shell.auth.keygen import keygen  # type: ignore[import-not-found]
     from adb_shell.auth.sign_pythonrsa import PythonRSASigner  # type: ignore[import-not-found]
     from adb_shell.transport.tcp_transport import TcpTransport  # type: ignore[import-not-found]
 
+    from core import adb_wire
+
     ADB_SHELL_AVAILABLE = True
 except ImportError:  # pragma: no cover — optional dep
     AdbDevice = None  # type: ignore[assignment]
-    AdbDeviceUsb = None  # type: ignore[assignment]
     PythonRSASigner = None  # type: ignore[assignment]
     TcpTransport = None  # type: ignore[assignment]
     keygen = None  # type: ignore[assignment]
+    adb_wire = None  # type: ignore[assignment]
     ADB_SHELL_AVAILABLE = False
 
 
@@ -182,10 +185,17 @@ SHELL_OUTPUT_CAP = 64 * 1024 * 1024
 #: Seconds one ordinary command may take in all (each packet has the
 #: transport time-out); a long one (_command_timeout) has its own.
 SHELL_DEADLINE = 600.0
+#: axross's own commands run on a kept shell where the phone has one
+#: (core.adb_wire.KeptShell); AXROSS_ADB_KEPT_SHELL=0 starts a shell for
+#: every command instead, as before.
+KEPT_SHELL = os.environ.get("AXROSS_ADB_KEPT_SHELL", "1").strip() != "0"
 #: exec(): how much of the head of an answer is kept (its stdout_cap);
 #: the rest is read and dropped but for the tail with the status trailer.
 _SHELL_KEEP_HEAD: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "adb_shell_keep_head", default=None)
+#: exec(): its command runs isolated on a kept shell (see AdbSession._shell).
+_SHELL_ISOLATE: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "adb_shell_isolate", default=False)
 
 
 @contextlib.contextmanager
@@ -273,7 +283,7 @@ def _usb_error(exc: BaseException, serial: str) -> AdbUsbError | None:
 #: connection itself is fine.
 _COMMAND_ERRORS = frozenset({
     "AdbCommandFailureException", "PushFailedError", "DevicePathInvalidError",
-    "UnicodeError", "AdbServerCommandFailed",
+    "UnicodeError", "AdbServerCommandFailed", "ServiceRefused", "KeptShellEnded",
 })
 #: adb_shell / socket time-outs.
 _TIMEOUT_ERRORS = frozenset({"TcpTimeoutException", "AdbTimeoutError", "TimeoutError", "timeout"})
@@ -290,64 +300,144 @@ def _breaks_connection(exc: BaseException) -> bool:
     return not (_names(exc) & _COMMAND_ERRORS)
 
 
+def _clean_end(device, exc: BaseException) -> bool:
+    """An error after which the stream of a multiplexed connection was
+    closed properly (core.adb_wire: Cancel, a sink that refused more bytes,
+    a FAIL): the connection serves its other streams on."""
+    if not (getattr(device, "multiplexed", False) is True
+            and getattr(device, "available", False) is True):
+        return False
+    cause: BaseException | None = exc
+    for _ in range(8):
+        if cause is None:
+            return False
+        if getattr(cause, "adb_stream_closed", False):
+            return True
+        cause = cause.__cause__ or cause.__context__
+    return False
+
+
 def _closed_aware_transport(host: str, port: int, address_family: str | None = None):
     """adb_shell's TcpTransport, except that a connection the device
     closed is an :class:`AdbConnectionLost` at once: ``recv()`` returning
     b"" made adb_shell loop until its read time-out (10 s at full CPU) and
     report "Timeout: read 0 of 24 bytes". *address_family* ``ipv4`` /
     ``ipv6`` connects over that IP version only (not through a proxy:
-    the proxy resolves the name)."""
-    import socket
+    the proxy resolves the name). TCP_NODELAY and one write per packet
+    (core.adb_wire.ClosedAwareTcpTransport)."""
+    return adb_wire.ClosedAwareTcpTransport(host, port, address_family, lost=AdbConnectionLost)
 
-    class _Transport(TcpTransport):  # type: ignore[misc, valid-type]
-        def connect(self, transport_timeout_s):
-            family = {"ipv4": socket.AF_INET, "ipv6": socket.AF_INET6}.get(address_family or "")
-            if family is None:
-                return super().connect(transport_timeout_s)
-            import adb_shell.transport.tcp_transport as module  # type: ignore[import-not-found]
 
-            last: OSError | None = None
-            for *_rest, address in socket.getaddrinfo(host, port, family, socket.SOCK_STREAM):
-                try:
-                    self._connection = module.socket.create_connection(
-                        address[:2], timeout=transport_timeout_s)
-                    break
-                except OSError as exc:
-                    last = exc
-            else:
-                raise last or OSError(f"no {address_family} address for {host}")
-            if transport_timeout_s:
-                self._connection.setblocking(False)
-            return None
+def _usb_candidates(timeout: float | None) -> list:
+    """adb_shell's libusb transports of every phone with USB debugging on
+    the cable (nothing opened or claimed yet)."""
+    try:
+        from adb_shell.transport.usb_transport import UsbTransport  # type: ignore[import-not-found]
+    except (ImportError, OSError) as exc:
+        from adb_shell.exceptions import InvalidTransportError  # type: ignore[import-not-found]
 
-        def bulk_read(self, numbytes, transport_timeout_s):
-            if self._connection is None:
-                raise AdbConnectionLost(f"the connection to {host}:{port} is closed")
-            data = super().bulk_read(numbytes, transport_timeout_s)
-            if numbytes and not data:
-                raise AdbConnectionLost(f"the device {host}:{port} closed the connection")
-            return data
+        raise InvalidTransportError(
+            "To enable USB support you must install this package via `pip install adb-shell[usb]`"
+        ) from exc
+    return list(UsbTransport.find_all_adb_devices(timeout))
 
-        def bulk_write(self, data, transport_timeout_s):
-            if self._connection is None:
-                raise AdbConnectionLost(f"the connection to {host}:{port} is closed")
-            return super().bulk_write(data, transport_timeout_s)
 
-    return _Transport(host, port)
+def _usb_identity(transport) -> tuple[str, str, str]:
+    """``(serial, product, USB port)`` of a libusb transport; "" for what
+    cannot be read (no permission for the device)."""
+    from core.adb_server import clean_text, valid_serial
+
+    try:
+        serial = clean_text(transport.serial_number or "", 128)
+    except Exception:  # noqa: BLE001 - no permission to open it
+        serial = ""
+    device = getattr(transport, "_device", None)
+    product = port = ""
+    try:
+        product = "_".join(clean_text(device.getProduct() or "", 64).split()) if device else ""
+    except Exception:  # noqa: BLE001
+        product = ""
+    try:
+        port = "-".join(str(n) for n in transport.port_path)
+    except Exception:  # noqa: BLE001
+        port = ""
+    return (serial if valid_serial(serial) else ""), product, port
+
+
+def _usb_transport(serial: str | None, timeout: float | None):
+    """The libusb transport to the phone *serial*. Without a serial the
+    only phone on the cable - with several, :class:`AdbUsbError` ``several``
+    names them (the user picks one; the first found is never taken). Two
+    phones answering with one serial (cheap phones, emulators) are
+    :class:`AdbUsbError` ``duplicate``: a serial must name one phone."""
+    found = _usb_candidates(timeout)
+    named = [(t, *_usb_identity(t)) for t in found]
+    if serial:
+        matches = [entry for entry in named if entry[1] == serial]
+        if len(matches) > 1:
+            exc = AdbUsbError("duplicate", f"ADB: {len(matches)} phones on USB answer with the serial "
+                                           f"{serial}; tell them apart by unplugging one", serial)
+            exc.devices = _usb_devices(matches)
+            raise exc
+        if not matches:
+            from adb_shell.exceptions import UsbDeviceNotFoundError  # type: ignore[import-not-found]
+
+            raise UsbDeviceNotFoundError(f"No device with the serial {serial} on USB.")
+        return matches[0][0]
+    if not named:
+        from adb_shell.exceptions import UsbDeviceNotFoundError  # type: ignore[import-not-found]
+
+        raise UsbDeviceNotFoundError("No device available, or it is in the wrong configuration.")
+    if len(named) > 1:
+        serials = [entry[1] for entry in named if entry[1]]
+        twice = sorted({s for s in serials if serials.count(s) > 1})
+        exc = AdbUsbError("several", f"ADB: {len(named)} phones are on USB; choose one by its serial",
+                          "")
+        exc.devices = _usb_devices(named)
+        exc.duplicates = tuple(twice)
+        raise exc
+    return named[0][0]
+
+
+def _usb_devices(named) -> tuple:
+    """core.adb_server.ServerDevice rows of ``(transport, serial, product,
+    port)`` entries, for the chooser."""
+    from core.adb_server import ServerDevice
+
+    rows = []
+    for _transport, serial, product, port in named:
+        if serial:
+            rows.append(ServerDevice(serial, "device", usb=port, model=product))
+        else:
+            rows.append(ServerDevice(f"usb:{port}", "no permissions", usb=port, model=product))
+    return tuple(rows)
 
 
 if ADB_SHELL_AVAILABLE:
 
-    class AdbDeviceTcp(AdbDevice):  # type: ignore[misc, valid-type]
-        """adb_shell's AdbDeviceTcp over :func:`_closed_aware_transport`."""
+    class AdbDeviceTcp(adb_wire.FastAdbDevice):  # type: ignore[misc, valid-type]
+        """The phone over TCP (core.adb_wire.FastAdbDevice on
+        :func:`_closed_aware_transport`)."""
 
         def __init__(self, host, port=5555, default_transport_timeout_s=None, banner=None,
                      address_family=None):
             super().__init__(_closed_aware_transport(host, port, address_family),
                              default_transport_timeout_s, banner)
 
+    class AdbDeviceUsb(adb_wire.FastAdbDevice):  # type: ignore[misc, valid-type]
+        """The phone over a USB cable, by libusb (core.adb_wire.FastAdbDevice
+        on adb_shell's UsbTransport)."""
+
+        def __init__(self, serial=None, port_path=None, default_transport_timeout_s=None,  # noqa: ARG002
+                     banner=None):
+            transport = _usb_transport(serial, default_transport_timeout_s)
+            #: The serial of the phone found (the session stays with it).
+            self.usb_serial = serial or _usb_identity(transport)[0]
+            super().__init__(transport, default_transport_timeout_s, banner)
+
 else:  # pragma: no cover — optional dep
     AdbDeviceTcp = None  # type: ignore[assignment, misc]
+    AdbDeviceUsb = None  # type: ignore[assignment, misc]
 
 
 def _close_quietly(device) -> None:
@@ -486,7 +576,36 @@ def _load_signer(path: str) -> "PythonRSASigner":
     tokens = pub.split()
     if tokens:
         pub = f"{tokens[0]} {NEUTRAL_KEY_COMMENT}"
-    return PythonRSASigner(pub, priv)  # type: ignore[misc]
+    try:
+        return _OpenSslSigner(pub, priv)
+    except Exception as exc:  # noqa: BLE001 - a key cryptography does not read: pure Python
+        log.debug("ADB key: signing in pure Python (%s)", exc)
+        return PythonRSASigner(pub, priv)  # type: ignore[misc]
+
+
+class _OpenSslSigner:
+    """The AUTH signature with the ``cryptography`` package (OpenSSL): the
+    same PKCS#1 v1.5 signature of the phone's SHA-1 token as adb_shell's
+    PythonRSASigner, which took 30-90 ms of pure-Python exponentiation on
+    every connect (no CRT); here about 1 ms."""
+
+    def __init__(self, pub: str, priv_pem: str) -> None:
+        from cryptography.hazmat.primitives import serialization
+
+        # The key is this computer's own file (ensure_adb_key checks its
+        # mode): OpenSSL's check of an RSA key on load took 0.1 s a connect.
+        self._key = serialization.load_pem_private_key(priv_pem.encode("ascii"), None,
+                                                       unsafe_skip_rsa_key_validation=True)
+        self._pub = pub
+
+    def Sign(self, data: bytes) -> bytes:  # noqa: N802 - adb_shell's signer interface
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding, utils
+
+        return self._key.sign(bytes(data), padding.PKCS1v15(), utils.Prehashed(hashes.SHA1()))
+
+    def GetPublicKey(self) -> str:  # noqa: N802
+        return self._pub
 
 
 # --------------------------------------------------------------------------
@@ -969,6 +1088,7 @@ class AdbSession(SessionLifecycle):
         else:
             self._label = f"{host}:{port}"
         self._device = self._open_device(interactive=True)
+        self._note_model(self._device)
         self._mode_opened()
         self._can_reconnect = True
         log.info("AdbSession opened: %s%s", self._label,
@@ -987,16 +1107,20 @@ class AdbSession(SessionLifecycle):
             return server
         if self._usb:
             try:
-                return AdbDeviceUsb(  # type: ignore[misc]
+                device = AdbDeviceUsb(  # type: ignore[misc]
                     serial=self._usb_serial or None,
                     default_transport_timeout_s=self._transport_timeout,
                     banner=_BANNER,
                 )
+            except AdbUsbError:
+                raise
             except Exception as exc:
                 usb = _usb_error(exc, self._usb_serial)
                 if usb is not None:
                     raise usb from exc
                 raise
+            self._bind_serial(getattr(device, "usb_serial", "") or "")
+            return device
         return AdbDeviceTcp(  # type: ignore[misc]
             self._host,
             self._port,
@@ -1005,6 +1129,28 @@ class AdbSession(SessionLifecycle):
             # A proxy resolves the name itself.
             address_family=None if self._proxy.enabled else self._address_family,
         )
+
+    def _note_model(self, device) -> None:
+        """The model the phone named in its CNXN banner (``ro.product.model=``)."""
+        banner = getattr(getattr(device, "_io_manager", None), "banner", b"")
+        if not isinstance(banner, (bytes, bytearray)):
+            return
+        for part in bytes(banner).split(b";"):
+            key, _, value = part.partition(b"=")
+            if key.rsplit(b":", 1)[-1] == b"ro.product.model" and value:
+                from core.adb_server import clean_text
+
+                model = "_".join(clean_text(value, 64).split())
+                if model:
+                    self._model = model
+
+    def _bind_serial(self, serial: str) -> None:
+        """Stay with the phone *serial* found by a connect to "any phone":
+        a reconnect (a replugged cable) reaches the same phone, never
+        another one plugged in meanwhile, and its serial names the session."""
+        if serial and not self._usb_serial and isinstance(serial, str):
+            self._usb_serial = serial
+            self._label = f"USB {serial}"
 
     def _server_device(self):
         """The phone through the adb server (core.adb_server), or None to
@@ -1037,12 +1183,28 @@ class AdbSession(SessionLifecycle):
             log.debug("ADB %s: no adb server answers on %s (%s); libusb / TCP",
                       self._label, address, exc)
             return None
+        # The phone this session is bound to: USB by its serial, a connection
+        # to the server's own port by the one it found first - a reconnect
+        # (a replug, a lost link) reaches that phone or none, never another
+        # one the server has meanwhile.
+        bound = self._usb_serial if self._usb else self.__dict__.get("_server_serial", "")
         try:
-            chosen = adb_server.choose_device(devices, self._usb_serial if self._usb else "",
-                                              usb_only=self._usb, address=address)
+            chosen = adb_server.choose_device(devices, bound, usb_only=self._usb, address=address)
         except adb_server.AdbServerError as exc:
             exc.via_port = via_port
+            if bound and exc.kind == "not-found" and self._can_reconnect:
+                raise adb_server.AdbServerError(
+                    "not-found",
+                    f"adb server {address}: the phone {bound} this connection was made to is not "
+                    f"there any more; axross does not go on with another phone", serial=bound,
+                    detail=exc.detail, address=str(address)) from exc
             raise
+        if self._usb:
+            self._bind_serial(chosen.serial)
+        elif not bound:
+            self._server_serial = chosen.serial
+        if chosen.model:
+            self._model = chosen.model
         return adb_server.AdbServerDevice(address, chosen.serial,
                                           default_transport_timeout_s=self._transport_timeout)
 
@@ -1169,7 +1331,15 @@ class AdbSession(SessionLifecycle):
             raise OSError(f"ADB {self._label}: the session is closed")
         if self._dead and self._can_reconnect:
             _close_quietly(self._device)
-            self._device = self._open_device(interactive=False)
+            device = self._open_device(interactive=False)
+            # Stored first, then the look at _closed (close() sets it, then
+            # closes what is stored): a close() that came while the connect
+            # waited never leaves the new connection open (over USB it would
+            # hold the phone's interface).
+            self._device = device
+            if self._closed:
+                _close_quietly(device)
+                raise OSError(f"ADB {self._label}: the session is closed")
             self._mode_opened()
             self._dead = False
             log.info("AdbSession reconnected: %s", self._label)
@@ -1179,7 +1349,7 @@ class AdbSession(SessionLifecycle):
         """Note that *exc* broke the command connection. A connection the
         device closed takes an idle transfer connection with it (it went
         the same way: adbd restarted, the Wi-Fi dropped)."""
-        if not _breaks_connection(exc):
+        if not _breaks_connection(exc) or _clean_end(self.__dict__.get("_device"), exc):
             return
         self._dead = True
         _close_quietly(self.__dict__.get("_device"))
@@ -1206,13 +1376,31 @@ class AdbSession(SessionLifecycle):
                     try:
                         yield device
                     except BaseException as exc:
-                        if _breaks_connection(exc):
+                        if _breaks_connection(exc) and not _clean_end(device, exc):
                             self._xfer_device = None
                             _close_quietly(device)
                             if isinstance(exc, ConnectionError):
                                 self._dead = True  # the command connection went too
                         raise
                     return
+        if xlock is not None:
+            with self._conn_lock:
+                device = self._main()
+            if getattr(device, "multiplexed", False) is True:
+                # One connection for everything (USB; a phone that allows no
+                # second one): the transfer is a stream of its own beside
+                # the commands (core.adb_wire.FastIOManager), no lock held.
+                try:
+                    yield device
+                except BaseException as exc:
+                    if _breaks_connection(exc) and not _clean_end(device, exc):
+                        with self._conn_lock:
+                            if self.__dict__.get("_device") is device:
+                                self._lost(exc)
+                            else:
+                                _close_quietly(device)
+                    raise
+                return
         with self._conn_lock:
             device = self._main()
             try:
@@ -1229,6 +1417,11 @@ class AdbSession(SessionLifecycle):
             raise OSError(f"ADB {self._label}: the session is closed")
         try:
             device = self._open_device(interactive=False)
+            self._xfer_device = device
+            if self._closed:
+                self._xfer_device = None
+                _close_quietly(device)
+                raise OSError(f"ADB {self._label}: the session is closed")
         except AdbNeedsApproval:
             log.info("ADB %s: no second connection without the phone's approval; "
                      "transfers share the command connection", self._label)
@@ -1254,6 +1447,25 @@ class AdbSession(SessionLifecycle):
     @property
     def name(self) -> str:
         return f"ADB: {self._label}"
+
+    #: The phone's model (its CNXN banner, or the adb server's list).
+    _model = ""
+
+    @property
+    def display_name(self) -> str:
+        """What a pane's header shows: ``ADB: Pixel 7 (1A2B3C…) · USB`` - the
+        model, the serial (shortened; host:port over TCP) and the way
+        (core.adb_labels). :attr:`name` stays as it was: bookmarks and
+        tags are keyed on it."""
+        from core.adb_labels import phone_label
+
+        if self._usb:
+            ident, way = self._usb_serial, "USB"
+        else:
+            ident, way = f"{self._host}:{self._port}", "TCP"
+        if not ident:
+            return self.name
+        return f"ADB: {phone_label(self._model, ident, way)}"
 
     def separator(self) -> str:
         return "/"
@@ -1290,7 +1502,7 @@ class AdbSession(SessionLifecycle):
     # ------------------------------------------------------------------
     # Shell helpers
     # ------------------------------------------------------------------
-    def _shell(self, cmd: str) -> str:
+    def _shell(self, cmd: str, *, fresh: bool = False, isolate: bool = False) -> str:
         """Run *cmd* on the device and return stdout. Raises OSError
         on transport failure. Non-zero shell exit does NOT raise —
         Android's adb shell doesn't reliably propagate exit codes
@@ -1300,60 +1512,131 @@ class AdbSession(SessionLifecycle):
         It may run silent for the transport time-out, in the body of
         :func:`_command_timeout` for that one (adb_shell's own read
         time-out of 10 s, which also capped the transport time-out, failed
-        every checksum of a big file)."""
+        every checksum of a big file).
+
+        The command runs on the lane's kept shell where the phone has one
+        (core.adb_wire.KeptShell: no new ``sh`` forked per command), else on
+        a ``shell:`` stream of its own. *fresh*: always its own stream (a
+        command of the user's, see :meth:`shell`). *isolate*: on the kept
+        shell through ``| cat`` - output of a job the command leaves behind
+        then ends up in this answer (or makes it wait, as on a stream of
+        its own), never in the next command's (:meth:`exec`)."""
         long_timeout = _COMMAND_TIMEOUT.get()
         timeout = long_timeout or self._transport_timeout
         # The whole command, not only each packet: SHELL_DEADLINE, or the
         # long command's own time-out.
         deadline = time.monotonic() + (long_timeout or max(SHELL_DEADLINE, timeout))
         keep_head = _SHELL_KEEP_HEAD.get()
+        isolate = isolate or _SHELL_ISOLATE.get()
         # A long command runs beside the listings, as a transfer does.
         channel = self._transfer_channel() if long_timeout else self._command_channel()
         try:
-            with channel as device:
+            with channel as device, self._kept_shell(device, timeout, fresh) as kept:
                 # Read as a stream: device.shell() joined every packet, so
                 # an endless answer filled the memory and never returned.
                 # Leaving it early leaves its rest unread: the exception
                 # out of this body drops the connection (_lost).
-                head = bytearray()
-                tail = b""
-                size = 0
-                kwargs = dict(transport_timeout_s=timeout, read_timeout_s=timeout, decode=False)
-                stream = getattr(device, "streaming_shell", None)
-                chunks = (stream(_RawCommand(cmd), **kwargs) if stream is not None
-                          else [device.shell(_RawCommand(cmd), **kwargs)])  # a stand-in
-                for chunk in chunks:
-                    if isinstance(chunk, str):
-                        chunk = chunk.encode("utf-8", "surrogateescape")
-                    size += len(chunk)
-                    if keep_head is None:
-                        if size > SHELL_OUTPUT_CAP:
-                            raise _ShellTooLarge(
-                                errno.EFBIG,
-                                f"ADB shell({cmd[:60]!r}): the answer holds more than "
-                                f"{SHELL_OUTPUT_CAP // (1024 * 1024)} MiB",
-                            )
-                        head += chunk
+                while True:
+                    own = None
+                    if kept is not None:
+                        line = _RawCommand(cmd).encode()
+                        if isolate:
+                            line = b"( " + line + b" ) 2>&1 | cat"
+                        chunks = kept.run(line, timeout=timeout)
+                    elif isinstance(device, adb_wire.FastAdbDevice):
+                        # A stream of its own that is closed in step when the
+                        # answer is broken off (core.adb_wire.ShellStream).
+                        own = adb_wire.ShellStream(device, _RawCommand(cmd).encode(), timeout)
+                        chunks = own.run()
                     else:
-                        room = keep_head + 1 - len(head)
-                        if room > 0:
-                            head += chunk[:room]
-                        tail = (tail + chunk)[-4096:]
-                    if time.monotonic() > deadline:
-                        raise _ShellDeadline(
-                            errno.ETIMEDOUT,
-                            f"ADB shell({cmd[:60]!r}) on {self._label}: still answering after "
-                            f"{(long_timeout or max(SHELL_DEADLINE, timeout)):.0f} s; stopped",
-                        )
-                if keep_head is not None and size > len(head):
-                    # The head (stdout_cap and one byte more) and the tail
-                    # that holds exec's status trailer.
-                    return _as_text(bytes(head)) + "\n" + _as_text(tail)
-                return _as_text(bytes(head))
+                        kwargs = dict(transport_timeout_s=timeout, read_timeout_s=timeout,
+                                      decode=False)
+                        stream = getattr(device, "streaming_shell", None)
+                        chunks = (stream(_RawCommand(cmd), **kwargs) if stream is not None
+                                  else [device.shell(_RawCommand(cmd), **kwargs)])  # a stand-in
+                    try:
+                        return self._read_answer(cmd, chunks, keep_head, deadline,
+                                                 long_timeout or max(SHELL_DEADLINE, timeout))
+                    except adb_wire.KeptShellEnded as exc:
+                        if not getattr(exc, "never_ran", False):
+                            raise
+                        # The phone's shell: reads no stdin: never again here.
+                        log.info("ADB %s: no kept shell on this phone; a shell per command",
+                                 self._label)
+                        device.kept_off = True
+                        kept = None
+                    except BaseException as exc:
+                        # Broken off here (a deadline, an answer too long) or in
+                        # the stream (a time-out): the stream is closed in step,
+                        # and then only this command fails - the connection
+                        # serves the other panes' streams on (_clean_end).
+                        close = getattr(chunks, "close", None)
+                        if close is not None:
+                            close()
+                        shell = kept if kept is not None else own
+                        # In step: closed in step, or a kept shell whose
+                        # command ended before the answer was broken off.
+                        in_step = shell is not None and (
+                            shell.drained or (shell is kept and kept.alive))
+                        if in_step and not getattr(exc, "adb_out_of_step", False):
+                            try:
+                                exc.adb_stream_closed = True
+                            except AttributeError:
+                                pass
+                        raise
+                    finally:
+                        close = getattr(chunks, "close", None)
+                        if close is not None:
+                            close()
         except (_ShellDeadline, _ShellTooLarge):
             raise
         except Exception as exc:
             raise self._error(f"ADB shell({cmd[:60]!r})", exc, timeout) from exc
+
+    @staticmethod
+    def _kept_shell(device, timeout: float, fresh: bool):
+        """A kept shell of *device* for one command (core.adb_wire.KeptShell)
+        - None for *fresh*, a device without (the adb server, a stand-in, a
+        phone before Android 7), or kept shells switched off
+        (:data:`KEPT_SHELL`)."""
+        if fresh or not KEPT_SHELL or not isinstance(device, adb_wire.FastAdbDevice):
+            return contextlib.nullcontext(None)
+        return device.kept_shell(timeout)
+
+    def _read_answer(self, cmd: str, chunks, keep_head, deadline: float, allowed: float) -> str:
+        """The answer of *chunks*, bounded (:data:`SHELL_OUTPUT_CAP`,
+        *deadline*; *keep_head*: exec's head and tail)."""
+        head = bytearray()
+        tail = b""
+        size = 0
+        for chunk in chunks:
+            if isinstance(chunk, str):
+                chunk = chunk.encode("utf-8", "surrogateescape")
+            size += len(chunk)
+            if keep_head is None:
+                if size > SHELL_OUTPUT_CAP:
+                    raise _ShellTooLarge(
+                        errno.EFBIG,
+                        f"ADB shell({cmd[:60]!r}): the answer holds more than "
+                        f"{SHELL_OUTPUT_CAP // (1024 * 1024)} MiB",
+                    )
+                head += chunk
+            else:
+                room = keep_head + 1 - len(head)
+                if room > 0:
+                    head += chunk[:room]
+                tail = (tail + chunk)[-4096:]
+            if time.monotonic() > deadline:
+                raise _ShellDeadline(
+                    errno.ETIMEDOUT,
+                    f"ADB shell({cmd[:60]!r}) on {self._label}: still answering after "
+                    f"{allowed:.0f} s; stopped",
+                )
+        if keep_head is not None and size > len(head):
+            # The head (stdout_cap and one byte more) and the tail
+            # that holds exec's status trailer.
+            return _as_text(bytes(head)) + "\n" + _as_text(tail)
+        return _as_text(bytes(head))
 
     @contextlib.contextmanager
     def _command_channel(self):
@@ -1452,11 +1735,15 @@ class AdbSession(SessionLifecycle):
         permission or an answer without a listing line is another
         OSError - exists() and is_dir() answer False from the first
         alone."""
-        from core.exec_util import ls_error
-
         # Use ``ls -la -d <path>`` — -d prevents directories from
         # expanding their contents.
         out, escaped = self._ls(" -d", path)
+        return self._stat_answer(path, out, escaped)
+
+    def _stat_answer(self, path: str, out: str, escaped: bool) -> FileItem:
+        """:meth:`stat` from the answer *out* of ``ls -la -d PATH``."""
+        from core.exec_util import ls_error
+
         entries, errors, _unparsed, dropped = parse_ls_listing(out, escaped=escaped)
         if dropped and not entries:
             raise OSError(f"ADB stat({path}): ls answered a name with a line break")
@@ -1527,10 +1814,11 @@ class AdbSession(SessionLifecycle):
         total = None
         if hooks is not None:
             hooks.check()
-            try:
-                total = self.stat(path).size  # for the progress bar
-            except OSError:
-                total = None
+            if not self._sizes_in_stream():
+                try:
+                    total = self.stat(path).size  # for the progress bar
+                except OSError:
+                    total = None
         # In the spool folder (not /tmp, a tmpfs), removed on every path.
         local = new_named_spool(tag="adb", delete=False)
         local_path = local.name
@@ -1539,7 +1827,7 @@ class AdbSession(SessionLifecycle):
                 self._pull_into(path, local, hooks, total)
         except BaseException as exc:
             remove_quietly(local_path)
-            if isinstance(exc, InterruptedError):
+            if isinstance(exc, (InterruptedError, _NotRegular)):
                 raise
             if isinstance(exc, Exception):
                 raise self._pull_refused(path, exc) from exc
@@ -1555,18 +1843,62 @@ class AdbSession(SessionLifecycle):
             remove_quietly(local_path)
         return _CleanupOnClose(handle, local_path)
 
-    def _pull_into(self, path: str, local, hooks, total: int | None) -> None:
+    def _sizes_in_stream(self) -> bool:
+        """The phone gives a file's size in the pull's own stream (sync
+        STA2, Android 8+): no ``ls`` before a download for its progress."""
+        device = self.__dict__.get("_device")
+        return isinstance(device, adb_wire.FastAdbDevice) and "stat_v2" in device.features
+
+    def _pull_into(self, path: str, local, hooks, total: int | None, *,
+                   limit: int | None = None) -> None:
         """Pull *path* into the open file *local* on the transfer channel:
         each chunk reports progress and checks Cancel (*hooks*); Cancel
-        closes the connection, which also wakes a read that waits."""
+        closes the stream (the connection where it carries nothing else),
+        which also wakes a read that waits. *limit*: its first bytes only."""
         timeout = self._transport_timeout
         with self._transfer_channel() as device:
-            sink = _PullSink(local, hooks, total, abort=lambda: _close_quietly(device))
-            with _closed_on_cancel(device, hooks, sink):
-                device.pull(_RawCommand(path), sink,
-                            transport_timeout_s=timeout, read_timeout_s=timeout)
+            if isinstance(device, adb_wire.FastAdbDevice):
+                sink = _PullSink(local, hooks, total, abort=lambda: None)
+
+                def on_stat(mode: int, size: int) -> None:
+                    if not stat.S_ISREG(mode):
+                        raise _NotRegular(
+                            errno.EINVAL, f"ADB: {path} is not a regular file; not read", path)
+                    sink._total = size
+
+                opened: list = []
+                with _stream_cancel(device, hooks, sink, opened,
+                                    dedicated=device is self.__dict__.get("_xfer_device")):
+                    device.pull_file(_RawCommand(path).encode(), sink, timeout=timeout,
+                                     on_stat=on_stat if hooks is not None or limit else None,
+                                     limit=limit, on_open=opened.append)
+                total = sink._total
+            else:
+                sink = _PullSink(local, hooks, total, abort=lambda: _close_quietly(device))
+                with _closed_on_cancel(device, hooks, sink):
+                    device.pull(_RawCommand(path), sink,
+                                transport_timeout_s=timeout, read_timeout_s=timeout)
         if hooks is not None and sink.done == 0:
             hooks.received(0, total)
+
+    def read_head(self, path: str, limit: int) -> bytes:
+        """The first *limit* bytes of the file *path* (all of a smaller
+        one), without pulling the rest: a thumbnail reads the EXIF block of
+        a picture (core.media_load). OSError as open_read."""
+        _checked(path)
+        with _SPECIAL_LOCK:
+            kind = self.__dict__.get("_special_paths", {}).get(posixpath.normpath(path))
+        if kind is not None:
+            raise OSError(errno.EINVAL, f"ADB: {path} is not a regular file "
+                                        f"({_SPECIAL_NAMES[kind]}); not read", path)
+        out = io.BytesIO()
+        try:
+            self._pull_into(path, out, transfer_hooks.current(), None, limit=max(0, int(limit)))
+        except (InterruptedError, _NotRegular):
+            raise
+        except Exception as exc:
+            raise self._pull_refused(path, exc) from exc
+        return out.getvalue()[:limit]
 
     def _pull_refused(self, path: str, exc: BaseException) -> OSError:
         """A failed pull typed by what *path* is (adb's sync error text
@@ -1654,6 +1986,22 @@ class AdbSession(SessionLifecycle):
         timeout = self._transport_timeout
         try:
             with self._transfer_channel() as device:
+                if isinstance(device, adb_wire.FastAdbDevice):
+                    size = os.path.getsize(local_path)
+                    with open(local_path, "rb") as fh:
+                        if hooks is None:
+                            device.push_file(fh, _RawCommand(remote_path).encode(), mode=_PUSH_MODE,
+                                             timeout=timeout)
+                            return
+                        source = _PushSource(fh, hooks, size, abort=lambda: None)
+                        opened: list = []
+                        with _stream_cancel(device, hooks, source, opened,
+                                            dedicated=device is self.__dict__.get("_xfer_device")):
+                            device.push_file(source, _RawCommand(remote_path).encode(),
+                                             mode=_PUSH_MODE, timeout=timeout,
+                                             on_open=opened.append)
+                    hooks.sent(size, size, check=False)
+                    return
                 if hooks is None:
                     device.push(local_path, remote_path, st_mode=_PUSH_MODE,
                                 transport_timeout_s=timeout, read_timeout_s=timeout)
@@ -1680,8 +2028,12 @@ class AdbSession(SessionLifecycle):
         timeout = self._transport_timeout
         try:
             with self._transfer_channel() as device:
-                device.push(_StreamSource(source), _RawCommand(remote_path), st_mode=_PUSH_MODE,
-                            transport_timeout_s=timeout, read_timeout_s=timeout)
+                if isinstance(device, adb_wire.FastAdbDevice):
+                    device.push_file(source, _RawCommand(remote_path).encode(), mode=_PUSH_MODE,
+                                     timeout=timeout)
+                else:
+                    device.push(_StreamSource(source), _RawCommand(remote_path), st_mode=_PUSH_MODE,
+                                transport_timeout_s=timeout, read_timeout_s=timeout)
         except (InterruptedError, ValueError):
             raise
         except Exception as exc:
@@ -1695,14 +2047,29 @@ class AdbSession(SessionLifecycle):
         timeout = self._transport_timeout
         try:
             with self._transfer_channel() as device:
-                device.pull(_RawCommand(remote_path),
-                            _CappedSink(sink, max_bytes, remote_path,
-                                        abort=lambda: _close_quietly(device)),
-                            transport_timeout_s=timeout, read_timeout_s=timeout)
+                if isinstance(device, adb_wire.FastAdbDevice):
+                    # Past the bound the stream is closed (its CLSE), not the
+                    # connection.
+                    device.pull_file(_RawCommand(remote_path).encode(),
+                                     _CappedSink(sink, max_bytes, remote_path, abort=lambda: None),
+                                     timeout=timeout)
+                else:
+                    device.pull(_RawCommand(remote_path),
+                                _CappedSink(sink, max_bytes, remote_path,
+                                            abort=lambda: _close_quietly(device)),
+                                transport_timeout_s=timeout, read_timeout_s=timeout)
         except Exception as exc:
             if isinstance(exc, OSError) and exc.errno == errno.EFBIG:
                 raise
             raise self._pull_refused(remote_path, exc) from exc
+
+    def open_stream(self, destination: str, *, timeout: float | None = None):
+        """A two-way byte stream to *destination* on this session's phone
+        (``localabstract:NAME``): core.adb_stream, which makes it on a
+        connection of its own where it can (the Messages companion)."""
+        from core import adb_stream
+
+        return adb_stream.open_stream(self, destination, timeout=timeout)
 
     def _commit_push(self, temp: str, remote_path: str) -> None:
         """The complete *temp* becomes *remote_path* (a rename in one
@@ -1775,7 +2142,22 @@ class AdbSession(SessionLifecycle):
         stamps the time of the upload. ``touch -t`` under UTC, which
         toybox and busybox take."""
         stamp = datetime.fromtimestamp(int(mtime), tz=timezone.utc).strftime("%Y%m%d%H%M.%S")
-        out = self._shell(f"TZ=UTC0 touch -c -m -t {stamp} {self._shell_q(path)}")
+        q = self._shell_q(path)
+        touch = f"TZ=UTC0 touch -c -m -t {stamp} {q}"
+        if self.__dict__.get("_ls_escape") is True:
+            # The touch and the look that it is there in one command (each
+            # command is a round trip to the phone, or a shell it starts).
+            tag = f"AXTOUCH{secrets.token_hex(8)}"
+            out = self._shell(f"{touch} 2>&1; echo {tag}; {self._LS} -b -d {q}")
+            done, sep, listed = out.partition(tag + "\n")
+            if not sep:
+                raise OSError(f"ADB touch({path}): unreadable answer {out[:200]!r}")
+            if done.strip():
+                raise OSError(f"ADB touch({path}): {done.strip()[:500]}")
+            # -c makes no file: a missing one said nothing.
+            self._stat_answer(path, listed, True)
+            return
+        out = self._shell(touch)
         if out.strip():
             raise OSError(f"ADB touch({path}): {out.strip()[:500]}")
         # -c makes no file: a missing one said nothing.
@@ -1808,6 +2190,9 @@ class AdbSession(SessionLifecycle):
         }.get(algorithm)
         if tool is None:
             return ""
+        known = self._known_checksum(path, algorithm)
+        if known:
+            return known
         with _command_timeout(self._long_timeout):  # a big file takes a while
             out = self._shell(f"{tool} {self._shell_q(path)}").strip()
         if not out:
@@ -1822,6 +2207,398 @@ class AdbSession(SessionLifecycle):
         # "<algo>:<hex>" like every other backend: the transfer worker
         # compares the algorithm part before it compares digests.
         return f"{algorithm}:{first}"
+
+    # ------------------------------------------------------------------
+    # Many small files at once (core.transfer_worker's batches)
+    # ------------------------------------------------------------------
+    #: Commands of a batch: at most this many bytes each (an old phone
+    #: takes 4 KiB for a whole ``shell:`` request, a newer one 1 MiB).
+    _BATCH_COMMAND_BYTES = 3 * 1024
+    #: Seconds a checksum taken with a batch read stays the answer of
+    #: checksum() for that file, in a transfer (see :meth:`read_small_files`).
+    _KNOWN_CHECKSUM_SECONDS = 120.0
+
+    def _fast_device(self):
+        """The command connection when it is core.adb_wire's (pipelined sync
+        requests), else None (the adb server, a stand-in)."""
+        device = self.__dict__.get("_device")
+        return device if isinstance(device, adb_wire.FastAdbDevice) else None
+
+    def _batch_bytes(self) -> int:
+        device = self.__dict__.get("_device")
+        if isinstance(device, adb_wire.FastAdbDevice) and "shell_v2" in getattr(
+                device, "features", ()):
+            return 60 * 1024  # a kept shell reads a line of any length
+        return self._BATCH_COMMAND_BYTES
+
+    def _command_chunks(self, words: list[str], head: str) -> list[list[str]]:
+        """*words* (quoted operands) in groups whose command ``head w1 w2
+        ...`` stays under :meth:`_batch_bytes`."""
+        limit = self._batch_bytes() - len(head) - 16
+        groups: list[list[str]] = []
+        size = 0
+        for word in words:
+            n = len(word.encode("utf-8", "surrogateescape")) + 1
+            if groups and size + n <= limit:
+                groups[-1].append(word)
+                size += n
+            else:
+                groups.append([word])
+                size = n
+        return groups
+
+    def _sync_stats(self, device, paths: list[str], *, follow: bool, hooks=None) -> list:
+        """``(errno, mode, size, mtime)`` of each of *paths*, pipelined."""
+        opened: list = []
+        with _stream_cancel(device, hooks, None, opened):
+            return device.stat_many([_RawCommand(p).encode() for p in paths], follow=follow,
+                                    timeout=self._transport_timeout, on_open=opened.append)
+
+    @staticmethod
+    def _item_of(path: str, answer) -> "FileItem | OSError":
+        """A FileItem of an lstat answer, or the OSError of its errno."""
+        err, mode, size, mtime = answer
+        if err:
+            exc_type = {errno.ENOENT: FileNotFoundError, errno.EACCES: PermissionError,
+                        errno.ENOTDIR: NotADirectoryError}.get(err, OSError)
+            return exc_type(err, f"ADB stat({path}): {os.strerror(err)}", path)
+        return FileItem(name=posixpath.basename(path.rstrip("/")) or path, size=int(size),
+                        modified=datetime.fromtimestamp(int(mtime), timezone.utc),
+                        is_dir=stat.S_ISDIR(mode), is_link=stat.S_ISLNK(mode))
+
+    def stat_many(self, paths: list[str]) -> list:
+        """:meth:`stat` of each path - FileItem or the OSError - the sync
+        LST2 requests pipelined in one stream (Android 8+: ``stat_v2``),
+        no shell command; a link (its target needs ``ls``) and a phone
+        without LST2 are asked with :meth:`stat` one by one."""
+        device = self._fast_device()
+        out: list = [None] * len(paths)
+        if device is not None and "stat_v2" in device.features and paths:
+            try:
+                for p in paths:
+                    _checked(p)
+                with self._transfer_channel() as chan:
+                    answers = self._sync_stats(chan, list(paths), follow=False,
+                                               hooks=transfer_hooks.current())
+            except InterruptedError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - asked one by one below
+                log.debug("ADB stat_many: %s; one by one", exc)
+                answers = None
+            if answers is not None:
+                for i, (path, answer) in enumerate(zip(paths, answers)):
+                    item = self._item_of(path, answer)
+                    if isinstance(item, FileItem) and item.is_link:
+                        continue
+                    if isinstance(item, FileItem):
+                        with _SPECIAL_LOCK:
+                            known = self.__dict__.setdefault("_special_paths", {})
+                            kind = {stat.S_IFCHR: "c", stat.S_IFBLK: "b", stat.S_IFIFO: "p",
+                                    stat.S_IFSOCK: "s"}.get(stat.S_IFMT(answer[1]))
+                            if kind is not None:
+                                known[posixpath.normpath(path)] = kind
+                            else:
+                                known.pop(posixpath.normpath(path), None)
+                    out[i] = item
+        for i, path in enumerate(paths):
+            if out[i] is None:
+                try:
+                    out[i] = self.stat(path)
+                except OSError as exc:
+                    out[i] = exc
+        return out
+
+    def read_small_files(self, entries: list[tuple[str, int]]) -> dict[str, bytes]:
+        """The contents of small files ``{path: bytes}`` (core.transfer_worker
+        reads a folder's small files ahead in batches): *entries* are
+        ``(path, listed size)``; one sync stream asks the size and type of
+        each (pipelined), a second their RECVs (pipelined). A file that is
+        not a regular file now, not of its listed size, or not read in full
+        is left out (its job reads it on its own). One by one, each file
+        cost a stat command, a sync stream and a checksum command.
+
+        The checksums of the files read are taken right after, in one
+        ``sha256sum`` (:meth:`checksum_many`): the transfer's integrity check
+        of each file asks checksum() and gets that one, within
+        :attr:`_KNOWN_CHECKSUM_SECONDS` and in a transfer only."""
+        if self._fast_device() is None or not entries:
+            return {}
+        with _SPECIAL_LOCK:
+            special = dict(self.__dict__.get("_special_paths", {}))
+        picked: list[tuple[str, int]] = []
+        for path, size in entries:
+            try:
+                _checked(path)
+                path.encode("utf-8", "surrogateescape")
+            except (OSError, UnicodeError):
+                continue
+            if special.get(posixpath.normpath(path)) is None and size is not None and size >= 0:
+                picked.append((path, int(size)))
+        if not picked:
+            return {}
+        hooks = transfer_hooks.current()
+        with self._transfer_channel() as device:
+            if not isinstance(device, adb_wire.FastAdbDevice):
+                return {}
+            # A FIFO or device in a file's place would block the phone's
+            # sync service in its open(): types first.
+            answers = self._sync_stats(device, [p for p, _s in picked], follow=True, hooks=hooks)
+            regular = [(p, size) for (p, size), (err, mode, got, _t) in zip(picked, answers)
+                       if not err and stat.S_ISREG(mode) and got == size]
+            if not regular:
+                return {}
+            opened: list = []
+            with _stream_cancel(device, hooks, None, opened):
+                contents = device.pull_many([(_RawCommand(p).encode(), size) for p, size in regular],
+                                            timeout=self._transport_timeout, on_open=opened.append)
+        out: dict[str, bytes] = {}
+        for path, size in regular:
+            data = contents.get(_RawCommand(path).encode())
+            if data is not None and len(data) == size:
+                out[path] = data
+        if out:
+            try:
+                sums = self.checksum_many(list(out))
+            except Exception as exc:  # noqa: BLE001 - each file is hashed on its own then
+                log.debug("ADB: checksums of a batch read failed: %s", exc)
+                sums = {}
+            now = time.monotonic()
+            with _SPECIAL_LOCK:
+                cache = self.__dict__.setdefault("_batch_sums", {})
+                for old in [k for k, (_v, at) in cache.items() if now - at > self._KNOWN_CHECKSUM_SECONDS]:
+                    del cache[old]
+                for path, value in sums.items():
+                    cache[path] = (value, now)
+        return out
+
+    def _known_checksum(self, path: str, algorithm: str) -> str:
+        """The checksum a batch read took of *path* (:meth:`read_small_files`),
+        once, in a transfer, while fresh; else ""."""
+        if algorithm != "sha256" or transfer_hooks.current() is None:
+            return ""
+        with _SPECIAL_LOCK:
+            hit = self.__dict__.get("_batch_sums", {}).pop(path, None)
+        if hit is None or time.monotonic() - hit[1] > self._KNOWN_CHECKSUM_SECONDS:
+            return ""
+        return hit[0]
+
+    def checksum_many(self, paths: list[str], algorithm: str = "sha256") -> dict[str, str]:
+        """:meth:`checksum` of many files, one ``sha256sum -- 'p1' 'p2' ...``
+        per group (core.exec_util.digests_from_sum_output tells the lines
+        apart): ``{path: "sha256:<hex>"}`` for the files whose line is
+        clear; one missing is asked on its own by the caller."""
+        from core.exec_util import digests_from_sum_output
+
+        tool = {"sha256": "sha256sum", "sha1": "sha1sum", "md5": "md5sum"}.get(algorithm)
+        result: dict[str, str] = {}
+        if not tool or not paths:
+            return result
+        quoted: dict[str, str] = {}
+        for path in paths:
+            try:
+                quoted[self._shell_q(path)] = path
+            except OSError:
+                continue
+        for group in self._command_chunks(list(quoted), f"{tool} --"):
+            try:
+                with _command_timeout(self._long_timeout):
+                    out = self._shell(f"{tool} -- {' '.join(group)} 2>/dev/null")
+            except InterruptedError:
+                raise
+            except OSError as exc:
+                log.debug("ADB checksum_many: %s", exc)
+                continue
+            names = [quoted[q].encode("utf-8", "surrogateescape") for q in group]
+            found = digests_from_sum_output(out.encode("utf-8", "surrogateescape"), names, algorithm)
+            for name, digest in found.items():
+                result[name.decode("utf-8", "surrogateescape")] = f"{algorithm}:{digest}"
+        return result
+
+    @property
+    def upload_small_files(self):
+        """Write small files to their temp names in one pipelined sync stream
+        (core.transfer_worker's batch uploads) - None where the connection
+        has no pipelined sync (the adb server, a stand-in): uploads then go
+        one by one. Per item ``{"temp", "data", "mode"}`` one SEND (mode
+        0644, as every ADB upload), then an LSTAT of each temp file, all
+        pipelined; per item ``{"error", "temp"}`` (the temp file's stat).
+        Nothing is renamed: :meth:`commit_small_files` does."""
+        return self._upload_small_files if self._fast_device() is not None else None
+
+    @property
+    def commit_small_files(self):
+        """Rename uploaded temp files onto their names (see
+        :meth:`_commit_small_files`); None as :attr:`upload_small_files`."""
+        return self._commit_small_files if self._fast_device() is not None else None
+
+    @property
+    def parallel_transfers_safe(self) -> bool:
+        """core.transfer_pool: two jobs may use this session at once when
+        each transfer is a stream of its own - core.adb_wire's multiplexed
+        connection (USB, or TCP without a second connection) or the adb
+        server's (a connection per stream) - so a batch of small files
+        (core.transfer_worker) runs while the job that started it does."""
+        device = self.__dict__.get("_device")
+        if self._closed or device is None:
+            return False
+        from core.adb_server import AdbServerDevice
+
+        return getattr(device, "multiplexed", False) is True or isinstance(device, AdbServerDevice)
+
+    @property
+    def parallel_exec_safe(self) -> bool:
+        """core.adb_device.AndroidTools.run_many: several exec() at once
+        run side by side (each a stream of its own, see
+        :attr:`parallel_transfers_safe`)."""
+        return self.parallel_transfers_safe
+
+    #: core.transfer_worker: a batch upload here is as atomic as one by one
+    #: (temp name, then a rename in the same folder), though writes do not
+    #: stream (an ADB upload is a push of the whole file).
+    batch_uploads_atomic = True
+
+    def _upload_small_files(self, items: list[dict]) -> list[dict]:
+        results: list[dict] = [{"error": None, "temp": None} for _ in items]
+        sendable = []
+        for i, item in enumerate(items):
+            try:
+                _checked(item["temp"])
+                name = _RawCommand(item["temp"]).encode()
+                name.decode("utf-8")  # adbd's SEND takes UTF-8 names
+            except (OSError, UnicodeError):
+                results[i]["error"] = OSError(errno.EINVAL, f"ADB: {item['temp']!r} cannot be sent")
+                continue
+            sendable.append((i, name, bytes(item["data"])))
+        if not sendable:
+            return results
+        hooks = transfer_hooks.current()
+        with self._transfer_channel() as device:
+            if not isinstance(device, adb_wire.FastAdbDevice):
+                raise OSError("ADB: no pipelined uploads on this connection")
+            opened: list = []
+            with _stream_cancel(device, hooks, None, opened):
+                written = device.push_many([(name, data, _PUSH_MODE) for _i, name, data in sendable],
+                                           timeout=self._transport_timeout, on_open=opened.append)
+            ok = [(i, name) for (i, name, _d), err in zip(sendable, written) if err is None]
+            for (i, _name, _d), err in zip(sendable, written):
+                if err is not None:
+                    results[i]["error"] = OSError(f"ADB push({items[i]['temp']}): {err}")
+            if ok:
+                answers = self._sync_stats(device, [items[i]["temp"] for i, _n in ok], follow=False,
+                                           hooks=hooks)
+                for (i, _name), answer in zip(ok, answers):
+                    item = self._item_of(items[i]["temp"], answer)
+                    results[i]["temp"] = item if isinstance(item, FileItem) else None
+        return results
+
+    def _commit_small_files(self, items: list[dict]) -> list[dict]:
+        """For each ``{"temp", "dest", "mode", "mtime", "decide"}``: with
+        *decide* the destination's LSTAT first (all pipelined in one sync
+        stream) and ``decide(its FileItem or OSError)`` - True: the name
+        must be free, False: replace it, an exception: this file stops
+        ("refused"). Then one shell command per group renames each temp
+        file onto its name (a folder in its place refused, a name that is
+        taken refused where it must be free) and gives it its time (``touch
+        -m``). Per item ``{"attributes_set", "renamed", "error",
+        "refused"}``."""
+        results = [{"attributes_set": False, "renamed": False, "error": None, "refused": None}
+                   for _ in items]
+        hooks = transfer_hooks.current()
+        no_replace: dict[int, bool] = {}
+        decided = [i for i, item in enumerate(items) if item.get("decide") is not None]
+        if decided:
+            with self._transfer_channel() as device:
+                answers = (self._sync_stats(device, [items[i]["dest"] for i in decided], follow=False,
+                                            hooks=hooks)
+                           if isinstance(device, adb_wire.FastAdbDevice) else None)
+            for n, i in enumerate(decided):
+                if answers is not None:
+                    there = self._item_of(items[i]["dest"], answers[n])
+                else:
+                    try:
+                        there = self.stat(items[i]["dest"])
+                    except OSError as exc:
+                        there = exc
+                verdict = items[i]["decide"](there)
+                if isinstance(verdict, BaseException):
+                    results[i]["refused"] = verdict
+                else:
+                    no_replace[i] = bool(verdict)
+        for i, item in enumerate(items):
+            if results[i]["refused"] is None and i not in no_replace:
+                no_replace[i] = bool(item.get("no_replace"))
+        tag = f"AXCOMMIT{secrets.token_hex(8)}"
+        parts: list[tuple[int, str]] = []
+        for i, item in enumerate(items):
+            if results[i]["refused"] is not None:
+                continue
+            try:
+                t, d = self._shell_q(item["temp"]), self._shell_q(item["dest"])
+            except OSError as exc:
+                results[i]["error"] = exc
+                continue
+            taken = f'elif [ -e {d} ] || [ -L {d} ]; then echo "{d}: File exists"; '                 if no_replace[i] else ""
+            stamp = ""
+            if item.get("mtime") is not None:
+                when = datetime.fromtimestamp(int(item["mtime"]), tz=timezone.utc)
+                stamp = (f" && {{ TZ=UTC0 touch -c -m -t {when.strftime('%Y%m%d%H%M.%S')} {d} "
+                         f"2>/dev/null || echo {tag}-notime; }}")
+            parts.append((i, f'{{ if [ -d {d} ] && [ ! -L {d} ]; then echo "{d}: Is a directory"; '
+                             f'{taken}else mv -f -- {t} {d}{stamp}; fi; }} 2>&1; echo {tag} {i}'))
+        groups: list[list[tuple[int, str]]] = []
+        size = 0
+        limit = self._batch_bytes()
+        for part in parts:
+            n = len(part[1].encode("utf-8", "surrogateescape")) + 2
+            if groups and size + n <= limit:
+                groups[-1].append(part)
+                size += n
+            else:
+                groups.append([part])
+                size = n
+        from core.exec_util import ls_error
+
+        for group in groups:
+            with _command_timeout(self._long_timeout):  # mv across file systems copies
+                out = self._shell("; ".join(line for _i, line in group))
+            said: dict[int, str] = {}
+            rest = out
+            for i, _line in group:
+                head, sep, rest = rest.partition(f"{tag} {i}\n")
+                if not sep:
+                    break
+                said[i] = head
+            for i, _line in group:
+                if i not in said:
+                    results[i]["error"] = OSError(
+                        f"ADB: the rename of {items[i]['temp']} gave no answer")
+                elif said[i].strip() and said[i].strip() != f"{tag}-notime":
+                    results[i]["error"] = ls_error(f"ADB mv({items[i]['dest']})",
+                                                   said[i].strip()[:500])
+                else:
+                    results[i]["renamed"] = True
+                    # touch refused: the worker sets the time on its own
+                    results[i]["attributes_set"] = (items[i].get("mtime") is not None
+                                                    and not said[i].strip())
+        return results
+
+    def discard_small_files(self, paths: list[str]) -> None:
+        """Remove the temp files of a batch that are not committed, one
+        ``rm -f`` per group; a file not there is no error."""
+        quoted = []
+        for path in paths:
+            try:
+                quoted.append(self._shell_q(path))
+            except OSError:
+                continue
+        for group in self._command_chunks(quoted, "rm -f --"):
+            try:
+                out = self._shell(f"rm -f -- {' '.join(group)}")
+            except OSError as exc:
+                log.warning("ADB: could not remove %d partial upload(s): %s", len(group), exc)
+                continue
+            if out.strip():
+                log.warning("ADB: removing partial uploads: %s", out.strip()[:300])
 
     def list_versions(self, path: str) -> list:
         return []
@@ -1847,7 +2624,7 @@ class AdbSession(SessionLifecycle):
         """
         if "\r" in cmd or "\n" in cmd:
             raise ValueError("ADB shell(cmd): refusing CR/LF (would smuggle a second shell line)")
-        return self._shell(cmd)
+        return self._shell(cmd, fresh=True)
 
     def exec(
         self,
@@ -1888,8 +2665,12 @@ class AdbSession(SessionLifecycle):
         try:
             keep = _SHELL_KEEP_HEAD.set(max(0, int(stdout_cap)))
             try:
-                with _command_timeout(timeout or self._long_timeout):
-                    raw = self._shell(f"{line}; echo {tag} $?")
+                isolated = _SHELL_ISOLATE.set(True)
+                try:
+                    with _command_timeout(timeout or self._long_timeout):
+                        raw = self._shell(f"{line}; echo {tag} $?")
+                finally:
+                    _SHELL_ISOLATE.reset(isolated)
             finally:
                 _SHELL_KEEP_HEAD.reset(keep)
         finally:
@@ -2120,6 +2901,40 @@ class _CappedSink(io.BytesIO):
         self._fh.write(data)
         self.done += len(data)
         return len(data)
+
+
+class _NotRegular(OSError):
+    """A pull of something that is no regular file (a FIFO, a device)."""
+
+
+@contextlib.contextmanager
+def _stream_cancel(device, hooks, stream, opened: list, *, dedicated: bool = False):
+    """:func:`_closed_on_cancel` for a stream of a multiplexed connection
+    (core.adb_wire): Cancel aborts that stream (its CLSE goes out, the
+    connection serves the others on); only when the stream has still not
+    ended :attr:`core.transfer_hooks.CancelWatch.GRACE` seconds later (a
+    silent link) is the connection closed. *dedicated*: the connection
+    carries this transfer only - Cancel closes it at once."""
+
+    def abort():
+        for info in opened:
+            device.abort(info)
+
+    if dedicated:
+        stream._abort = lambda: _close_quietly(device)
+    first = (lambda: _close_quietly(device)) if dedicated else abort
+    watch = transfer_hooks.watch_cancel(first, hooks, lambda: _close_quietly(device)) \
+        if hooks is not None else None
+    try:
+        yield
+    except BaseException as exc:
+        cancelled = getattr(stream, "cancelled", False) or (watch is not None and watch.fired)
+        if cancelled and not isinstance(exc, InterruptedError):
+            raise InterruptedError(transfer_hooks.CANCELLED) from exc
+        raise
+    finally:
+        if watch is not None:
+            watch.stop()
 
 
 @contextlib.contextmanager

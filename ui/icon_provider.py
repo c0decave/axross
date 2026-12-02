@@ -102,8 +102,53 @@ _TOOL_ICONS = {
         '<rect x="14" y="14" width="7" height="7"/>',
     ),
     "shell": _svg(
-        # terminal prompt
-        '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
+        # A terminal pane: the prompt inside a pane's frame - apart from
+        # "terminal", the bare prompt of the Terminal Panel (they were the
+        # same glyph side by side on the toolbar; UX audit M4).
+        '<rect x="2" y="3" width="20" height="18" rx="2"/>'
+        '<polyline points="6 9 10 12.5 6 16"/><line x1="12" y1="16" x2="17" y2="16"/>',
+    ),
+    # The command palette: a search field with a magnifier and a typed
+    # word (Ctrl+K) - not a prompt, the terminals have that.
+    "command-palette": _svg(
+        '<rect x="2" y="6" width="20" height="12" rx="6"/>'
+        '<circle cx="8.5" cy="11.5" r="2.5"/><line x1="10.3" y1="13.3" x2="12" y2="15"/>'
+        '<line x1="14.5" y1="12" x2="18.5" y2="12"/>',
+    ),
+    # The clipboard commands of the right-click menu.
+    "copy": _svg(
+        '<rect x="9" y="9" width="12" height="12" rx="2"/>'
+        '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    ),
+    "cut": _svg(
+        '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>'
+        '<line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/>'
+        '<line x1="8.12" y1="8.12" x2="12" y2="12"/>',
+    ),
+    "paste": _svg(
+        '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>'
+        '<rect x="8" y="2" width="8" height="4" rx="1"/>',
+    ),
+    # Links (symlink, hardlink, XLink) and "more" (the right-click menu's More).
+    "link": _svg(
+        '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>'
+        '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    ),
+    "more": _svg(
+        '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/>'
+        '<circle cx="19" cy="12" r="1.5"/>',
+    ),
+    # A palette: the window's theme.
+    "theme": _svg(
+        '<path d="M12 2a10 10 0 1 0 0 20c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 '
+        '0-1.1.9-2 2-2h2.4A5.6 5.6 0 0 0 22 9.8C22 5.5 17.5 2 12 2z"/>'
+        '<circle cx="7.5" cy="10.5" r="1"/><circle cx="12" cy="7" r="1"/>'
+        '<circle cx="16.5" cy="10.5" r="1"/>',
+    ),
+    # What's New: a sparkle.
+    "whats-new": _svg(
+        '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>'
+        '<path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
     ),
     # Pane / layout verbs.
     # The divider drawn in each glyph must match the layout its action
@@ -859,6 +904,14 @@ _ICON_COLORS: dict[str, str | None] = {
     "quick-connect": "#f5a623",  # gold lightning
     "connection-manager": "#3498db",  # blue grid
     "shell": "#2ecc71",  # terminal green
+    "command-palette": "#7a8ca5",  # blue-grey, as the keyboard
+    "whats-new": "#f5a623",  # gold sparkle
+    "copy": "#3498db",  # blue, as copy to the target pane
+    "cut": "#e67e22",  # orange scissors
+    "paste": "#2ecc71",  # green clipboard
+    "link": "#00bcd4",  # cyan chain
+    "more": "#7a8ca5",  # blue-grey dots
+    "theme": "#e84393",  # magenta palette
     "split-h": "#00bcd4",  # cyan
     "split-v": "#00bcd4",  # cyan
     "close-pane": "#e74c3c",  # red

@@ -401,9 +401,66 @@ local shell's name in terminal bookmarks and saved layouts.
   listed as not usable by a folder copy. *Rename*, *New Folder*, *New
   File…* and *Batch Rename…* take a backslash in a local name on
   Linux/macOS, as copies do.
-- **Compare Panes** (*View → Compare Panes…*): *Delete…* removes only
+- **Compare Panes** (*Tools → Compare Panes…*): *Delete…* removes only
   entries known to exist on one side; a row whose other side could not
   be read is left alone.
+
+### Terminals among the panes
+
+A terminal opens as a pane of its own among the file panes - several at
+once, each with its own folder and connection:
+
+- **Open Terminal Here** (right-click in a file pane, on the first level)
+  opens a new terminal pane to the right of that pane: a local shell in
+  the folder (a selected folder, otherwise the folder shown), or on an
+  SFTP / SCP pane a shell on the same SSH connection that changes into
+  the folder. Opened again, the next shell joins the row after the ones
+  before. A folder name that cannot be sent to a remote shell safely (a
+  control character; on a Windows server, whose shell is cmd.exe or
+  PowerShell, an operator such as `&` or a quote such as `'` or `‘`; a backslash before a quote, which fish reads as
+  an escape) is not sent: the shell stays in its login folder
+  and says so.
+- **Open Terminal** - the `>_` button of the main toolbar, **Pane → Open
+  Terminal**, **View → Open Terminal** or **Ctrl+Shift+T** - opens a new
+  terminal pane for the focused pane: a file pane's folder, on its SSH
+  connection when it has one; with a terminal pane focused, the same
+  shell again (a local one in the folder its shell is in now, a remote
+  one on the same connection). With no pane, or on a connection without a
+  shell (WebDAV, S3, …), a local shell opens in your home folder and the
+  status bar says why. An SFTP / SCP pane whose connection is down opens
+  no shell - not a local one in its place, where commands meant for the
+  server would run: the status bar asks to reconnect first. The button's
+  arrow has **Terminal Pane on Host…**
+  (pick the local machine or one of the open SSH connections from a list)
+  and the *Shell History* menu.
+- Every pane of the workspace gets the same room when a terminal opens,
+  and again when one closes (its **✕**); **Equalize Pane Sizes** evens it
+  out by hand. A row with no room left for one more pane gets the next
+  terminal below the last one opened there, and when no column has room
+  either it opens in a new workspace of its own (the status bar says so):
+  shells never push the window past the screen.
+- The title says the shell (the connection for a remote one), its folder
+  and its shell history mode, e.g. `Local Shell · ~/src · History: Full`;
+  a local shell's folder follows its `cd`. In a narrow pane the history
+  mode goes first and the folder is cut at its start; the tooltip has it
+  all. The header buttons: ☆ bookmark, ⇄ Send to Workspace, the pin,
+  restart (a fresh shell in the folder it started in) and ✕ close.
+- The keyboard: **Ctrl+F6** / **Ctrl+Shift+F6** move between the panes,
+  terminals included; inside a terminal Tab and the arrows belong to the
+  shell. Dragging the title moves the pane, as a file pane's header does.
+- **Edit → Settings… → Terminal → Open Terminal Here opens** chooses *A new
+  Terminal Pane beside the files* (the default) or *The Terminal Panel at
+  the bottom* (the dock, as before). Open Terminal always opens a pane;
+  the Terminal Panel stays at **View → Panels → Terminal**.
+- The *Shell History* choice (Off / Session only / Full) applies to a
+  terminal pane as to every shell: a saved connection's own choice for
+  its terminals, else the start menu's, else *Edit → Settings… →
+  Terminal*.
+- The layout keeps terminal panes: on the next start a local one is a
+  fresh shell in the folder the old shell was in, a remote one of a saved
+  connection a placeholder whose **Reconnect** opens a fresh shell sent
+  to the folder it was opened in. Nothing typed is replayed: no command,
+  no screen content and no history is stored in the layout.
 
 ### Workspaces — several layouts, on several screens
 
@@ -487,7 +544,9 @@ rebuilds it automatically:
 - local panes on their folders — a folder deleted since then opens
   the home folder instead, without a dialog;
 - local terminal panes as a fresh shell in the same place, in the
-  folder the old shell was in (home when that folder is gone).
+  folder the old shell was in (home when that folder is gone); a remote
+  terminal pane keeps the folder it was opened in. No command and no
+  screen content is kept: a restored shell starts empty.
 
 **A start never connects.** A pane or terminal of a saved connection
 profile comes back as a placeholder, *Not connected — &lt;profile&gt;*,
@@ -705,26 +764,26 @@ native protocol doesn't support them.
 
 ## Right-click actions
 
-The right-click menu is one column; **F10**, **Shift+F10** and the Menu key open it from the keyboard, at the current row. **Open** comes first (a folder opens in the pane, a file in its viewer, as `Enter` does), then *Open With ▸* (as text, as hex, as root, View Selected Media…, Preview Archive) and, for an archive, *Extract…*; then *Copy* (`Ctrl+C`), *Cut*, *Paste*, *Rename*; *Copy to Target Pane*, *Move to Target Pane*, *Pack ▸*; *Move to Trash* (`Del`) and *Delete Permanently* (`Shift+Del`); *New Folder*, *New File…*; *Properties…*, *Analyse ▸* (file type, disk image, checksum, versions, size, sift, Duplicate Finder, Find in This Folder) and *More ▸*: *Refresh*, view mode, View Media…, bookmark, Show Trash…, *Copy Path*, *Links ▸* (link target, new symlink / hardlink / XLink), *Metadata ▸*, *Tags ▸*, terminals, FUSE, Permissions…, encrypt / decrypt, the agent, and at the end *Send to Workspace ▸* for the pane itself. The top level stays one column even on a 1024x600 screen. More than three extension entries go into *Extensions ▸*. The table names each entry by its label.
+The right-click menu is one column; **F10**, **Shift+F10** and the Menu key open it from the keyboard, at the current row. **Open** comes first and says what opens the file - *Open in SQLite Browser*, *Open in Image Viewer* (a folder opens in the pane, a file in its viewer, as `Enter` does), then *Open With ▸* (as text, as hex, as Markdown, as SQLite database, with the system application, as root, View Selected Media…, Preview Archive) and, for an archive, *Extract…*, then *Open Terminal Here* (on a file the folder that holds it, on a folder that folder; greyed out with the reason on a connection without a shell); then *Copy* (`Ctrl+C`), *Cut*, *Paste*, *Rename*; *Copy to Target Pane*, *Move to Target Pane*; *Move to Trash* (`Del`) and *Delete Permanently* (`Shift+Del`); *New ▸* (*New Folder* `F7`, *New File…*), *Properties…*, *Analyse ▸* (file type, disk image, checksum, versions, size, sift, Duplicate Finder, Find in This Folder), *Tags ▸* and *More ▸*: *Refresh*, view mode, View Media…, bookmark, Show Trash…, *Pack ▸*, *Copy Path*, *Links ▸* (link target, new symlink / hardlink / XLink), *Metadata ▸*, Open External Terminal Here, FUSE, Permissions…, encrypt / decrypt, the agent, and at the end *Send to Workspace ▸* for the pane itself. The top level stays one column even on a 1024x600 screen. More than three extension entries go into *Extensions ▸*. The table names each entry by its label.
 
 | Action | Trigger | What it does |
 |---|---|---|
 | Disk Image… | Right-click (one `.img .raw .dd .iso .qcow2 .vdi .vmdk .vhd(x) .e01 …` file) | The container (qcow2, VDI, VMDK, VHD/VHDX, E01), the partition table (MBR with logical partitions, GPT) and each volume's file system and label, read in plain Python through any backend. A local image mounts one volume through a loop device over exactly its bytes: `udisksctl` without a prompt first (where polkit allows it), then `sudo`, then `pkexec`, then `udisksctl` letting polkit ask. The sudo password is asked once and kept in memory while axross runs (never on disk, never on a command line); *Remember the sudo password* (*Edit → Settings… → Security*) switches that off, which restores the order `udisksctl` (polkit asks), `pkexec`, `sudo` asked every time. Paranoid Security Mode never remembers it. sudo, pkexec and udisksctl are run only from root-owned system folders, never from `$PATH`. **Read-only** unless *Allow writing* is ticked and confirmed. The mounted folder opens in a new pane; *Unmount* gives the loop device back. Mounts made by axross are remembered across restarts (`~/.config/axross/mounts.json`, only those still mounted come back). *Identify File Type…* recognises disk images by content too (GPT, MBR, virtual disks) and offers *Disk Image…* for such a row, whatever its name. qcow2 / dynamic VDI / VMDK need converting (`qemu-img convert -O raw`) first; a fixed VDI mounts directly. |
 | New Folder | Right-click | `backend.mkdir(path)` on every writeable backend. |
-| Tags ▸ | Right-click a selection | Tick a coloured tag (Important and Review later exist; New Tag… adds one) for every selected file on any backend; dots in the Name column, the tags in its tooltip; `tag:<name>` in the filter field shows only those files; *View → Tagged Files…* lists every tag's files; *Go to File* shows the file selected in a pane (a closed connection is opened like a bookmark, on the file's folder). Stored in `~/.config/axross/tags.json`. |
+| Tags ▸ | Right-click a selection | Tick a coloured tag (Important and Review later exist; New Tag… adds one) for every selected file on any backend; dots in the Name column, the tags in its tooltip; `tag:<name>` in the filter field shows only those files; *Search → Tagged Files…* lists every tag's files; *Go to File* shows the file selected in a pane (a closed connection is opened like a bookmark, on the file's folder). Stored in `~/.config/axross/tags.json`. |
 | New File… | Right-click | Zero-byte file via `backend.open_write(path).write(b"")`; it never replaces a file of that name (also one saved meanwhile). |
 | New Symlink… | Right-click | Two prompts. Visible only on `supports_symlinks=True` backends. |
 | New Hardlink… | Right-click | Same shape; cross-device hardlinks surface as `OSError(EXDEV)`. |
 | Find in Index | `Ctrl+Shift+F` | Search the offline metadata index by name / ext / size. |
 | Find in This Folder… | Right-click (also on empty space) | Find Files with this folder (or the selected one) ticked — see *Find Files*. |
-| Duplicate Finder | View menu, `Ctrl+Shift+D` | Groups indexed files by content hash and moves extra copies to the trash — see *Duplicate Finder* under *Tools*. |
+| Duplicate Finder | Tools menu, `Ctrl+Shift+D` | Groups indexed files by content hash and moves extra copies to the trash — see *Duplicate Finder* under *Tools*. |
 | View Media… / View Selected Media… | Right-click, View menu | Images, PDFs and videos of the folder (optionally recursive) or the selection as overview grid, click-through viewer or slideshow — see *Editors and viewers*. |
 | Show / Remove / Export Metadata… | Right-click | EXIF / GPS / XMP / IPTC, Office properties, PDF info, audio / video tags of the selection — or of the whole folder when nothing is selected (subfolders optional) — see *File metadata*. |
 | Calculate Size (N folders) | Right-click on folders | Total size, file and folder count of each selected folder, walked in the background through the connection (*Cancel* in the status line); the result table sorts, and the sizes show in the pane's Size column until the folder is reloaded. **Hidden files count**: dotfiles, hidden folders and entries a backend flags hidden are summed like every other entry — as `du` does — whether or not the pane shows them. A link counts with its own size and is never followed; a folder that cannot be read is named in the result and skipped, and an entry whose size cannot be read makes the total a lower bound (the note says how many). |
 | Identify Files in This Folder… | Right-click (also on empty space); the button of the *Identify File Type* window | Every file directly in the folder (a selected folder, else the folder shown; subfolders are counted, not entered; hidden files included) identified like *Identify File Type…*, in the background and through the connection, so remote panes work too. Bounded: at most 2000 files, 64 KiB read per file, a 15 s timeout per read, *Cancel*; `file(1)` is not asked. The columns sort: name, detected type, MIME type, the *mismatch* verdict, size, a note — for a disk image its container, partition table and partition count (`Raw disk image, MBR, 2 partitions, 4.0 MiB`; at most 4 MiB read for it) — and, for local files when the `sift` extra is installed, sift's kind. A row opens *Disk Image…* (disk images) or *Properties…*; a double-click picks the one that fits. |
 | Analyse with sift / Analyse Folder with sift | Right-click (the folder entry also on empty space), the Actions menu, *Tools → Analyse with sift* | Opens the *Analysis (sift)* dock (sift's sieve icon, `Ctrl+Shift+I`) and explains the file there without a model. Several selected files, or a folder (the selected one, else the folder shown), are offered as one batch for the active LLM profile; *Tools → Analyse with sift* takes the selection, or the folder shown when nothing is selected. sift's own directory summary (`sift --dir-summary`, sift 0.1.96 and later) is not part of the dock: a folder is analysed file by file. Without sift (axross-slim, or a source install without the `sift` extra) every entry says that sift comes with axross-full or the `axross[sift]` extra and links *Help → Features…*. |
 | Identify File Type… | Right-click (selection) | One row per entry: the real type from the content (magic bytes via Qt's MIME database, puremagic, a built-in signature table), the MIME type, what the extension claims and a highlighted *mismatch* when they disagree, size, and for text the encoding and line endings. Reads at most 64 KiB per file through the backend, off the GUI thread, with a 15 s timeout per file — a dead remote gives a "timed out" row. Local files also show `file(1)`'s description when it is installed. Scripting: `axross.file_type(b, path)`. |
-| Open Terminal Here | Right-click (also on empty space) | Opens a shell in the terminal dock in the folder: a selected folder, otherwise the folder shown. Local panes get a local shell started in that folder; SFTP / SCP panes get a shell on the same SSH connection followed by `cd -- '<folder>'` (quoted with `shlex.quote`). Disabled, with the reason as tooltip, on protocols without a shell. |
+| Open Terminal Here | Right-click (also on empty space) | Opens a shell in a new terminal pane beside the pane (or in the Terminal Panel, when *Edit → Settings… → Terminal* says so) in the folder: a selected folder, otherwise the folder shown. Local panes get a local shell started in that folder; SFTP / SCP panes get a shell on the same SSH connection followed by `cd -- '<folder>'` (quoted with `shlex.quote`). Disabled, with the reason as tooltip, on protocols without a shell. |
 | Open External Terminal Here | Right-click (local panes) | Starts `$TERMINAL`, else the first installed of x-terminal-emulator, gnome-terminal, konsole, xfce4-terminal, alacritty, kitty, foot, wezterm, xterm — with the folder as working directory, detached, no shell involved. |
 | Copy / Cut / Paste | Right-click (Paste also on empty space), `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy remembers the selection for Paste and puts its paths on the clipboard as text for other programs; Cut remembers the selection and removes nothing (the entries are dimmed); Paste in any pane copies the copied entries, or moves the cut ones, into its folder through the transfer queue - see *Transfers*. A cut never pasted leaves everything in place. *More ▸ Copy Path* puts only the paths on the clipboard. |
 | Move to Trash | Right-click, `Del` | Universal recycle bin (a folder `.axross-trash` in the connection's home, so it works wherever the connection can rename; read-only protocols and ones without rename - Gopher, LDAP, NNTP, PJL, POP3, SLP, SVN, TFTP, WMI - have none, and there `Del` asks for a permanent delete instead). Runs like Delete Permanently: in the background, with the same second question for hidden entries. A file on a RAM disk (`/run/user`, `/dev/shm`) is not moved into a trash on another disk; delete it permanently. On this machine's disk and over SFTP the trash is a folder only you can open (0700); on S3, SMB, WebDAV, FTP and the cloud backends it is the folder `.axross-trash` at the top of the share, where what you trash has that folder's permissions - Move to Trash, Remove Metadata and the Duplicate Finder say so before they put anything there, and offer *Delete Permanently* or cleaned copies instead. |
@@ -744,7 +803,7 @@ The right-click menu is one column; **F10**, **Shift+F10** and the Menu key open
 
 ## Find Files
 
-**Edit → Find Files…** (`Alt+F7` or `Ctrl+Alt+F`; a pane's right-click
+**Search → Find Files…** (`Alt+F7` or `Ctrl+Alt+F`; a pane's right-click
 *Find in This Folder…*) searches folders on every open connection at once
 — local, SFTP, SMB, S3, … — and optionally the offline index. `Ctrl+F`
 stays the pane's live filter.
@@ -782,9 +841,9 @@ Bookmarks menu, with a magnifier icon); a click runs it again on the
 folders whose connection is open. It is stored in `bookmarks.json` with
 the other bookmarks.
 
-**Edit → Index Active Folder…** records names, sizes and dates below the
+**Search → Index Active Folder…** records names, sizes and dates below the
 active pane's folder in the offline index — the only way it is filled.
-*View → Find in Index…* (`Ctrl+Shift+F`) searches it in a window that stays
+*Search → Find in Index…* (`Ctrl+Shift+F`) searches it in a window that stays
 open beside the main window (Ctrl+Shift+F again brings it to the front); the window shows the
 index file.
 
@@ -800,7 +859,7 @@ index file.
   stays in use as long as there is none at the new one, so setting
   `XDG_DATA_HOME` orphans nothing. `cas.sqlite` follows the same rules
   (`$AXROSS_CAS_DB`). *Edit → Settings… → Search* shows both paths.
-- **How it is filled and updated.** *Edit → Index Active Folder…* (or
+- **How it is filled and updated.** *Search → Index Active Folder…* (or
   *Index Current Pane…* in *Find in Index*) walks the active pane's folder
   recursively through its connection — any backend, hidden entries
   included, at most 50 levels and 1 000 000 entries per run, written in
@@ -964,6 +1023,32 @@ bar (spectrwm, other tiling setups) or keeps the window maximized
 window manager to move it. A double-click on a floating panel's title
 bar docks it again.
 
+What a double-click (or `Enter`, *Open*) opens depends on the file
+alone, never on where it lies: Markdown in the Markdown viewer, a
+picture in the image viewer, a PDF or a video in the media viewer, a
+sound file in the media player, a font in the font preview, an archive
+(ZIP, tar) in the archive view, a SQLite database (told by its first
+bytes) in the SQLite browser, an office document or a HEIC picture in the
+desktop's application (axross has no viewer of its own for them; *Open
+With ▸ Preview Archive* still lists a .docx), other binaries in hex, text
+(HTML too; *Open With ▸ Open Rendered (Safe)* draws it without loading
+anything it names) in the editor; a file whose name says nothing is told by its first bytes (a
+PNG without an extension opens as a picture), a known text name is text.
+F3 opens the same, the editors read-only. On a server, a phone or the
+RAM workspace the image viewer, the archive view, the font preview, a
+video and the desktop's application get a private copy (only you can read it,
+in axross's spool folder) fetched with a progress window and Cancel;
+larger than 64 MB it is fetched after a question. The system
+application's copy is read-only: what that program saves is not written
+back to the server (copy the file to a local pane to edit it there). The
+text and hex editors and the SQLite browser write back themselves, after
+a look whether the file changed meanwhile. The copy goes when the
+picture is decoded, when the archive view closes or shows another
+archive, and at the latest when axross exits. A remote file dragged into
+another program arrives as such a copy: the first drag fetches it in the
+background, the next one hands it over. A security mode without previews opens
+pictures, PDFs, videos and databases in the editors, everywhere alike.
+
 - **Text editor** (built-in) — every file opened for editing is a tab
   of one editor window (F4 or *Open With ▸ Open as Text* in a pane, local or remote): syntax
   highlighting (Pygments; the language by name or `#!` line, changeable
@@ -994,6 +1079,183 @@ bar docks it again.
 - **Open size limit** — the text / hex viewers read the whole file,
   so there is a cap: 32 MB by default, changeable under
   *Edit → Settings… → Files & Panes* (1–4096 MB, stored in `settings.json`).
+- **SQLite browser** — a double-click or Enter on a SQLite database opens
+  it in a window of its own: its tables, views, indexes and triggers on the
+  left, the rows of the chosen one on the right. A database is told by its
+  first 16 bytes, not its name: a file called `.db` that is none still
+  opens in the hex viewer, and *Open With ▸ Open as SQLite Database* (also
+  *Pane → Open as SQLite Database*) opens any file. F3 opens it read-only
+  (in a window of its own when it is already open for writing).
+  - **Local and remote.** A local file is opened where it is, read and
+    written. A file on any other connection (SFTP, S3, WebDAV, ADB, an MTP
+    phone, …) is downloaded into a private temporary copy (asked first above
+    64 MB) and, in this version, only read: the window says *Remote
+    database: read-only in this version* and offers no switch - to change
+    one, copy it to a local folder, edit it there and copy it back. Writing
+    a remote database back is planned for a later release. A local path
+    that is a remote file system's mount is handled the same way - copied
+    into a private copy and only read, nothing written there (not even
+    SQLite's `-shm`) - and the window says which: an MTP phone's folder
+    (axross's own or a desktop's `gvfs/mtp:` one), any other GVFS mount, a
+    FUSE mount (sshfs, rclone, *Mount as FUSE*), a network file system (NFS,
+    SMB/CIFS, 9p, Ceph, …), a folder shared with a host or a virtual machine
+    (vboxsf, virtiofs, WSL's drvfs, …); a FUSE file system on a local disk (NTFS,
+    exFAT) is a local disk. Until the path has been looked at, the window
+    says *OPENING…*. (An upload an earlier version left unfinished is reported
+    once, with every file it may have left on the server and how to put the
+    old state back; nothing is done about it automatically.) The copy is
+    removed when the window closes.
+  - **Data.** Rows come a page at a time (200; *Settings → Files & Panes →
+    SQLite browser*), more as you scroll - never a whole table. A click on
+    a header sorts, the cell above each column filters (`abc` contains,
+    `=abc`, `<>abc`, `<5`, `>=5`, `NULL`, `!NULL`), *Go to* (Ctrl+G) starts
+    at a rowid - all of it done by SQLite, not in memory. The row count is
+    read in the background. A cell shows what is stored: `NULL` in grey, a
+    BLOB as its size and first bytes, and the status line names the storage
+    class (SQLite types values, not columns: a text in an INTEGER column
+    is shown as text, and said). A double-click on a BLOB or a long text
+    opens the cell: the text to edit, a hex dump, a picture where the BLOB
+    is one, *Save to File…* and *Load from File…* (a text the editor would
+    hand back changed - CRLF line ends, a no-break space, a line separator -
+    is shown, not edited: *Store as NULL* still applies, another text is
+    set with an UPDATE in the SQL editor). A change of the cell window that
+    is not stored - the row changed meanwhile, by an earlier change of its
+    own, a trigger or another program - opens the window again with what
+    was typed and what of the row differs (where the row is no longer
+    shown, the text goes to the clipboard). The right-click menu acts on
+    the row of the table it was opened on, or says it is no longer there
+    (*Open Cell…*, *Filter by This Value*, *Sort by This Column* - sorting
+    from the keyboard -, *Duplicate Row*); *Set to NULL* and *Delete Rows…*
+    act on the selection - *Delete Rows…* at most 2,000 rows at once, *Set
+    to NULL* at most 200 rows (2,000 cells), and it says so when it stops
+    there - and do nothing when the rows were read again while the menu
+    was open. *Set to NULL* is one change for all its rows: it leaves out
+    the INTEGER PRIMARY KEY, a WITHOUT ROWID table's key and NOT NULL
+    columns (said under the grid), and a row it cannot set takes the whole
+    change back, said once. *Copy* takes at most 5,000 rows and 8 MB of
+    text (it says when it stops there); a large copy is made in the
+    background, said under the grid, and is dropped when other text is
+    copied, another table is shown or the window closes meanwhile. Of a
+    table with more
+    than 256 columns, *Columns…* chooses which are shown.
+  - **Changes wait for Commit.** Edit a cell in place, *Add Row…*
+    (Insert), *Duplicate* (Ctrl+D: the selected rows, at most 200, as one
+    change; the current row when none is selected), *Delete…* (Delete),
+    *Set NULL* (Ctrl+0): every change joins one pending transaction. The bar shows
+    how many wait, the *Changes* tab lists them with their statements,
+    *Undo Last* (Ctrl+Z) takes the newest back, *Revert* all of them, and
+    *Commit* (Ctrl+S) writes them. Until then other programs see the database as it
+    was - and cannot write to it: the window holds its write lock while
+    changes are pending (after a large change they may not even read it),
+    so commit or revert soon. A row is changed only while it still holds
+    what was read: changed by another program meanwhile, the edit is
+    refused and the rows are read again; through a view, only when exactly
+    one row of the view holds those values. Other SQLite programs are kept
+    in order by SQLite's own locking.
+  - **Do not let another program copy or move a file over a database while
+    it is open here** - SQLite itself requires that (sqlite.org,
+    *How To Corrupt An SQLite Database File*). axross refuses to commit
+    when the file was renamed over, moved or deleted (it looks at the
+    file's identity, at Commit), and offers *Save a Copy…* and *Revert*.
+    No overwrite in place (`cp other.db app.db`) is detected: a commit
+    after one writes into the other file and can damage it. A pending change
+    is kept in memory, not in the file, up to 256 MB; a file moved over the
+    database meanwhile is not damaged by it. A larger change is partly
+    written into the file before Commit, as SQLite does, and the line under
+    the bar says so: until Commit or Revert, a file another program moves
+    over the database is then damaged when it is next opened. Commit or
+    revert before another program replaces the file. *Refresh* (Ctrl+R) of
+    a working copy fetches the file again, once nothing is pending. *Database ▸ Save a Copy…* writes the database as the
+    window shows it - the pending changes included - to a new file at any
+    time (with nothing pending, SQLite's own page copy, exact): built under a
+    temporary name beside it and renamed into place,
+    never over a database another axross window has open, nor over a file
+    with a journal or log beside it (the next program would play that into
+    the copy). *Refresh* (Ctrl+R) opens the file that has the name now,
+    once nothing is pending. Should SQLite roll the pending changes back by
+    itself - at Commit on a full disk, at a statement that runs out of
+    memory, at a stopped write - the window says so at once, and what they
+    were is put into the SQL editor as a script, to run again once the
+    cause is gone; Commit never reports changes it did not write.
+  - **Backups.** Before the first change of a local file a backup copy is
+    written beside it (`name.axross-date.bak`, written under a temporary
+    name and renamed when whole; a setting); only the newest three of
+    those are kept (*Backups kept per database*, 0 keeps all) - a `.bak` of
+    your own is never touched. A backup that cannot be written (a full
+    disk) asks whether to change the database without one. A database with triggers says so
+    first - they run when rows are written.
+  - **Schema.** Columns, types, keys, defaults, foreign keys, indexes,
+    triggers and the `CREATE` statement; *Create Table…*, *Rename Table…*,
+    *Add / Rename / Drop Column…*, *Create Index…*, *Drop…*. What SQLite
+    cannot alter in place (a column that is indexed or part of a key) is
+    said; the browser does not rebuild tables.
+  - **SQL.** An editor with highlighting, a history per database, values
+    for `?` and `:name`, *Explain Query Plan*. F5 or Ctrl+Return runs the
+    script (or the selected part), *Stop* interrupts it. A script too long
+    for the editor - over 2,000,000 characters or 10,000 lines, a line over
+    100,000 characters, or long lines of over 300,000 in all, judged by what
+    the editor would hold after a paste - is loaded aside: its start is
+    shown, Run runs all of it, more pastes join it, and *Discard Loaded
+    Script* gives the editor back as it was before (nothing typed is lost;
+    closing asks while such a script was not run). A script from the history
+    replaces the editor's text as one edit Ctrl+Z takes back. A script that
+    changes the database runs inside the pending transaction and asks first
+    when it drops something, deletes or updates every row, or is more than
+    one statement. `ATTACH`, `VACUUM`, transaction statements and the
+    pragmas that weaken a protection are refused - `journal_mode` `OFF` or
+    `MEMORY` and `synchronous=OFF` too: they give up atomic commit, and
+    Revert could leave half a change in the file. Stopping a statement
+    that writes makes SQLite roll back the whole pending transaction, not
+    only that statement: with changes pending, the window asks first.
+  - **Database.** Page size, encoding, journal mode, journal files, the
+    protections in force, and *Integrity Check*, *Quick Check*, *Foreign
+    Key Check*. *Database ▸ Import CSV…* (a preview with guessed delimiter,
+    encoding and types) and *Export…* (the shown rows or result as CSV,
+    JSON or SQL; the whole database as an SQL script, with its
+    `user_version` and `application_id` and its FTS and R*Tree tables) -
+    never onto the open database itself.
+  - **Read-only** is how a database opens when the file cannot be written
+    or the setting says so; the badge shows it and the button beside it
+    switches (the line under the bar says why when there is none). A
+    database of a profile flagged production, or one opened from an
+    archive, is only read here, with no switch at all: take the flag off
+    the profile, or export a copy. An empty file opens read-only, as no
+    database yet: *Make Writable…* turns it into one with the first change.
+    A database in WAL mode only looked at is opened read-only as SQLite
+    opens it for any reader, and the `-wal` and `-shm` that makes are
+    removed again at close when no other program uses them; only where
+    its folder takes no such file is it opened *immutable*, and read anew
+    once another program has written it. One window writes a file at a
+    time. In a
+    narrow window what does not fit goes into *More* (*Go to rowid…* too),
+    and below 640 pixels the schema list folds away (*Database ▸ Schema
+    List* or Ctrl+F brings it back; folded by you, it stays folded); in a
+    low one the tab scrolls. The state of the database - production, a
+    remote or read-only file, a working copy - stays in at most two lines
+    under the bar, *Details…* says all of it. Escape empties a field with
+    text, else closes the window (in the SQL editor it does nothing).
+  - **A database from somewhere else is treated as hostile.** The SQL in
+    its views and triggers may not call functions with side effects or
+    load extensions, no other file can be attached, every statement has a
+    Stop, any read - a page, a count, an export, a copy, a cell - that
+    needs more than 3 GB of SQLite's memory is stopped (the pending changes
+    stay; a statement that writes, a TEMP table too, is never stopped by
+    it), a value a view, a statement of the SQL editor or a generated
+    column computes or reads
+    may be at most 256 MB - a table's stored value read through them too
+    (read it in the table's own grid, which reads any value, or with
+    `length()` or `substr()`) -, and a
+    TEMP table or view may not take the name of a table of the file (it
+    would take its place). One row is made whole before it can be
+    stopped: its memory is bounded by 256 MB times its columns. (SQLite's
+    `printf()` and `format()` give NULL for a longer value, not an error:
+    such a value shows as NULL.) A pipe, a device or a folder by the name
+    of the database, its journal, its WAL or its shared memory is refused
+    in words - when it appears while the window is open, before the next
+    read or change, which would wait on it for good. A file
+    whose views, triggers or
+    foreign keys are chained deep enough to crash SQLite is not opened. Nothing of it runs on the
+    window's own thread.
 - **Markdown viewer** — F3 / double-click on a `.md` / `.markdown` /
   `.mdown` / `.mkd` file, local or remote (F4 still edits it): GitHub's
   Markdown (tables, task lists, strike-through, autolinks, footnotes)
@@ -1303,7 +1565,7 @@ bar docks it again.
   double-click joins (IRC LIST in batches, at most 100 000 channels). A lock
   next to every account and conversation shows how it is protected: TLS to
   the server, end-to-end encrypted (all keys verified or not) or cleartext.
-- **Bluetooth** (bundled extension; *Tools → Bluetooth* offers to
+- **Bluetooth** (bundled extension; *Tools → Devices → Bluetooth* offers to
   switch it on) — a panel to connect speakers, headphones and other
   Bluetooth devices through BlueZ (`bluetoothd`) on the system D-Bus; no
   program is started. It shows the adapter (several: pick one) with a
@@ -1381,7 +1643,7 @@ bar docks it again.
   D-Bus, without a running `bluetoothd` or without an adapter the panel
   says so and offers nothing else; it notices when the service starts
   or an adapter is plugged in. Linux only.
-- **Audio Mixer** (bundled extension, **Tools → Audio Mixer** offers to
+- **Audio Mixer** (bundled extension, **Tools → Audio → Audio Mixer** offers to
   switch it on) — every sound setting in one panel. *axross*: the master
   volume with its mute and output device, and a channel per source —
   Media Player, Agent voice, media preview — with its own volume, mute
@@ -1484,12 +1746,12 @@ of them opens its part of this section.
 
 ### Duplicate Finder
 
-*View → Duplicate Finder…* (`Ctrl+Shift+D`; right-click → *Analyse →
+*Tools → Duplicate Finder…* (`Ctrl+Shift+D`; right-click → *Analyse →
 Duplicate Finder…* in a pane) works on the duplicate index (`cas.sqlite`,
 see *The offline index*).
 It groups indexed files by content hash, largest waste first: each group shows the space it would free, the status line the total. Empty files and groups that are only hard links of one file are hidden unless *Empty files* / *Hard links* is ticked. *Filter* (text, or patterns like `*.jpg *.png`; `Ctrl+F`), *At least* (a size) and *Sort* (space to reclaim, size, copies, name, folder) narrow the list; the copies of a group stay in survivor order (the first is kept). *Rebuild from Active Pane…* hashes the folder in the background with counts, bytes and *Cancel*: unchanged files are not hashed again, files gone since the last scan leave the index, and the report names files that could not be read, folders that could not be listed and FIFOs, sockets or devices that were skipped (never read: that could hang). A backend without a content checksum (SMB, plain FTP, WebDAV with ETags only) has its files read instead — only those that share their size with another file, and only as far as their first 64 KiB match; an ETag never counts as a hash. *Mark All Duplicates (keep first)* keeps the oldest copy; *Mark, Keeping…* (also in the right-click menu) keeps the newest copy, the shortest path or a copy inside a folder, or marks the copies inside a folder; a hard link of a kept copy is never marked, and hard links do not count as space to reclaim. *Move Selected to Trash…* (`Del`) moves the marked copies to the axross trash after a live re-check that a genuine other copy survives. `Enter` opens the containing folder, the line under the list shows the current row in full (exact size, hash, hard links; a long path wraps, right-click copies the line), and `ax-cas://…` URLs can be copied. Thousands of groups appear a chunk at a time while the window stays usable.
 
-*View → Duplicate Index & History…* shows the index on its own: every
+*Tools → Duplicate Index & History…* shows the index on its own: every
 rebuild is recorded as a scan, listed with its folder, backend, start and
 end, the files indexed, the files still in the index, the duplicate
 groups and its status. *Show Duplicates* opens the Duplicate Finder on
@@ -1502,7 +1764,7 @@ re-scanned (its folder is unknown).
 
 ### Disk Usage
 
-*View → Disk Usage…* is a table of the capacity of every open connection
+*Tools → Disk Usage…* is a table of the capacity of every open connection
 (each connection once, however many panes show it): backend, protocol,
 total, used, free and a bar of the share in use. The probes run off the
 GUI thread with a timeout each. A connection that reports no capacity
@@ -1512,7 +1774,7 @@ GUI thread with a timeout each. A connection that reports no capacity
 
 ### Scheduled Jobs
 
-*View → Scheduled Jobs…* runs a saved script (the *Scripts* dock) on an
+*Tools → Scheduled Jobs…* runs a saved script (the *Scripts* dock) on an
 interval: give the job a name, the script's name and an interval (5
 minutes, 15 minutes, 1 hour, 6 hours, 1 day, or a custom one of at least
 300 s) and *Add*. The table shows each job's script, interval, last run,
@@ -1551,12 +1813,230 @@ kept in `jobs.json.unreadable-<time>-<id>` before the next save.
   removes nothing: *Show Trash…* restores, and leftovers older than an
   hour are removed when a pane opens their folder.
 
+### Messages
+
+**Tools → Messages…** (Ctrl+Alt+M) opens a phone's SMS and MMS, its
+conversations and its contacts in a window of its own - read, written and
+sent - over USB (ADB, with the companion app) or Bluetooth. It also opens
+from the Android Device window (*SMS → Open Messages…*) and from the
+Bluetooth panel (*Messages…* on a paired phone). **One window per phone:**
+a window belongs to one phone for its life - the phone's own serial
+number (one phone over USB and over the network is one window) or its
+Bluetooth address - and two phones, also two of the same model, have two
+windows that share nothing. The *Phone* list at the top names every phone
+connected now (model, serial or profile name, and the way it is reached);
+choosing another one opens that phone's window.
+
+- **Conversations and the chat.** The left side lists the conversations
+  (photo or initials, name, the last message, its time, the unread
+  count), filtered by the search field as you type; Enter in it searches
+  the messages on the phone. *Contacts* lists the address book; Enter or
+  a double-click writes to a contact. The right side is the chat:
+  received messages on the left, yours on the right with their state
+  (… being sent, ✓ sent, ✓✓ delivered, ⚠ failed - right-click *Send
+  Again*; ? may have been sent - right-click *Ask the Phone*, or *Forget
+  This Message* once you looked on the phone),
+  a line for each day, an MMS's pictures inline (double-click: *Save
+  Attachments…*). Older messages are read as you scroll up - a
+  conversation of 100,000 messages is read a page at a time, never whole.
+  Right-click a conversation: *Mark Read*, *Mark Unread*, *Export
+  Conversation…*, *Delete Conversation…*; a message: *Copy Text*, *Save
+  Attachments…*, *Delete…* (asks; Android lets only the default SMS app
+  change messages - see below).
+- **Writing.** Type below the chat; Ctrl+Enter or *Send* sends - nothing
+  else does. *New Message* (Ctrl+N) takes recipients by name (completed
+  from the contacts) or number, several separated by commas; more than
+  one asks first, naming them, and each gets an SMS of its own (over the
+  companion at most 10 recipients a send, 5000 characters, 30 parts, and
+  20 messages a minute, 100 an hour - its limits). The line
+  under the text counts as the phone does: GSM-7 (160 characters a part,
+  153 when split; `€ [ ] { } \ ^ ~ |` count twice) or UCS-2 (70, 67 when
+  split; an emoji counts twice, and a part never ends inside a flag, an
+  emoji sequence or a letter with its accents, as Android cuts) and the
+  parts. A phone with two SIMs shows a SIM list. Every send passes the
+  same checks - the several-recipients question too - also *Send Again*,
+  which is offered for an SMS only (an MMS's pictures would be lost).
+- **Was it sent?** A send is one message for its whole life: when you
+  press *Send* it gets an id, its bubble appears (also for a *New
+  Message*) and it is noted in the phone's outbox on this computer before
+  anything goes - only then is the text box cleared. *Stop* stops a send
+  that has not gone yet: it never reaches the phone, and its text comes
+  back. When the end of a send is not clear - the cable pulled while it
+  went, its answer lost, stopped while it was on its way - the message
+  shows **?** "may have been sent", a note above the text box says so,
+  and axross asks the phone by the send's id (at once, after a reconnect,
+  after axross was started again) until the phone tells: never "not
+  sent" for a message that may have gone: any failure once a send was
+  handed on - of whatever kind - is "?", and only a refusal the phone
+  answered (or a send that provably never left) is "not sent". The
+  companion keeps the ids of its sends for 24 hours, across its own
+  restarts, and refuses an id twice, so a send that is tried again never
+  arrives twice. "The phone never got it" is believed only on the
+  companion's own proof (0.1.3: no send of that connection was ever
+  dropped from its store - no clock takes part, so a phone clock that
+  jumps cannot fake it), said twice at least three seconds apart; then
+  *Send Again* sends it under its own id. A recipient the network
+  refused, and a message the phone can no longer tell about (an older
+  companion, its app data cleared, older than a day, any Bluetooth push
+  that ended unclear - also one that ended in an error after it began),
+  is sent again only as a *new* message after a question - look on the
+  phone first, it may arrive twice. Over Bluetooth a send stopped
+  half-way shows each recipient as it is: sent, ? (the push that was on
+  its way), or not sent. A send waiting behind another when the window
+  closes did not go: the next window of the phone shows it as not sent,
+  with *Send Again*. Only such a send - one this window queued - becomes
+  "not sent" by a close; a send an earlier window left on its way keeps
+  its state and is asked about again. A message that was not sent stays,
+  in its conversation and in the outbox, until you send it again or
+  forget it: the conversation list marks its conversation *Not sent*, and
+  the note above the text box counts it, with *Show*.
+- **New messages** appear at once (the companion's report, Bluetooth's
+  event report - or a look every minute where the phone sends none), with
+  a desktop notification when the window or the conversation is not in
+  front - at most one every five seconds ("12 new messages, from …").
+  *Messages → Notify of New Messages* turns it off; *Show the Text in
+  Notifications* (off by default) puts the text in it - otherwise it names
+  only the sender. Contact photos and MMS pictures are decoded in the
+  background, one at a time; only JPEG, PNG, GIF, WebP and BMP are
+  decoded, told by their first bytes (never by the type a sender
+  declared - an SVG, svgz or PDF "picture" is never rendered), and a JPEG
+  of more than 40 megapixels, another picture of more than 12, or a file
+  of more than 32 MB shows initials or a placeholder instead.
+- **The outbox.** The sends whose end is not known yet are kept in
+  `~/.config/axross/messages-outbox/` (a folder per phone, mode 0700, with
+  one file per send, readable by you only, mode 0600) with their
+  recipients and text, so a message that may not have gone is not lost
+  when axross closes - it is written when you press *Send*, before it
+  goes (in the background: the window never waits for the disk; the text
+  box keeps the text until the file stands). A send's file goes as soon as
+  its end is known or you choose *Forget This Message*; one whose end is
+  not known, or that was not sent and you have not dealt with, is never
+  dropped by itself, whatever the computer's clock says. Two axross
+  windows or processes never overwrite each other's sends; when another
+  axross holds a phone's outbox for more than five seconds (stopped, hung),
+  *Send* says so and sends nothing. A file that cannot be read is kept
+  aside (ending in `.corrupt`) and every window says so until you choose
+  *Dismiss* (it stays, as `.corrupt.seen`); the leftovers of a crash are
+  removed when the outbox is opened, and the sends kept under an older
+  companion of the same phone - the same phone by its own device id, not
+  only by its model and serial - are taken over.
+- **Hide Names, Numbers and Texts** (*Messages* menu, Ctrl+Shift+P): a
+  presentation mode for screenshots and screen shares - everyone is
+  "Contact 1", "Contact 2", no photos, texts are dots, attachments show
+  only their kind, the window's title names no phone, the recipients field
+  shows dots and offers no contacts, the draft is not drawn (also under
+  axross's themes), *Copy Text*
+  is off, search results, questions, open export dialogs and desktop
+  notifications name nobody. It holds for every Messages window and stays
+  on until you switch it off (setting `messages_private`).
+- **Export and backup.** *Messages → Export…* writes this conversation or
+  all as text, an HTML page (no script, no outside resource) or CSV
+  (a cell that would start a formula gets a `'`). *Back Up All
+  Messages…* writes every message, MMS parts included, to one file (the
+  format below). *Restore a Backup to the Phone…* (companion only) writes
+  a backup's SMS back after the phone's user tapped *Restore* there. Every
+  file is readable by you only (mode 0600) and appears only when complete.
+- **Read-only.** A phone whose connection profile is marked production, and
+  every phone in the paranoid security mode, is only read: no send, no
+  delete, no mark read, no restore, no companion install - checked again
+  at every change, so switching the mode on with the window open counts
+  at once.
+- **Nothing leaves the computer.** Messages and contacts are never logged
+  (log area *Messages*, which logs only counts and error codes) and never
+  sent anywhere; the only network use is downloading the companion APK
+  when you ask for it.
+
+**Over USB (ADB): the companion app.** Android lets a computer read SMS
+over ADB only on some builds and never send one. *axross-android-companion*
+(an open-source app of the axross project) holds the SMS and contacts
+permissions on the phone and speaks to axross over an abstract local
+socket reached through ADB only - it accepts only the shell user (ADB) or
+root, never another app, and no TCP port is opened. Both sides prove
+themselves: axross starts the companion's service with a fresh secret
+token (`am start-foreground-service … --es token`; the service can be
+started by the shell only, not by an app), and the companion must show it
+knows the token in its first answer (an HMAC over two random numbers)
+before axross sends it anything - an app that took the socket's name while
+the companion was not running is refused ("Something else answers on the
+companion's socket"); so is one that refuses every token it is given.
+Before axross grants the app permissions, starts it, connects to it or
+gives it a token - again before each new token, hours later too - it
+checks that the app installed under the companion's name *is* the
+companion: its APK is, byte for byte, the release axross is pinned to (or
+an earlier pinned one, or your own APK under `messages_companion_apk`).
+Anything else - an app that merely bears the name, whoever signed it - is
+refused and gets no permission; reinstall the companion from axross. The debug build
+(`io.github.c0decave.axross.companion.debug`) counts only with the setting
+`messages_companion_debug` set to `true` in `settings.json`. The window
+shows what the companion needs:
+
+- *not installed* - **Install Companion…** installs the companion release
+  this axross is pinned to (by its tag, never "the newest"): its SHA-256
+  must be the one built into axross, and the release's `SHA256SUMS` and
+  GitHub's digest must agree; the cached APK is checked again before each
+  install. The setting `messages_companion_apk` names an APK of your own
+  instead (development: it is not checked against the pin, and the window
+  says so). Then `adb install` and `pm grant`;
+- *needs permissions* - **Grant Permissions** (`pm grant`); what the phone
+  refuses over ADB (some vendors' "USB debugging (security settings)") you
+  grant in the app: **Open the App on the Phone**;
+- *connected* - the companion's service is started by axross
+  (`am start-foreground-service`; where Android refuses that, through the
+  companion's start activity, which only the shell may open), shows
+  "axross is connected" on the phone and stops five minutes after the last
+  window closed.
+
+Mark read and delete need the companion as the phone's default SMS app
+(Android's rule; only a tap on the phone makes it so). When you ask for
+one of them, the window says so and offers **Open Default Apps on the
+Phone** and **Check Again**. **While the companion is the default SMS app,
+MMS that arrive are not received and chat (RCS) messages stop** - make
+your own messaging app the default again right after; the window says so
+while the companion holds the role. A restore makes the
+companion the default for its time and the phone reminds you to switch
+back. **Without the companion**
+(*Read Without It*) the messages are read through `content query` where
+Android lets the shell, and *Send* becomes *Open on the Phone*: the phone's
+SMS app opens with the number and text, and a person taps Send there.
+
+**Over Bluetooth: MAP and PBAP.** A paired phone is reached through
+BlueZ's OBEX service (`obexd`, package `bluez-obexd` or part of `bluez`):
+Message Access (MAP) lists, reads and sends (*PushMessage*) the messages,
+marks them read and deletes them; Phone Book Access (PBAP) reads the
+contacts with their photos. No app is needed on the phone; the phone asks
+once whether this computer may see its messages and contacts (on Android:
+Bluetooth settings → the computer → allow *Text messages* and
+*Contacts*). MAP has no conversations - axross groups the messages by the
+other party - and no delivery report: ✓ means the phone took the
+message. The window names what is missing: no obexd, the phone not
+paired, no Message Access on the phone.
+
+#### Messages backup format
+
+A backup is the companion protocol's backup file: **JSON Lines**, UTF-8.
+Line 1 is the header,
+
+```json
+{"format": "axross-sms-backup", "version": 1, "created": 1764150000000, "device": {"label": "Pixel 7 · 1A2B3C4D · USB"}, "app_version": "0.1.0", "transport": "adb"}
+```
+
+then one message object per line, exactly as the companion's protocol
+describes it (its docs/PROTOCOL.md, section 6): `kind` (`sms` or `mms`),
+`id`, `thread_id`, `date` and `date_sent` (milliseconds since 1970, UTC),
+`box` (`inbox`, `sent`, `draft`, `outbox`, `failed`, `queued`), `read`,
+`sub_id`; an SMS has `address`, `body` and `status` (`none`, `complete`,
+`pending`, `failed`); an MMS has `addresses` (`address`, `role`: `from`,
+`to`, `cc`, `bcc`), `subject`, `text` and `parts` (`part_id`, `mime`,
+`name`, and the data as `"data": {"base64": "...", "mime": "..."}`). A
+backup made over Bluetooth has the same shape (its ids are numbered).
+Unknown fields are to be ignored by a reader.
+
 ## Bundled extensions
 
 axross ships extensions in `resources/extensions/`; every one starts
 switched off, and *Extensions → Manage Extensions…* switches them on and
 off. A toolbar button (Media Player, Folder Treemap, Drives Overview) and
-the entries *Tools → Audio Mixer*, *Tools → Bluetooth* and *Tools →
+the entries *Tools → Audio → Audio Mixer*, *Tools → Devices → Bluetooth* and *Tools → Devices →
 System Information…* offer to switch their extension on when it is off.
 Media Player, Chat, Bluetooth and Audio Mixer are described under
 *Editors and viewers*, Agent Stats under *Agent dock*. The others: Drives
@@ -1714,6 +2194,23 @@ gathers everything again. The window keeps its size.
   waits in a queue (up to 16 MiB) and goes out as the shell reads; the
   window never freezes. Command shortcuts on macOS and the zoom
   keys stay with axross.
+- **Shell history** decides what a terminal's shell keeps of its commands:
+  *Off* (nothing: no history file, Up and Ctrl+R recall nothing),
+  *Session only* (the default of remote shells: Up, Down and Ctrl+R work in this shell,
+  nothing is written to disk – no history file, no `less` history, and
+  the history of earlier sessions is not shown) or *Full* (the shell's own
+  history, saved as usual; the default of local shells). Choose the two
+  defaults in *Edit → Settings… → Terminal* (*Local shells*, *Remote
+  shells*), or a choice for both in
+  the *Shell History* menu of the Open Terminal button's arrow, of
+  Open Terminal Here and of a terminal's right-click, or in the Terminal
+  Panel's *History* list; it applies to the shells started from then on,
+  and the terminal's title (the panel's status) says which one a shell
+  has. A saved connection's own `shell_history` (`off`, `session`, `full`;
+  the older `suppress_shell_history`: `false` is Full) wins for its
+  terminals. A local shell gets the form for bash, zsh, fish or
+  PowerShell; a remote shell is not known and gets the POSIX form (bash,
+  zsh, ksh, dash, busybox sh). See [OPSEC.md](OPSEC.md#shell-history-in-terminals).
 - While a file drag is over a pane, the row the drop goes into gets a
   frame and a note beside the cursor names the folder: *Move to …* or,
   with Ctrl, *Copy to …*. The `..` row means the folder above.
@@ -1893,7 +2390,8 @@ When you connect via SSH or SCP, axross opens **one** TCP connection
 transport:
 
 - **SFTP / file ops** ride a dedicated channel.
-- **Open Terminal** (terminal dock) allocates an additional channel
+- **Open Terminal Here** (a terminal pane, or the terminal dock)
+  allocates an additional channel
   with a PTY — full interactive shell, no second login prompt, no
   second key challenge. Works the same for SSH and SCP backends.
 - The transport is exposed as ``session.transport`` on both
@@ -1950,7 +2448,7 @@ For LLM clients: [LLM_GUIDE.md](LLM_GUIDE.md).
 
 ## Agent dock — a local LLM works with axross
 
-Tools → Start Agent, *New Agent Tab Here* in a pane's right-click menu
+Tools → Agent → Start Agent, *New Agent Tab Here* in a pane's right-click menu
 (a new tab for that folder) or View → Panels → Agent (Ask the Agent:
 Ctrl+Shift+K; Ctrl+Shift+A in a file list inverts the selection)
 open a chat with an LLM profile
@@ -2280,7 +2778,7 @@ Agent Settings → MCP Servers sets one by hand) and/or **by name** (or by
 the catalog entry it came from, so a renamed server still matches).
 The arrow beside "+" in the Agent dock offers **New Tab from Profile**,
 **Apply Profile…** (also in a tab's right-click menu) and **Edit Agent
-Profiles…**; Tools → New Agent Tab from Profile opens one for the active
+Profiles…**; Tools → Agent → New Agent Tab from Profile opens one for the active
 pane's folder. *Apply Profile…* shows first what the tab would get; it
 changes the tab's settings, the folder and the conversation stay, and a
 tab with a running task refuses it (stop the task first — the running
@@ -2419,7 +2917,7 @@ a command does not start it either (the server is left out, with a log
 line), and a container line with widening flags (`--privileged`,
 `--cap-add`, host namespaces, other mounts) is refused.
 
-*Tools → MCP Servers…* opens this page (Edit → Settings… → Agent → MCP
+*Tools → Agent → MCP Servers…* opens this page (Edit → Settings… → Agent → MCP
 Servers). **Add from Catalog…** searches the *MCP sources* and installs a
 server into **rootless podman**; nothing of it runs on the host:
 
@@ -2606,7 +3104,7 @@ before it hears a recording). Answers are spoken by a local Piper voice.
 
 ## Mail docks and mail projects
 
-**Tools → Mail Docks…** sets up agents that each watch one mailbox (a saved IMAP,
+**Tools → Mail → Mail Docks…** sets up agents that each watch one mailbox (a saved IMAP,
 POP3 or Exchange profile and a folder). Every dock has its own panel: what it watches,
 when it runs next, its log (with every tool call of its agent), *Run Now*, *Stop* (ends the
 run in progress; a mail waiting for your answer is not sent), *Pause* (kept for the next
@@ -2656,7 +3154,7 @@ handled once the run ends with an answer; after a run that failed or was stopped
 it only listed is new again at the next run. SMTP: STARTTLS or TLS with the
 certificate checked, plain only to this machine; the password is kept in the keyring.
 
-**Tools → Mail Project…** imports `.eml` and Outlook `.msg` files, Outlook data files
+**Tools → Mail → Mail Project…** imports `.eml` and Outlook `.msg` files, Outlook data files
 (`.pst`, `.ost` - Unicode files incl. Outlook 2013's; every message rebuilt as `.eml`
 with its original transport headers, `core/pst.py`), mbox files, Maildir and other
 folders (recursively) or a mailbox profile's folder into a project folder and
@@ -2690,7 +3188,7 @@ finds a setting by its name (type *sudo*, *proxy* or *zoom*).
 | General | Language (applies at the next start), restore the layout of the last session on start, when a pane becomes the active one (on click, or after resting the mouse 0.5–3 s in it), offer the Getting Started tour at the next start (see [Handbook and tours](#handbook-and-tours)) |
 | Appearance | Theme, compact mode, monochrome icons, icon colours (Theme default; Own colours in every theme - also in Hacker and Amber, which draw every icon in one colour; One colour of your choice), font size (zoom), highlight hidden files and their colour (a colour that is hard to read on the theme is used only after a question) |
 | Toolbar | Group the buttons by category, show each category's colour behind its buttons, the colour of each category (Connections, Windows & Panes, Files & Search, Media, LLM & Agent, Tools & System, Extensions), *Reset to Defaults* |
-| Files & Panes | Show hidden files, open size limit, parallel transfers, RAM workspaces (on / off, size limit, memory kept free) and temporary files in RAM (applies at the next start) |
+| Files & Panes | Show hidden files, open size limit, parallel transfers, the SQLite browser (rows per page, the backup before the first change and how many are kept, read-only by default), RAM workspaces (on / off, size limit, memory kept free) and temporary files in RAM (applies at the next start) |
 | Network & Proxy | The default proxy, bypass list, PAC script, a test |
 | LLM Profiles | The LLM servers of the Agent and Analysis docks; *Fetch models* opens a list with each model's size, parameters, quantisation and which one is loaded, as far as the server reports them |
 | Analysis (sift) | Automatic analysis of the selected file (off: a selection only names the file, *Analyse* explains it), the LLM profile of *Analyse with LLM* (the active one, or one of its own - the Agent keeps its choice), max bytes read per file (it caps a remote file's copy too), time budget per file, vision, context tokens (0 = what the server says), tags per file, categories (one per line), keep sift's results in the cache, *Clear Cache*; sift's version, or a link to *Help → Features…* when this build has no sift |

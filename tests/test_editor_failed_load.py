@@ -25,6 +25,7 @@ from PyQt6.QtCore import QTimer  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from core.local_fs import LocalFS  # noqa: E402
+from tests.bg_wait import saved  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 
@@ -104,7 +105,7 @@ def test_sad_a_save_without_a_successful_load_writes_nothing(tmp_path):
     with mock.patch("ui.text_editor.QMessageBox.critical"), mock.patch(
         "ui.text_editor.QMessageBox.warning"
     ) as warning:
-        dlg._save_file()
+        saved(dlg)  # (Save runs in the background: waited for)
     warning.assert_called_once()
     assert path.read_bytes() == b"original\n"
     dlg._modified = False
@@ -126,7 +127,7 @@ def test_edge_a_write_only_local_file_is_not_overwritten_blind(tmp_path):
         assert not shown
         dlg._editor.insertPlainText("typed")
         with mock.patch("ui.text_editor.QMessageBox.warning"):
-            dlg._save_file()
+            saved(dlg)  # (Save runs in the background: waited for)
     finally:
         path.chmod(0o600)
     assert path.read_bytes() == b"original\n"
@@ -143,7 +144,7 @@ def test_happy_a_readable_file_still_opens_and_saves(tmp_path):
     result, shown = _exec_with_watchdog(dlg)
     assert shown
     dlg._editor.insertPlainText("x")
-    dlg._save_file()
+    saved(dlg)  # (Save runs in the background: waited for)
     assert path.read_bytes() == b"xone\n"
     dlg._modified = False
     dlg.deleteLater()
@@ -165,7 +166,7 @@ def test_edge_a_failed_reload_keeps_the_edits_saveable(tmp_path):
         dlg._reload_file()
     fs.failing.clear()
     dlg._editor.insertPlainText("x")
-    dlg._save_file()
+    saved(dlg)  # (Save runs in the background: waited for)
     assert path.read_bytes() == b"xone\n"
     dlg._modified = False
     dlg.deleteLater()
