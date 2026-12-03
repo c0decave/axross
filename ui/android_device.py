@@ -1078,7 +1078,19 @@ class LogcatTab(_Tab):
             # adds no line, so the empty one would be lost (one line off).
             self.view.setPlainText("\n".join([_view_line(ln) for ln in self._in_view] + shown))
         else:
+            # A cursor that ends at the document's end - F3's selection on the
+            # last line the view holds so far - would be carried along by the
+            # append to the last line taken in: it stays where it was.
+            doc = self.view.document()
+            cursor = self.view.textCursor()
+            kept = (cursor.anchor(), cursor.position())
+            at_end = doc.characterCount() - 1 in kept
             self.view.appendPlainText("\n".join(shown))
+            if at_end and not self._keep_end:
+                back = QTextCursor(doc)
+                back.setPosition(kept[0])
+                back.setPosition(kept[1], QTextCursor.MoveMode.KeepAnchor)
+                self.view.setTextCursor(back)
         self._in_view = self._in_view + part
         took = time.monotonic() - started
         # The next part from what a byte of these lines cost: at once up when
@@ -1102,6 +1114,10 @@ class LogcatTab(_Tab):
             self._take(part)
         if self._goto is not None and self._goto[0] < len(self._in_view):
             goto, self._goto = self._goto, None
+            # As F3 itself (find_next): the reload's own cursor and end no
+            # longer apply - a Follow tick since may have asked for the end.
+            self._restore = None
+            self._keep_end = False
             self._go_to(*goto[:3])
         if len(self._in_view) < len(self._shown or []):
             if self._loading is None:

@@ -226,21 +226,24 @@ def test_regression_no_slot_of_a_window_waiting_for_its_delete_is_emptied(tmp_pa
 # -- Settings > Terminal: the start menu's choice is not stored as a default -------------------------
 
 
-def test_security_saving_only_the_local_choice_keeps_remote_shells_at_session_only(settings):
-    """Start menu Full, then only "Local shells" changed and saved: both
-    boxes were stored as shown, so Full became the remote default for good
-    and remote shells wrote ~/.bash_history again after the menu's Default."""
+def test_security_saving_only_the_local_choice_keeps_remote_shells_at_their_default(settings):
+    """A start menu choice, then only "Local shells" changed and saved: both
+    boxes were stored as shown, so the menu's choice became the remote
+    default for good. (0.15.186's remote default was Session only and the
+    menu's Full; from 0.15.187 the remote default is Full - so here the menu
+    says Session only, and the remote shells must stay at axross's default.)"""
     from core import shell_history as SH
     from ui.settings_dialog import TerminalPage
 
-    SH.set_override(SH.FULL)
+    assert SH.DEFAULT_REMOTE != SH.SESSION
+    SH.set_override(SH.SESSION)
     page = TerminalPage(None)
     try:
         page.history_combo.setCurrentIndex(SH.MODES.index(SH.OFF))
         assert page.is_dirty() and page.save()
         assert SH.override_mode() == ""
         assert SH.default_mode(remote=False) == SH.OFF
-        assert SH.default_mode(remote=True) == SH.SESSION
+        assert SH.default_mode(remote=True) == SH.DEFAULT_REMOTE
     finally:
         page.deleteLater()
 
@@ -316,7 +319,7 @@ def test_security_dnspython_s_advisory_floor_is_the_release_with_the_fix():
 # -- the Terminal Panel takes a saved connection's history choice ------------------------------------
 
 
-@pytest.mark.parametrize("own", ["off", "full"])
+@pytest.mark.parametrize("own", ["off", "session"])
 def test_security_the_panel_s_ssh_shell_takes_its_connection_s_history_choice(settings, own):
     """A profile set to Off got Session only in the Terminal Panel (its
     entries carried no profile); the docs and a Terminal Pane put the
@@ -335,9 +338,11 @@ def test_security_the_panel_s_ssh_shell_takes_its_connection_s_history_choice(se
         # (an entry opened in a folder on the same connection too)
         label = dock.open_ssh_shell_at("u@h", _Transport(), "/srv")
         assert dock._remote_history_mode(label) == own
-        # Without a profile: the default of remote shells.
+        # Without a profile: the default of remote shells (Full from 0.15.187;
+        # the profile's own choices above differ from it).
+        assert own != SH.DEFAULT_REMOTE
         dock.add_ssh_session("v@h", _Transport())
-        assert _start(APP, dock, "SSH: v@h").history_mode == SH.SESSION
+        assert _start(APP, dock, "SSH: v@h").history_mode == SH.DEFAULT_REMOTE
     finally:
         dock.shutdown()
 

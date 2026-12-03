@@ -98,32 +98,45 @@ def cjk(n: int) -> str:
 
 
 class Paints(QObject):
-    def __init__(self, widget) -> None:
+    """When the widget was painted; with *busy*, also whether the view
+    still had lines to take in at each paint."""
+
+    def __init__(self, widget, busy=None) -> None:
         super().__init__()
         self.at: list[float] = []
+        self.busy_at: list[bool] = []
+        self._busy = busy
         widget.installEventFilter(self)
 
     def eventFilter(self, _obj, event):  # noqa: N802 - Qt override
         if event.type() == QEvent.Type.Paint:
             self.at.append(time.monotonic())
+            self.busy_at.append(bool(self._busy and self._busy()))
         return False
 
 
 # -- R5-L1 ----------------------------------------------------------------------------------------
 
 def test_the_view_is_painted_while_it_takes_a_long_log_in(tab):
-    paints = Paints(tab.view.viewport())
-    started = time.monotonic()
+    paints = Paints(tab.view.viewport(),
+                    busy=lambda: len(tab._in_view) < len(tab._shown or []))
+    fed: list[float] = []
     first = 0
     for tick in range(4):  # a busy phone under Follow: 700 new lines a read
+        fed.append(time.monotonic())
         feed(tab, [cjk(n) for n in range(first, first + 769)])
         first += 700
         spin(2.0)
     settled(tab)
-    marks = [started] + paints.at + [time.monotonic()]
-    longest = max(b - a for a, b in zip(marks, marks[1:]))
+    # A gap counts from a read or from a paint while the view still had lines
+    # to take in, to the next paint: once it holds them all, nothing is stale
+    # until the next read (a fast machine takes each read in well within the
+    # 2 s between them, and that idle time is no blank view).
+    marks = sorted([(at, True) for at in fed] + list(zip(paints.at, paints.busy_at))
+                   + [(time.monotonic(), False)])
+    gaps = [b[0] - a[0] for a, b in zip(marks, marks[1:]) if a[1]]
     assert len(paints.at) >= 8
-    assert longest < 1.2, longest  # was 2-24 s blank or stale
+    assert max(gaps) < 1.2, max(gaps)  # was 2-24 s blank or stale
 
 
 # -- R5-L2 ----------------------------------------------------------------------------------------

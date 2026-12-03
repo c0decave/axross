@@ -88,6 +88,13 @@ remote shell history default changed:
   not read any more; the refusal stays a refusal. axross-headless-mcp
   0.15.187 carries the same fix for its file tools.
 
+### Android
+
+- **Logcat: F3 to a line the view has not taken in yet stays on that
+  line.** While a long log was still being taken in, the cursor jumped on
+  to the last line read once the line arrived, and a Follow read in between
+  could scroll to the end instead.
+
 ### Messages
 
 - **Messages installs axross-android-companion 0.2.1** (0.15.186 installed

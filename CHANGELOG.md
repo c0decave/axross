@@ -71,6 +71,10 @@ installed binaries update to it.
   the whole screen over and over is taken in small pieces between the
   window's other work, and a colour number past 255 is ignored, as in
   xterm.
+- **Logcat: F3 to a line the view has not taken in yet stays on that
+  line.** While a long log was still being taken in, the cursor jumped on
+  to the last line read once the line arrived, and a Follow read in
+  between could scroll to the end instead.
 - **Messages installs axross-android-companion 0.2.1** (was 0.1.3; its
   APK pinned by SHA-256). It speaks the same protocol 2 to axross; what is
   new in it (the screen, input and messenger switches for
