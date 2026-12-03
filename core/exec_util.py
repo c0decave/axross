@@ -197,16 +197,26 @@ def ls_error(where: str, message: str) -> OSError:
     answer exists() = False from it alone, so a refused permission or a
     message nobody recognises stays an OSError that means "cannot tell".
     "File exists" (mkdir of an existing name) is a FileExistsError.
+    A shell's own warnings are not read: bash in a locale the host lacks
+    says "warning: setlocale: LC_ALL: cannot change locale (de_DE.UTF-8):
+    No such file or directory" before the command's real answer (Fedora:
+    a folder it may not search was "not there" - exists() False, the
+    go-ahead to write).
     """
+    said = "\n".join(line for line in message.splitlines() if not _SHELL_WARNING.search(line))
     for text, kind, code in (
         ("No such file or directory", FileNotFoundError, errno.ENOENT),
         ("Permission denied", PermissionError, errno.EACCES),
         ("Not a directory", NotADirectoryError, errno.ENOTDIR),
         ("File exists", FileExistsError, errno.EEXIST),
     ):
-        if text in message:
+        if text in said:
             return kind(code, f"{where}: {message}")
     return OSError(f"{where}: {message}")
+
+
+#: A shell's warning about itself, not about the path (bash: "warning: setlocale: ...").
+_SHELL_WARNING = re.compile(r"\bwarning: setlocale: ")
 
 
 _KIND_DIR = "axross-kind:dir"

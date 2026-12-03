@@ -169,6 +169,17 @@ class ShellLessSessionTest(_Base):
         term._restart_session()
         term.shutdown()
         self.assertTrue(self.created)
+        # A restart without a shell transport connects again in the background (a connect worker); one
+        # still running at shutdown gives its connection back when it arrives (_release_later, a thread
+        # of its own). Asked at once, the answer depended on which thread ran first: where the worker
+        # had connected before shutdown (Debian 13 and Fedora 44's runners, distro-native run
+        # 47069218656) the connection was still open. Leaked is one that stays open.
+        import time
+
+        end = time.monotonic() + 10
+        while (term._connecting or self.cm.active_sessions()) and time.monotonic() < end:
+            self.app.processEvents()
+            time.sleep(0.01)
         self.assertEqual(self.cm.active_sessions(), [])
 
 

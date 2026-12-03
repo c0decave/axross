@@ -44,10 +44,14 @@ EXTRA = {_requirement_name(d) for deps in PROJECT.get("optional-dependencies", {
 DISTS = md.packages_distributions()
 
 
-def _distributions(top: str) -> set[str]:
+def _distributions(top: str, dists=None) -> set[str]:
+    """The distributions that may provide import name *top*: those whose files say so, and the name itself
+    - Debian's python3-pyqt6 has a dist-info without RECORD or top_level.txt, so only PyQt6_sip's
+    top_level.txt names PyQt6 there and PyQt6 seemed undeclared (distro-native CI, run 47069218656)."""
     if top in KNOWN_NAMES:
         return {_norm(KNOWN_NAMES[top])}
-    return {_norm(d) for d in DISTS.get(top, [top])}
+    dists = DISTS if dists is None else dists
+    return {_norm(d) for d in dists.get(top, [])} | {_norm(top)}
 
 
 def _guarded(parents) -> bool:
@@ -118,3 +122,9 @@ def test_sad_a_plain_install_module_needs_base_dependencies_only(module):
 
 def test_edge_stdlib_first_party_and_relative_imports_do_not_count():
     assert third_party_imports("import os\nfrom core import x\nfrom . import y\nimport _thread\n") == []
+
+
+def test_edge_a_distribution_without_its_file_list_still_provides_its_import_name():
+    # Debian 13: PyQt6's dist-info has no RECORD, PyQt6_sip's top_level.txt names PyQt6
+    assert "pyqt6" in _distributions("PyQt6", {"PyQt6": ["PyQt6_sip"]})
+    assert _distributions("yaml", {"yaml": ["PyYAML"]}) >= {"pyyaml"}

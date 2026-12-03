@@ -4,6 +4,14 @@ What changed in each release of axross-headless-mcp. The code is axross's MCP
 server (https://github.com/c0decave/axross), written out by axross's
 `scripts/export_standalone.py mcp`; its version is axross's.
 
+## 0.15.187 - 2026-12-03
+
+The MCP server's part of axross 0.15.187: on Telnet and SCP profiles, a
+folder the server refuses to open is no longer reported as missing when the
+server's shell first warns about its locale (bash's "warning: setlocale:
+... No such file or directory"); the file tools see the refusal as a
+refusal.
+
 ## 0.15.186 - 2026-12-02
 
 The MCP server's part of axross 0.15.186: `list_remote_profiles` reads no

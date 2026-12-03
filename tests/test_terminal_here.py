@@ -384,8 +384,11 @@ def _until(cond, seconds: float = 5.0) -> bool:
 
 
 def test_happy_ssh_session_cds_after_history_suppression():
+    from core import shell_history as SH
+
     transport = FakeTransport()
-    session = SSHTerminalSession(transport, initial_dir="/srv/my dir/it's")
+    # (Session only sends a script; the default, Full, sends none since 0.15.187)
+    session = SSHTerminalSession(transport, initial_dir="/srv/my dir/it's", history=SH.SESSION)
     session.start()
     assert session.wait_started()  # (start() returns at once: N4-H2)
     sent = transport.channels[0].sent

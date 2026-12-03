@@ -4,9 +4,11 @@ Asked for: a choice when a terminal starts so that the shell's history is
 not switched off - Up / Ctrl+R in the shell - while nothing is written to
 disk. Off is what axross always sent (HISTSIZE=0, set +o history: Up recalled
 nothing); Session only keeps the history in the shell and no file; Full
-sends nothing. The default is per kind: Full for a local shell (nothing sent,
-as before), Session only for a remote one; the start menu's choice wins over
-both and a profile's field over that.
+sends nothing. The default is per kind, and since 0.15.187 Full for both: a
+shell behaves as one opened in a terminal or with ``ssh host`` ("cursor up /
+down and Ctrl+R still do not work by default"); 0.15.186 gave a remote
+shell Session only. The start menu's choice wins over both and a profile's
+field over that.
 """
 
 from __future__ import annotations
@@ -93,16 +95,27 @@ def test_edge_a_mode_not_known_is_off():
 
 def test_happy_the_defaults_are_per_kind_and_are_stored(settings):
     assert SH.default_mode(remote=False) == SH.FULL
-    assert SH.default_mode(remote=True) == SH.SESSION
+    assert SH.default_mode(remote=True) == SH.FULL  # (0.15.186: Session only)
     SH.set_kind_defaults(SH.OFF, SH.FULL)
     assert settings[SH.SETTING_LOCAL] == SH.OFF and settings[SH.SETTING_REMOTE] == SH.FULL
     assert SH.default_mode(remote=False) == SH.OFF and SH.default_mode(remote=True) == SH.FULL
     settings[SH.SETTING_LOCAL] = "garbage"  # (hand-edited)
     settings[SH.SETTING_REMOTE] = 7
     assert SH.default_mode(remote=False) == SH.FULL
-    assert SH.default_mode(remote=True) == SH.SESSION
+    assert SH.default_mode(remote=True) == SH.FULL
     with pytest.raises(ValueError):
         SH.set_kind_defaults("all", SH.FULL)
+
+
+def test_edge_a_default_not_given_is_not_written(settings):
+    """Saving one box of Settings > Terminal writes that one: the other
+    stays unset and follows axross's default (a remote default written by
+    0.15.186 as it was shown, Session only, would have stuck)."""
+    SH.set_kind_defaults(SH.OFF, None)
+    assert settings[SH.SETTING_LOCAL] == SH.OFF and SH.SETTING_REMOTE not in settings
+    assert SH.default_mode(remote=True) == SH.FULL
+    SH.set_kind_defaults(None, SH.SESSION)
+    assert settings[SH.SETTING_LOCAL] == SH.OFF and settings[SH.SETTING_REMOTE] == SH.SESSION
 
 
 def test_happy_the_start_menu_choice_wins_over_both_defaults(settings):
@@ -127,7 +140,7 @@ def test_happy_an_earlier_single_default_counts_for_both_kinds(settings):
 
 def test_happy_a_profile_overrides_the_default_and_the_old_key_still_counts(settings):
     plain = ConnectionProfile(name="a", protocol="sftp", host="h")
-    assert SH.mode_for(plain, remote=True) == SH.SESSION  # (follows the default)
+    assert SH.mode_for(plain, remote=True) == SH.FULL  # (follows the default)
     assert SH.mode_for(None) == SH.FULL  # (a local shell)
     assert SH.mode_for(ConnectionProfile(name="b", protocol="sftp", host="h",
                                          shell_history="off"), remote=True) == SH.OFF
@@ -142,7 +155,7 @@ def test_happy_a_profile_overrides_the_default_and_the_old_key_still_counts(sett
                                            "suppress_shell_history": True})
     assert SH.mode_for(old_off, remote=True) == SH.OFF
     unset = ConnectionProfile.from_dict({"name": "e", "protocol": "sftp", "host": "h"})
-    assert unset.shell_history == "" and SH.mode_for(unset, remote=True) == SH.SESSION
+    assert unset.shell_history == "" and SH.mode_for(unset, remote=True) == SH.FULL
     again = ConnectionProfile.from_dict(
         ConnectionProfile(name="f", protocol="sftp", host="h", shell_history="full").to_dict())
     assert again.shell_history == SH.FULL
@@ -173,7 +186,13 @@ def test_happy_an_ssh_shell_sends_the_mode_s_posix_script(settings):
     legacy = SSHTerminalSession(object())
     legacy._channel = Channel()
     legacy._after_start()
-    assert legacy.history_mode == SH.SESSION and legacy._channel.sent[0] == SH.script(SH.SESSION)
+    assert legacy.history_mode == SH.FULL and legacy._channel.sent == []  # (the default)
+    SH.set_kind_defaults(None, SH.SESSION)
+    chosen = SSHTerminalSession(object())
+    chosen._channel = Channel()
+    chosen._after_start()
+    assert chosen.history_mode == SH.SESSION and chosen._channel.sent[0] == SH.script(SH.SESSION)
+    SH.set_kind_defaults(None, SH.FULL)
     # the start menu's choice reaches an SSH shell as well
     SH.set_override(SH.OFF)
     chosen = SSHTerminalSession(object())
@@ -301,7 +320,7 @@ def test_happy_the_menu_sets_the_default_and_shows_it(app, settings):
     sub.aboutToShow.emit()
     assert entries[SH.FULL].isChecked() and not entries[""].isChecked()
     entries[""].trigger()
-    assert SH.override_mode() == "" and SH.default_mode(remote=True) == SH.SESSION
+    assert SH.override_mode() == "" and SH.default_mode(remote=True) == SH.FULL
     menu.deleteLater()
 
 
@@ -315,12 +334,12 @@ def test_happy_the_terminal_s_right_click_and_the_settings_page_offer_it(app, se
                for a in menu.actions())
     page = TerminalPage(None)
     assert page.history_combo.currentData() == SH.FULL  # Local shells
-    assert page.remote_history_combo.currentData() == SH.SESSION  # Remote shells
+    assert page.remote_history_combo.currentData() == SH.FULL  # Remote shells
     page.history_combo.setCurrentIndex(SH.MODES.index(SH.OFF))
-    page.remote_history_combo.setCurrentIndex(SH.MODES.index(SH.FULL))
-    SH.set_override(SH.SESSION)  # (a start menu choice: saving the page clears it)
+    page.remote_history_combo.setCurrentIndex(SH.MODES.index(SH.SESSION))
+    SH.set_override(SH.FULL)  # (a start menu choice: saving the page clears it)
     assert page.is_dirty() and page.save()
-    assert SH.default_mode(remote=False) == SH.OFF and SH.default_mode(remote=True) == SH.FULL
+    assert SH.default_mode(remote=False) == SH.OFF and SH.default_mode(remote=True) == SH.SESSION
     page.deleteLater()
     menu.deleteLater()
     term.deleteLater()

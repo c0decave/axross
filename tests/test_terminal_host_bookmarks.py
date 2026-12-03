@@ -396,7 +396,8 @@ def test_happy_e2e_click_asks_the_password_and_opens_a_shell_in_the_folder(
     assert _wait(lambda: len(win._terminal_panes) == len(before) + 1)
     term = win._terminal_panes[-1]
     assert term.isVisible() and term.session_label == "alice@10.0.0.5:22"
-    assert b" cd -- '/srv/my app'\n" in fake.transport.channel.sent
+    # The shell opens in the background (N4-H2): the cd follows once it is up.
+    assert _wait(lambda: b" cd -- '/srv/my app'\n" in fake.transport.channel.sent)
     assert asked == ["Password for alice@10.0.0.5:"]
     (call,) = fake.calls
     assert (call["auth"], call["password"]) == ("password", "s3cret")

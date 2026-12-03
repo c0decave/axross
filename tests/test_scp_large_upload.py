@@ -33,6 +33,12 @@ from tests.sftp_testkit import _host_key  # noqa: E402
 
 
 def _run_exec(channel: paramiko.Channel, command: str, cwd: str) -> None:
+    # Let paramiko send the exec reply first: a command that ends at once closed the channel
+    # before it, and the client's exec_command failed with "Channel closed" (distro-native run
+    # 47080323813, Debian 13: the empty file's read). As tests/ssh_exec_testkit.py does.
+    import time
+
+    time.sleep(0.1)
     try:
         proc = subprocess.Popen(
             ["/bin/sh", "-c", command],

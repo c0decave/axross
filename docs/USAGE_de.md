@@ -2382,12 +2382,13 @@ neu. Das Fenster behält seine Größe.
   Command-Shortcuts auf macOS und die Zoom-Tasten bleiben bei axross.
 - **Shell-Verlauf** bestimmt, was die Shell eines Terminals von ihren
   Befehlen behält: *Aus* (nichts: keine Verlaufsdatei, Pfeil hoch und
-  Strg+R holen nichts zurück), *Nur Session* (der Standard für Remote-Shells: Pfeil hoch,
+  Strg+R holen nichts zurück), *Nur Session* (Pfeil hoch,
   Pfeil runter und Strg+R funktionieren in dieser Shell, auf die Platte
   kommt nichts – keine Verlaufsdatei, kein `less`-Verlauf, und der Verlauf
   früherer Sitzungen wird nicht gezeigt) oder *Vollständig* (der eigene
-  Verlauf der Shell, gespeichert wie sonst; der Standard für lokale
-  Shells). Die beiden Standards stehen unter *Bearbeiten → Einstellungen…
+  Verlauf der Shell, gespeichert wie sonst: Pfeil hoch und Strg+R finden
+  auch die Befehle früherer Sitzungen; der Standard für lokale und
+  Remote-Shells, wie in jedem Terminal und mit `ssh host`). Die beiden Standards stehen unter *Bearbeiten → Einstellungen…
   → Terminal* (*Lokale Shells*, *Remote-Shells*), eine Wahl für beide im Menü *Shell-Verlauf* am
   Pfeil des Buttons Terminal öffnen, bei Terminal hier öffnen und im
   Rechtsklick eines Terminals oder in der Liste *Verlauf* des
@@ -2399,6 +2400,37 @@ neu. Das Fenster behält seine Größe.
   für bash, zsh, fish oder PowerShell; eine entfernte Shell ist nicht
   bekannt und bekommt die POSIX-Form (bash, zsh, ksh, dash, busybox sh).
   Siehe [OPSEC.md](OPSEC.md#shell-history-in-terminals).
+- **Eine Shell startet wie in jedem Terminal.** Drei Schalter unter
+  *Bearbeiten → Einstellungen… → Terminal*, alle standardmäßig an, gelten
+  für die danach gestarteten Shells:
+  - *Shells wie bei einer normalen Anmeldung starten*: Eine lokale Shell
+    liest ihre Startdateien (bash `~/.bashrc`, zsh `~/.zshrc`, fish
+    `config.fish`; auf macOS ist sie eine Login-Shell, wie Terminal.app
+    sie startet), eine Remote-Shell ist die Login-Shell des Servers, wie
+    `ssh host` sie öffnet – Aliase, Prompt und Vervollständigung sind da.
+    Aus: keine Startdateien (bash `--noprofile --norc`, zsh `-f`, fish
+    `--no-config`, sh ohne `ENV`), und eine lokale Shell bekommt eine
+    saubere Umgebung (nur wer du bist, `PATH`, die Sprache und die
+    Anzeige).
+  - *Farben wie in meiner Shell*: `TERM=xterm-256color` und
+    `COLORTERM=truecolor` (bei SSH in der PTY-Anfrage und als
+    `env`-Anfrage, die ein Server übernimmt, wo sein `AcceptEnv` sie
+    nennt), und das Terminal zeichnet die 16, 256 und 24-Bit-Farben, Fett
+    (die 8 Grundfarben hell), Kursiv, Unterstreichung, Durchstreichung
+    und invertierte Darstellung in der Palette von GNOME Terminal (Tango):
+    `ls --color`, ein farbiger Prompt, `git diff`, vim, htop und top sehen
+    aus wie anderswo. Aus: `TERM=xterm` und Text ohne Farben, wie vor
+    0.15.187.
+  - *Alt+Buchstabe geht an die Shell*: Alt+B, Alt+F und Alt+. kommen bei
+    der Shell an (ein Wort zurück, ein Wort weiter, das letzte Argument).
+    Aus: Alt+Buchstabe öffnet die Menüs des Fensters (Alt+F: Datei).
+    Alt+Links / Alt+Rechts bleiben Zurück und Vor. (macOS: Option tippt
+    Zeichen; dort nicht verfügbar.)
+  Die Farben und die Alt-Taste ändern sich beim Speichern der
+  Einstellungen auch in den offenen Terminals. Ohne `$SHELL` gestartet,
+  startet ein lokales Terminal deine Login-Shell aus `/etc/passwd`
+  (es startete `/bin/sh`, auf Debian dash, ohne Zeilenbearbeitung; wer
+  nur in LDAP oder SSSD steht, bekommt weiter `/bin/sh`).
 - Während eines Datei-Drags über einer Pane bekommt die Zeile, in die
   der Drop geht, einen Rahmen, und ein Hinweis am Cursor nennt den
   Ordner: *Nach … verschieben* oder mit Strg *Nach … kopieren*. Die Zeile `..` ist

@@ -551,12 +551,25 @@ def test_happy_the_start_menu_s_history_choice_applies_to_a_local_pane(window, s
     assert f"History: {SH.LABELS[mode]}" in term.title_text()
 
 
-def test_happy_a_remote_pane_gets_session_only_and_its_script(window, settings):
+def test_happy_a_remote_pane_gets_full_and_only_its_cd(window, settings):
+    """Since 0.15.187 a remote shell keeps its own history by default, as
+    ``ssh host`` does: no history line is typed, only the cd."""
     transport = FakeTransport()
     pane = _ssh_pane(window, transport, "/srv/data")
     window._open_terminal_here(pane, "/srv/data")
     (term,) = window._terminal_panes
-    assert term._session.history_mode == SH.SESSION  # the remote default
+    assert term._session.history_mode == SH.FULL  # the remote default
+    assert until(lambda: transport.channels and transport.channels[-1].sent)
+    assert transport.channels[-1].sent == [TH.remote_cd_command("/srv/data")]
+
+
+def test_happy_session_only_chosen_for_remote_shells_sends_its_script_first(window, settings):
+    SH.set_kind_defaults(None, SH.SESSION)
+    transport = FakeTransport()
+    pane = _ssh_pane(window, transport, "/srv/data")
+    window._open_terminal_here(pane, "/srv/data")
+    (term,) = window._terminal_panes
+    assert term._session.history_mode == SH.SESSION
     assert until(lambda: transport.channels and len(transport.channels[-1].sent) >= 2)
     sent = transport.channels[-1].sent
     # The history line first, then the cd.

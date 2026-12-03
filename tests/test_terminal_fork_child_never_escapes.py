@@ -50,9 +50,12 @@ def _exit_status(session, pid: int) -> int:
 
 
 def test_happy_a_missing_shell_falls_back_to_bin_sh(monkeypatch):
+    from ui import terminal_widget as TW
     from ui.terminal_widget import LocalTerminalSession, local_shell
 
     monkeypatch.setenv("SHELL", "/nonexistent/shell")
+    # (the login shell of the password database comes first: none here)
+    monkeypatch.setattr(TW, "_passwd_shell", lambda: "/nonexistent/login-shell")
     assert local_shell() == "/bin/sh"
     session = LocalTerminalSession()
     pid = _start_guarded(session)
@@ -61,8 +64,10 @@ def test_happy_a_missing_shell_falls_back_to_bin_sh(monkeypatch):
 
 
 def test_sad_a_shell_that_is_not_executable_falls_back(monkeypatch, tmp_path):
+    from ui import terminal_widget as TW
     from ui.terminal_widget import local_shell
 
+    monkeypatch.setattr(TW, "_passwd_shell", lambda: "")
     script = tmp_path / "shell"
     script.write_text("#!/bin/sh\n")
     script.chmod(stat.S_IRUSR | stat.S_IWUSR)

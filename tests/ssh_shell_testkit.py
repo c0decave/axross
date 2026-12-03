@@ -12,7 +12,14 @@ default OpenSSH sshd offers a client:
   "keyboard-interactive" (one "Password: " prompt, as PAM asks) and
   "publickey" (any key in ``authorized_keys``);
 * :meth:`drop` cuts every connection without a goodbye (a lost network
-  as the client sees it once its socket notices).
+  as the client sees it once its socket notices);
+* with ``shell`` (a program, e.g. "/bin/bash"): a shell request runs it as
+  a login shell (``-l``) in a real pty, as sshd does - the controlling
+  terminal, TERM and the size from the pty request, the ``env`` requests
+  whose names ``accept_env`` lists (sshd's AcceptEnv; the default is
+  Debian's: LANG, LC_*, COLORTERM, NO_COLOR), SHELL set to it; an exec
+  request on a channel with a pty runs in a pty as well. ``pty_requests``
+  and ``env_requests`` record what the client asked for.
 
 ``SshShellServer(root)`` listens on 127.0.0.1:<port>; :func:`profile`
 builds a ConnectionProfile for it.
@@ -20,8 +27,10 @@ builds a ConnectionProfile for it.
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import socket
+import struct
 import subprocess
 import threading
 import time
@@ -97,9 +106,75 @@ def run_exec(channel: paramiko.Channel, command: bytes, cwd: str, env: dict | No
         pass
 
 
+def _set_size(fd: int, cols: int, rows: int) -> None:
+    import fcntl
+    import termios
+
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", max(1, rows), max(1, cols), 0, 0))
+
+
+def run_in_pty(channel: paramiko.Channel, argv: list, cwd: str, env: dict, size) -> None:
+    """Run *argv* on a pty of its own (its controlling terminal, through
+    ``setsid -c``) and stream the pty over *channel* both ways, as sshd
+    does for a shell or a command with a pty."""
+    import pty
+
+    time.sleep(0.05)  # (the reply to the request goes out first)
+    master, slave = pty.openpty()
+    _set_size(slave, *size)
+    try:
+        proc = subprocess.Popen(["setsid", "-c", *argv], cwd=cwd, env=env, stdin=slave,
+                                stdout=slave, stderr=slave, close_fds=True)
+    except OSError as exc:
+        os.close(master)
+        os.close(slave)
+        channel.sendall_stderr(f"sh: {exc}\n".encode())
+        channel.send_exit_status(127)
+        channel.close()
+        return
+    os.close(slave)
+    channel.pty_master = master
+
+    def to_pty() -> None:
+        try:
+            while True:
+                data = channel.recv(65536)
+                if not data:
+                    break
+                os.write(master, data)
+        except (OSError, EOFError, paramiko.SSHException):
+            pass
+
+    threading.Thread(target=to_pty, daemon=True).start()
+    try:
+        while True:
+            try:
+                data = os.read(master, 65536)
+            except OSError:  # EIO: the last process on the pty is gone
+                break
+            if not data:
+                break
+            channel.sendall(data)
+    except (OSError, EOFError, paramiko.SSHException):
+        pass
+    code = proc.wait()
+    try:
+        os.close(master)
+    except OSError:
+        pass
+    try:
+        channel.send_exit_status(code)
+        channel.shutdown_write()
+        channel.close()
+    except (OSError, EOFError, paramiko.SSHException):
+        pass
+
+
 class _Server(paramiko.ServerInterface):
     def __init__(self, owner: "SshShellServer") -> None:
         self.owner = owner
+        self._ptys: dict[int, tuple] = {}  # channel id -> (term, cols, rows)
+        self._envs: dict[int, dict] = {}  # channel id -> the env requests taken
 
     # --- logins ---------------------------------------------------------
     def get_allowed_auths(self, username):
@@ -137,14 +212,61 @@ class _Server(paramiko.ServerInterface):
         return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_env_request(self, channel, name, value):
+        name = name.decode() if isinstance(name, bytes) else name
+        value = value.decode() if isinstance(value, bytes) else value
+        self.owner.env_requests.append((name, value))
+        if any(fnmatch.fnmatchcase(name, pattern) for pattern in self.owner.accept_env):
+            self._envs.setdefault(channel.get_id(), {})[name] = value
         return True
 
-    def check_channel_pty_request(self, *args):
+    def check_channel_pty_request(self, channel, term, width, height, *args):
+        term = term.decode() if isinstance(term, bytes) else term
+        self.owner.pty_requests.append((term, width, height))
+        self._ptys[channel.get_id()] = (term, width, height)
+        return True
+
+    def check_channel_window_change_request(self, channel, width, height, *args):
+        master = getattr(channel, "pty_master", None)
+        if master is not None:
+            try:
+                _set_size(master, width, height)
+            except OSError:
+                pass
+        return True
+
+    def _shell_env(self, channel) -> dict:
+        term, _w, _h = self._ptys[channel.get_id()]
+        env = dict(self.owner.env)
+        env.update(self._envs.get(channel.get_id(), {}))
+        env["TERM"] = term
+        env["SHELL"] = self.owner.shell
+        return env
+
+    def check_channel_shell_request(self, channel):
+        if not self.owner.shell or channel.get_id() not in self._ptys:
+            return False
+        self.owner.shells.append(channel.get_id())
+        _term, width, height = self._ptys[channel.get_id()]
+        threading.Thread(
+            target=run_in_pty,
+            args=(channel, [self.owner.shell, "-l"], self.owner.root,
+                  self._shell_env(channel), (width, height)),
+            daemon=True,
+        ).start()
         return True
 
     def check_channel_exec_request(self, channel, command):
         command = bytes(command)
         self.owner.commands.append(command)
+        if self.owner.shell and channel.get_id() in self._ptys:
+            _term, width, height = self._ptys[channel.get_id()]
+            threading.Thread(
+                target=run_in_pty,
+                args=(channel, ["/bin/sh", "-c", command.decode()], self.owner.root,
+                      self._shell_env(channel), (width, height)),
+                daemon=True,
+            ).start()
+            return True
         threading.Thread(
             target=run_exec,
             args=(channel, command, self.owner.root, self.owner.env),
@@ -163,8 +285,15 @@ class SshShellServer:
         sftp: bool = True,
         env: dict | None = None,
         bind: str = "127.0.0.1",
+        shell: str | None = None,
+        accept_env: tuple[str, ...] = ("LANG", "LC_*", "COLORTERM", "NO_COLOR"),
     ) -> None:
         self.root = root
+        self.shell = shell
+        self.accept_env = tuple(accept_env)
+        self.pty_requests: list[tuple] = []
+        self.env_requests: list[tuple] = []
+        self.shells: list[int] = []
         self.auths = tuple(auths)
         self.authorized_keys = tuple(authorized_keys)
         self.env = env if env is not None else {

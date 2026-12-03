@@ -18,8 +18,8 @@ editors and ``top`` actually send:
   @ P L M, scroll S T, region r, save / restore s u, modes h l
   (?1049 / ?1047 / ?47 alternate screen, ?1 cursor keys mode, ?7
   autowrap, ?2004 bracketed paste), device status n
-  (the cursor report goes to ``take_replies``); SGR m is accepted and
-  ignored - the widget shows text, not colours.
+  (the cursor report goes to ``take_replies``); SGR m sets the
+  attributes of the cells written after it (below).
 * OSC, DCS, PM and APC strings are consumed and dropped, however long
   (an ``imgcat`` picture, a sixel), up to BEL, ESC \\ or a CAN / SUB.
 * A C0 control inside a CSI sequence is executed and the sequence goes
@@ -29,7 +29,22 @@ editors and ``top`` actually send:
   or ends inside one, and a resize that cuts through one. A wide
   character does not fit a screen one column wide and is not printed.
 
+**Attributes** (SGR): the 8 + 8 colours (30-37, 90-97, 40-47, 100-107),
+the 256 colours (38;5;n) and 24-bit colours (38;2;r;g;b, also in the
+colon form 38:2::r:g:b), bold, dim, italic, underline, blink, reverse,
+hidden, strike-through, and their resets. Every cell has one (an int, 0
+the default; :func:`attr_fg` / :func:`attr_bg` / :data:`BOLD` ... take it
+apart) in a grid beside the text grid; an erase, a scroll or an insert
+gives the new blank cells the current background (xterm's "background
+colour erase", which the xterm-256color terminfo says it has). ESC 7 / 8
+and the alternate screen (?1049) save and restore them with the cursor. A
+line pushed into the scrollback keeps its attributes as runs
+(``scrollback_attrs``, beside ``scrollback``: None for a line in the
+default colours); :meth:`VTScreen.rows_with_attrs` gives the rows with
+theirs.
+
 Pure Python, no Qt: the widget renders ``scrollback`` + ``screen_lines()``
+(with the attributes: ``scrollback_attrs`` + ``rows_with_attrs()``)
 and puts its caret on ``cursor``. Every count and size is clamped, so a
 hostile host cannot make a parameter allocate or loop beyond the grid.
 """
@@ -40,6 +55,7 @@ import re
 import unicodedata
 from collections import deque
 from functools import lru_cache
+from itertools import groupby
 
 #: Lines kept above the screen.
 DEFAULT_SCROLLBACK = 5000
@@ -68,6 +84,208 @@ _CSI_PARAMS = re.compile(r"[\x20-\x3f]*")
 _STRING_END = re.compile(r"[\x07\x18\x1a\x1b]")
 #: CSI parameters made of decimal numbers and ";" only - the usual kind.
 _PLAIN_PARAMS = re.compile(r"[0-9;]*")
+
+# -- attributes ------------------------------------------------------------------------------
+#
+# A cell's attribute is an int: the foreground colour in bits 0-24, the
+# background in bits 25-49, the flags from bit 50 on. A colour is 0 (the
+# terminal's default), 1 + n for the palette colour n (0-255), or
+# TRUECOLOR | 0xRRGGBB.
+
+_COLOUR_BITS = 25
+_COLOUR_MASK = (1 << _COLOUR_BITS) - 1
+#: A 24-bit colour (the low 24 bits are 0xRRGGBB).
+TRUECOLOR = 1 << 24
+_BG_SHIFT = _COLOUR_BITS
+_FLAG_SHIFT = 2 * _COLOUR_BITS
+_FG_MASK = _COLOUR_MASK
+_BG_MASK = _COLOUR_MASK << _BG_SHIFT
+
+BOLD = 1
+DIM = 2
+ITALIC = 4
+UNDERLINE = 8
+BLINK = 16
+REVERSE = 32
+HIDDEN = 64
+STRIKE = 128
+
+#: SGR n: the flag it sets, and the SGR that clears it.
+_SGR_SET = {1: BOLD, 2: DIM, 3: ITALIC, 4: UNDERLINE, 5: BLINK, 6: BLINK, 7: REVERSE,
+            8: HIDDEN, 9: STRIKE, 21: UNDERLINE}
+_SGR_CLEAR = {22: BOLD | DIM, 23: ITALIC, 24: UNDERLINE, 25: BLINK, 27: REVERSE, 28: HIDDEN,
+              29: STRIKE}
+
+
+def attr_fg(attr: int) -> int:
+    """The foreground colour of *attr*: 0 default, 1 + n palette, TRUECOLOR | rgb."""
+    return attr & _FG_MASK
+
+
+def attr_bg(attr: int) -> int:
+    return (attr >> _BG_SHIFT) & _COLOUR_MASK
+
+
+def attr_flags(attr: int) -> int:
+    return attr >> _FLAG_SHIFT
+
+
+def make_attr(fg: int = 0, bg: int = 0, flags: int = 0) -> int:
+    return (fg & _FG_MASK) | ((bg & _COLOUR_MASK) << _BG_SHIFT) | (flags << _FLAG_SHIFT)
+
+
+def _byte(text: str) -> int | None:
+    """A colour index or component: 0-255, empty 0; None past 255 (xterm
+    ignores such a colour rather than clamping it)."""
+    if not text.isdigit():
+        return 0
+    value = int(text)
+    return value if value <= 255 else None
+
+
+def _extended_colour(values: list[str]) -> tuple[int | None, int]:
+    """The colour of the parameters after 38 / 48 / 58: ``5;n`` or
+    ``2;r;g;b`` (the colon form may have a colour space id first:
+    ``2::r:g:b``). Returns (colour or None, parameters used); a value past
+    255 makes it None, as in xterm."""
+    if not values:
+        return None, 0
+    if values[0] == "5":
+        if len(values) < 2:
+            return None, len(values)
+        index = _byte(values[1])
+        return (None if index is None else 1 + index), 2
+    if values[0] == "2":
+        if len(values) < 4:
+            return None, len(values)
+        r, g, b = (_byte(v) for v in values[1:4])
+        if r is None or g is None or b is None:
+            return None, 4
+        return TRUECOLOR | (r << 16) | (g << 8) | b, 4
+    return None, 1
+
+
+#: _sgr's results: a listing sets the same few attributes over and over.
+_SGR_CACHE: dict[tuple[int, str], int] = {}
+_SGR_CACHE_MAX = 4096
+
+
+def _sgr(attr: int, raw: str) -> int:
+    """*attr* after ``CSI raw m``."""
+    key = (attr, raw)
+    found = _SGR_CACHE.get(key)
+    if found is None:
+        if len(_SGR_CACHE) >= _SGR_CACHE_MAX:
+            _SGR_CACHE.clear()
+        found = _SGR_CACHE[key] = _sgr_parse(attr, raw)
+    return found
+
+
+def _sgr_parse(attr: int, raw: str) -> int:
+    if not raw:
+        return 0
+    parts = raw.split(";")[:_MAX_PARAMS]
+    i, count = 0, len(parts)
+    while i < count:
+        part = parts[i]
+        i += 1
+        if ":" in part:  # 38:2::r:g:b, 38:5:n, 4:3 (an underline style)
+            sub = part.split(":")
+            code = int(sub[0]) if sub[0].isdigit() else -1
+            if code in (38, 48):
+                values = sub[1:]
+                if values and values[0] == "2" and len(values) >= 5:
+                    values = ["2"] + values[2:5]  # (the colour space id)
+                colour, _used = _extended_colour(values)
+                if colour is not None:
+                    attr = _set_colour(attr, colour, code == 48)
+            elif code == 4:
+                flags = attr_flags(attr)
+                flags = flags & ~UNDERLINE if sub[1:2] == ["0"] else flags | UNDERLINE
+                attr = (attr & (_FG_MASK | _BG_MASK)) | (flags << _FLAG_SHIFT)
+            continue
+        n = min(int(part), 99999) if part.isdigit() else 0
+        if n == 0:
+            attr = 0
+        elif 30 <= n <= 37:
+            attr = _set_colour(attr, 1 + n - 30, False)
+        elif 40 <= n <= 47:
+            attr = _set_colour(attr, 1 + n - 40, True)
+        elif 90 <= n <= 97:
+            attr = _set_colour(attr, 1 + 8 + n - 90, False)
+        elif 100 <= n <= 107:
+            attr = _set_colour(attr, 1 + 8 + n - 100, True)
+        elif n == 39:
+            attr &= ~_FG_MASK
+        elif n == 49:
+            attr &= ~_BG_MASK
+        elif n in (38, 48, 58):
+            colour, used = _extended_colour(parts[i:])
+            i += used
+            if colour is not None and n != 58:  # (58: the underline colour)
+                attr = _set_colour(attr, colour, n == 48)
+        elif n in _SGR_SET:
+            attr |= _SGR_SET[n] << _FLAG_SHIFT
+        elif n in _SGR_CLEAR:
+            attr &= ~(_SGR_CLEAR[n] << _FLAG_SHIFT)
+    return attr
+
+
+def _set_colour(attr: int, colour: int, background: bool) -> int:
+    if background:
+        return (attr & ~_BG_MASK) | (colour << _BG_SHIFT)
+    return (attr & ~_FG_MASK) | colour
+
+
+#: Attribute runs a scrollback line keeps: a host that gives every cell a
+#: colour of its own must not make the 5000 lines of scrollback hold a
+#: million runs. (The rest of such a line is kept without colours.)
+MAX_SCROLLBACK_RUNS = 128
+
+
+def _line_text(cells: list[str], attrs: list[int]) -> tuple[str, tuple | None]:
+    """A row as the scrollback keeps it: its text without the blanks at the
+    end, and the attribute runs of that text (at most MAX_SCROLLBACK_RUNS)."""
+    full = "".join(cells)
+    text = full.rstrip()
+    if not any(attrs):
+        return text, None
+    runs = _runs(attrs, cells, len(cells) - (len(full) - len(text)))
+    if runs is not None and len(runs) > MAX_SCROLLBACK_RUNS:
+        runs = runs[:MAX_SCROLLBACK_RUNS]
+    return text, runs
+
+
+def _runs(attrs: list[int], cells: list[str], stop: int):
+    """The attribute runs of a row, in characters of its text (a wide
+    character's second cell is no character): ((start, end, attr), ...)
+    for the attributes other than 0 among the first *stop* cells, or None
+    when there are none."""
+    if stop <= 0:
+        return None
+    if stop < len(attrs):
+        attrs = attrs[:stop]
+    if not any(attrs):
+        return None
+    if "" in cells[:stop]:
+        # A character's offset: the cells before it, less the second halves.
+        offsets, at = [], 0
+        for cell in cells[:stop]:
+            offsets.append(at)
+            at += 1 if cell else 0
+        offsets.append(at)
+    else:
+        offsets = None
+    out = []
+    start = 0
+    for value, group in groupby(attrs):
+        end = start + len(list(group))
+        if value:
+            out.append((start, end, value))
+        start = end
+    if offsets is not None:
+        out = [(offsets[a], offsets[b], v) for a, b, v in out if offsets[b] > offsets[a]]
+    return tuple(out) or None
 
 
 @lru_cache(maxsize=4096)
@@ -115,6 +333,9 @@ class VTScreen:
         self.cols = max(1, min(int(cols), MAX_COLS))
         self.rows = max(1, min(int(rows), MAX_ROWS))
         self.scrollback: deque[str] = deque(maxlen=max(0, int(scrollback)))
+        #: The attribute runs of each scrollback line (None: the default
+        #: colours) - always as long as ``scrollback``.
+        self.scrollback_attrs: deque = deque(maxlen=self.scrollback.maxlen)
         #: Lines ever pushed into the scrollback (keeps counting past maxlen).
         self.scrolled_total = 0
         self._replies = bytearray()
@@ -127,7 +348,14 @@ class VTScreen:
 
     def _reset(self) -> None:
         self._grid = self._blank_grid()
+        #: The attribute of each cell of _grid (0: the default colours).
+        self._agrid = [[0] * self.cols for _ in range(self.rows)]
+        #: The attribute the next character is written with (SGR).
+        self._attr = 0
         self._main: tuple | None = None  # saved main screen while the alternate is shown
+        # ... its attributes and the attribute of its cursor
+        self._main_attrs: tuple | None = None
+        self._saved_attr = 0  # (ESC 7)
         self._row = 0
         self._col = 0
         self._wrap_pending = False
@@ -162,6 +390,40 @@ class VTScreen:
         return ["".join(line) for line in self._grid]
 
     @property
+    def attr(self) -> int:
+        """The attribute the next character is written with."""
+        return self._attr
+
+    def cell_attrs(self, row: int) -> list[int]:
+        """The attribute of each cell of screen row *row* (a copy)."""
+        return list(self._agrid[row])
+
+    def rows_with_attrs(self) -> tuple[list[str], list]:
+        """The visible rows as the widget shows them, and their attribute
+        runs (see ``scrollback_attrs``). A row ends after its last
+        character - or after its last cell with a background colour or in
+        reverse video (a status line, a selection bar)."""
+        lines, runs = [], []
+        visible = _BG_MASK | (REVERSE << _FLAG_SHIFT)
+        for cells, attrs in zip(self._grid, self._agrid):
+            full = "".join(cells)
+            text = full.rstrip()
+            stop = len(cells) - (len(full) - len(text))  # the cells of the text
+            tail = attrs[stop:]
+            if any(tail) and any(a & visible for a in tail):
+                last = stop + max(i for i, a in enumerate(tail) if a & visible) + 1
+                text = "".join(cells[:last])
+                stop = last
+            lines.append(text)
+            runs.append(_runs(attrs, cells, stop))
+        return lines, runs
+
+    def _erase_attr(self) -> int:
+        """The attribute of a cell an erase or a scroll blanks: the current
+        background (xterm's background colour erase)."""
+        return self._attr & _BG_MASK
+
+    @property
     def application_cursor_keys(self) -> bool:
         """True while the host asked for cursor keys in application mode
         (``CSI ? 1 h``, what curses sends for ``keypad(TRUE)``): the keys
@@ -194,32 +456,40 @@ class VTScreen:
             return
 
         def fit(
-            grid: list[list[str]], row: int, keep_scrollback: bool
-        ) -> tuple[list[list[str]], int]:
-            """*grid* at the new size and how many rows left it at the top;
-            blank rows below the cursor *row* go first."""
+            grid: list[list[str]], agrid: list[list[int]], row: int, keep_scrollback: bool
+        ) -> tuple[list[list[str]], list[list[int]], int]:
+            """*grid* and its attributes *agrid* at the new size and how many
+            rows left it at the top; blank rows below the cursor *row* go
+            first."""
             grid = [(line + [" "] * cols)[:cols] for line in grid]
+            agrid = [(line + [0] * cols)[:cols] for line in agrid]
             for line in grid:
                 _close_right_edge(line)
             while len(grid) > rows and not "".join(grid[-1]).strip() and len(grid) - 1 > row:
                 grid.pop()
+                agrid.pop()
             dropped = max(0, len(grid) - rows)
-            for top in grid[:dropped]:
+            for top, atop in zip(grid[:dropped], agrid[:dropped]):
                 if keep_scrollback:
-                    self._push_scrollback(top)
+                    self._push_scrollback(top, atop)
             del grid[:dropped]
+            del agrid[:dropped]
             while len(grid) < rows:
                 grid.append([" "] * cols)
-            return grid, dropped
+                agrid.append([0] * cols)
+            return grid, agrid, dropped
 
         def clamp(row: int, col: int) -> tuple[int, int]:
             return max(0, min(row, rows - 1)), max(0, min(col, cols - 1))
 
         if self._main is not None:
             saved_grid, (saved_row, saved_col) = self._main
-            saved_grid, dropped = fit(saved_grid, saved_row, True)
+            saved_agrid, saved_attr = self._main_attrs
+            saved_grid, saved_agrid, dropped = fit(saved_grid, saved_agrid, saved_row, True)
             self._main = (saved_grid, clamp(saved_row - dropped, saved_col))
-        self._grid, dropped = fit(self._grid, self._row, self._main is None)
+            self._main_attrs = (saved_agrid, saved_attr)
+        self._grid, self._agrid, dropped = fit(
+            self._grid, self._agrid, self._row, self._main is None)
         self.cols, self.rows = cols, rows
         self._row, self._col = clamp(self._row - dropped, self._col)
         self._saved = clamp(self._saved[0] - dropped, self._saved[1])
@@ -262,6 +532,7 @@ class VTScreen:
                         if line[col] == "" or line[col + j - i] == "":
                             _erase_split_wide(line, col, col + j - i)
                         line[col:col + j - i] = text[i:j]
+                        self._agrid[self._row][col:col + j - i] = [self._attr] * (j - i)
                         self._col = col + j - i
                     else:
                         self._print_run(text[i:j])
@@ -358,8 +629,10 @@ class VTScreen:
             self._state = _ESC_INTER
         elif ch == "7":
             self._saved = (self._row, self._col)
+            self._saved_attr = self._attr
         elif ch == "8":
             self._row, self._col = self._saved
+            self._attr = self._saved_attr
             self._wrap_pending = False
         elif ch == "D":
             self._linefeed()
@@ -393,8 +666,11 @@ class VTScreen:
         line = self._grid[self._row]
         _erase_split_wide(line, self._col, self._col + width)
         line[self._col] = ch
+        attrs = self._agrid[self._row]
+        attrs[self._col] = self._attr
         if width == 2:
             line[self._col + 1] = ""
+            attrs[self._col + 1] = self._attr
         last = self._col + width - 1
         if last >= self.cols - 1:
             self._col = self.cols - 1
@@ -416,6 +692,7 @@ class VTScreen:
             take = min(cols - col, end - i)
             _erase_split_wide(line, col, col + take)
             line[col:col + take] = run[i:i + take]
+            self._agrid[self._row][col:col + take] = [self._attr] * take
             i += take
             if col + take < cols:
                 self._col = col + take
@@ -445,36 +722,57 @@ class VTScreen:
                          for line in lines]
         count = len(lines)
         first = lines[0]
+        attr = self._attr
+        agrid = self._agrid
         _erase_split_wide(grid[-1], 0, len(first))
         grid[-1][:len(first)] = first  # over what the bottom row holds
+        agrid[-1][:len(first)] = [attr] * len(first)
         # What leaves the screen: its own rows, then the rows after the first.
         passing = max(1, count - rows + 1)  # lines[1:passing] leave as well
         if self.scrollback.maxlen:
-            self.scrollback.extend("".join(row).rstrip() for row in grid[:count])
-            self.scrollback.extend(line.rstrip() for line in lines[1:passing])
+            leaving = [_line_text(row, arow) for row, arow in zip(grid[:count], agrid[:count])]
+            self.scrollback.extend(text for text, _runs_ in leaving)
+            self.scrollback_attrs.extend(runs for _text, runs in leaving)
+            passed = [line.rstrip() for line in lines[1:passing]]
+            self.scrollback.extend(passed)
+            self.scrollback_attrs.extend(
+                ((0, len(text), attr),) if attr and text else None for text in passed)
         self.scrolled_total += count
         grid[:] = (grid[count:]
                    + [list(line.ljust(cols)) for line in lines[passing:]]
                    + [[" "] * cols])
+        blank = attr & _BG_MASK  # (a line scrolled in is erased first)
+        agrid[:] = (agrid[count:]
+                    + [[attr] * len(line) + [blank] * (cols - len(line))
+                       for line in lines[passing:]]
+                    + [[blank] * cols])
 
-    def _push_scrollback(self, line: list[str]) -> None:
+    def _push_scrollback(self, line: list[str], attrs: list[int]) -> None:
         if self.scrollback.maxlen:
-            self.scrollback.append("".join(line).rstrip())
+            text, runs = _line_text(line, attrs)
+            self.scrollback.append(text)
+            self.scrollback_attrs.append(runs)
         self.scrolled_total += 1
 
     def _scroll_up(self, count: int = 1) -> None:
         count = max(1, min(count, self._bottom - self._top + 1))
+        blank = self._erase_attr()
         for _ in range(count):
             top = self._grid.pop(self._top)
+            atop = self._agrid.pop(self._top)
             if self._top == 0 and self._main is None:
-                self._push_scrollback(top)
+                self._push_scrollback(top, atop)
             self._grid.insert(self._bottom, self._blank_line())
+            self._agrid.insert(self._bottom, [blank] * self.cols)
 
     def _scroll_down(self, count: int = 1) -> None:
         count = max(1, min(count, self._bottom - self._top + 1))
+        blank = self._erase_attr()
         for _ in range(count):
             self._grid.pop(self._bottom)
+            self._agrid.pop(self._bottom)
             self._grid.insert(self._top, self._blank_line())
+            self._agrid.insert(self._top, [blank] * self.cols)
 
     def _linefeed(self) -> None:
         self._wrap_pending = False
@@ -483,11 +781,15 @@ class VTScreen:
             # _scroll_up(1) - a step of every line of an output flood - inline.
             grid, top = self._grid, self._top
             line = grid.pop(top)
+            attrs = self._agrid.pop(top)
             if top == 0 and self._main is None:
                 if self.scrollback.maxlen:
-                    self.scrollback.append("".join(line).rstrip())
+                    text, runs = _line_text(line, attrs)
+                    self.scrollback.append(text)
+                    self.scrollback_attrs.append(runs)
                 self.scrolled_total += 1
             grid.insert(row, [" "] * self.cols)
+            self._agrid.insert(row, [self._attr & _BG_MASK] * self.cols)
         elif row < self.rows - 1:
             self._row = row + 1
 
@@ -502,7 +804,10 @@ class VTScreen:
 
     def _csi(self, final: str, raw: str) -> None:
         if final == "m":
-            return  # SGR: the widget shows text, not colours; no wrap ends
+            # SGR: no wrap ends. CSI > ... m and the like are other functions.
+            if raw[:1] not in ("?", ">", "=", "<"):
+                self._attr = _sgr(self._attr, raw)
+            return
         private = raw[:1] in ("?", ">", "=", "<")
         body = raw[1:] if private else raw
         if _PLAIN_PARAMS.fullmatch(body):  # the usual "12;40"
@@ -558,31 +863,45 @@ class VTScreen:
         elif final == "K":
             self._erase_line(arg(0, 0))
         elif final == "X":
-            _blank_cells(self._grid[self._row], self._col, self._col + arg())
+            n = arg()
+            _blank_cells(self._grid[self._row], self._col, self._col + n)
+            self._blank_attrs(self._row, self._col, self._col + n)
         elif final == "P":
             line = self._grid[self._row]
+            attrs = self._agrid[self._row]
             n = min(arg(), cols - self._col)
             _erase_split_wide(line, self._col, self._col + n)
             del line[self._col:self._col + n]
             line.extend([" "] * n)
+            del attrs[self._col:self._col + n]
+            attrs.extend([self._erase_attr()] * n)
         elif final == "@":
             line = self._grid[self._row]
+            attrs = self._agrid[self._row]
             n = min(arg(), cols - self._col)
             _erase_split_wide(line, self._col, self._col)
             line[self._col:self._col] = [" "] * n
             del line[cols:]
+            attrs[self._col:self._col] = [self._erase_attr()] * n
+            del attrs[cols:]
             _close_right_edge(line)
         elif final == "L":
             if self._top <= self._row <= self._bottom:
+                blank = self._erase_attr()
                 for _ in range(min(arg(), self._bottom - self._row + 1)):
                     self._grid.pop(self._bottom)
                     self._grid.insert(self._row, self._blank_line())
+                    self._agrid.pop(self._bottom)
+                    self._agrid.insert(self._row, [blank] * cols)
                 self._col = 0
         elif final == "M":
             if self._top <= self._row <= self._bottom:
+                blank = self._erase_attr()
                 for _ in range(min(arg(), self._bottom - self._row + 1)):
                     self._grid.pop(self._row)
                     self._grid.insert(self._bottom, self._blank_line())
+                    self._agrid.pop(self._row)
+                    self._agrid.insert(self._bottom, [blank] * cols)
                 self._col = 0
         elif final == "S":
             self._scroll_up(arg())
@@ -610,11 +929,15 @@ class VTScreen:
         if mode in (1049, 1047, 47):
             if on and self._main is None:
                 self._main = (self._grid, (self._row, self._col))
+                self._main_attrs = (self._agrid, self._attr)
                 self._grid = self._blank_grid()
+                self._agrid = [[0] * self.cols for _ in range(self.rows)]
                 self._top, self._bottom = 0, self.rows - 1
             elif not on and self._main is not None:
                 self._grid, (self._row, self._col) = self._main
+                self._agrid, self._attr = self._main_attrs
                 self._main = None
+                self._main_attrs = None
                 self._top, self._bottom = 0, self.rows - 1
             self._wrap_pending = False
         elif mode == 1:
@@ -635,6 +958,16 @@ class VTScreen:
         else:
             start, end = 0, self.cols
         _blank_cells(line, start, end)
+        self._blank_attrs(self._row, start, end)
+
+    def _blank_attrs(self, row: int, start: int, stop: int) -> None:
+        """Cells *start* to *stop* (exclusive) of *row* were blanked: they
+        take the current background. (A wide character with one half among
+        them went whole: its other half is a blank of its old attribute.)"""
+        attrs = self._agrid[row]
+        stop = min(stop, len(attrs))
+        if start < stop:
+            attrs[start:stop] = [self._erase_attr()] * (stop - start)
 
     def _erase_display(self, how: int) -> None:
         if how == 0:
@@ -647,8 +980,15 @@ class VTScreen:
             rows = range(self.rows)
             if how == 3:
                 self.scrollback.clear()
+                self.scrollback_attrs.clear()
+        blank = self._erase_attr()
         for r in rows:
             self._grid[r] = self._blank_line()
+            self._agrid[r] = [blank] * self.cols
 
 
-__all__ = ["DEFAULT_SCROLLBACK", "MAX_COLS", "MAX_ROWS", "VTScreen"]
+__all__ = [
+    "BLINK", "BOLD", "DEFAULT_SCROLLBACK", "DIM", "HIDDEN", "ITALIC", "MAX_COLS", "MAX_ROWS",
+    "REVERSE", "STRIKE", "TRUECOLOR", "UNDERLINE", "VTScreen", "attr_bg", "attr_fg",
+    "attr_flags", "make_attr",
+]

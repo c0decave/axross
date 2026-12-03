@@ -16,9 +16,11 @@ Toolbar     group the buttons by category, the category      session.json (windo
             (ui.toolbar_categories)
 Files       show hidden files, open size limit, RAM          session.json, settings.json,
             workspaces and temporary files in RAM            ramfs.json
-Terminal    the shell history of new local and remote        settings.json
-            terminals: Off, Session only, Full
-            (core.shell_history)
+Terminal    where Open Terminal Here opens, the shell        settings.json
+            history of new local and remote terminals (Off,
+            Session only, Full; core.shell_history), start
+            shells like a normal login, colours as in the
+            shell, Alt+letter to the shell (core.shell_start)
 Network     the default proxy (ui.network_proxy_dialog)      proxy.json + keyring
 LLM         the LLM profiles (ui.llm_settings_dialog)        llm.json + keyring
 Analysis    automatic analysis, the LLM profile of the       analysis.json
@@ -74,6 +76,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -771,13 +774,16 @@ class FilesPage(_FormPage):
 
 class TerminalPage(_FormPage):
     """Where Open Terminal Here opens its shell (core.terminal_here.open_in),
-    and the shell history of the local and of the remote terminals started
-    from now on (core.shell_history); the start menu's choice and a
-    connection profile's own choice win."""
+    the shell history of the local and of the remote terminals started
+    from now on (core.shell_history; the start menu's choice and a
+    connection profile's own choice win), and how a shell starts and is
+    shown (core.shell_start): like a normal login, in its colours, with
+    Alt+letter as its Meta key."""
 
     def __init__(self, window, parent: QWidget | None = None) -> None:
         super().__init__(window, parent)
         from core import shell_history as SH
+        from core import shell_start as TS
         from core import terminal_here as TH
 
         form = QFormLayout()
@@ -804,8 +810,37 @@ class TerminalPage(_FormPage):
             "Shell History menu beside Open Terminal, Open Terminal Here and a "
             "terminal's right-click wins over both for the shells started from then on "
             "(its Default entry hands the choice back), and a saved connection's own choice "
-            "wins for its terminals. Local shells keep their own history (Full) and remote "
-            "ones write none (Session only) unless you change it here.")))
+            "wins for its terminals. Local and remote shells keep their own history (Full), "
+            "as in any terminal, unless you change it here.")))
+        self.login_check = QCheckBox(tr("Start shells like a normal login"))
+        self.login_check.setChecked(TS.login_shell())
+        self.login_check.setToolTip(tr(
+            "On: the shell reads its start files (~/.bashrc, ~/.zshrc, config.fish) – "
+            "aliases, prompt, completion – and a remote shell is the server's login shell, "
+            "as ssh opens it. Off: no start files and, for a local shell, a clean environment."))
+        form.addRow("", self.login_check)
+        self.colours_check = QCheckBox(tr("Colours as in my shell"))
+        self.colours_check.setChecked(TS.shell_colours())
+        self.colours_check.setToolTip(tr(
+            "On: TERM=xterm-256color and COLORTERM=truecolor (also sent to an SSH server, "
+            "which takes COLORTERM where it accepts it), and the terminal shows the 16, 256 "
+            "and 24-bit colours, bold, underline and reverse video. Off: TERM=xterm and text "
+            "without colours."))
+        form.addRow("", self.colours_check)
+        self.alt_meta_check = QCheckBox(tr("Alt+letter goes to the shell"))
+        self.alt_meta_check.setChecked(TS.alt_is_meta())
+        self.alt_meta_check.setToolTip(tr(
+            "On: Alt+B, Alt+F, Alt+. reach the shell (a word back, a word on, the last "
+            "argument), as in a terminal. Off: Alt+letter opens the window's menus "
+            "(Alt+F: File)."))
+        if sys.platform == "darwin":
+            # Option types characters there: never the shell's Meta key.
+            self.alt_meta_check.setEnabled(False)
+        form.addRow("", self.alt_meta_check)
+        form.addRow("", _note(tr(
+            "The switches apply to the shells started from now on; the colours and the "
+            "Alt key also to the terminals open now. Up, Down and Ctrl+R recall the commands "
+            "of the shell's history in every mode but Off.")))
         self.layout_.addLayout(form)
         self._finish()
 
@@ -823,25 +858,36 @@ class TerminalPage(_FormPage):
     def _values(self) -> dict:
         return {"open_in": self.open_in_combo.currentData(),
                 "history_local": self.history_combo.currentData(),
-                "history_remote": self.remote_history_combo.currentData()}
+                "history_remote": self.remote_history_combo.currentData(),
+                "login": self.login_check.isChecked(),
+                "colours": self.colours_check.isChecked(),
+                "alt_meta": self.alt_meta_check.isChecked()}
 
     def _store(self, changed: dict) -> None:
         from core import shell_history as SH
+        from core import shell_start as TS
         from core import terminal_here as TH
 
         if "open_in" in changed:
             TH.set_open_in(changed["open_in"])
+        if {"login", "colours", "alt_meta"} & changed.keys():
+            TS.set_flags(login=changed.get("login"), colours=changed.get("colours"),
+                         alt_meta=changed.get("alt_meta"))
+            from ui.terminal_widget import refresh_terminal_settings
+
+            refresh_terminal_settings()
         if {"history_local", "history_remote"} & changed.keys():
             # The box changed is stored, the other keeps its stored default;
             # the start menu's choice, which would hide them, is cleared. Both
             # stored as shown made the menu's choice (shown in the boxes) the
             # remote default for good: a Full from the menu kept writing
             # ~/.bash_history on every server after only Local was changed.
+            # Only the box changed is written: a default not chosen stays
+            # unset and follows axross's (0.15.187 made the remote one Full).
             SH.set_kind_defaults(
-                self.history_combo.currentData() if "history_local" in changed
-                else SH.kind_default(remote=False),
+                self.history_combo.currentData() if "history_local" in changed else None,
                 self.remote_history_combo.currentData() if "history_remote" in changed
-                else SH.kind_default(remote=True))
+                else None)
 
 
 class SearchPage(_FormPage):

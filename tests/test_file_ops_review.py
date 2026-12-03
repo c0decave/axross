@@ -45,15 +45,28 @@ class _Manager(unittest.TestCase):
 
     def run_jobs(self, paths, *, move: bool = False, backend=None) -> list:
         backend = backend or LocalFS()
-        jobs = self.manager.transfer_files(
-            LocalFS(), backend, [str(p) for p in paths], str(self.dst), move=move)
-        end = time.time() + 20
-        while time.time() < end:
-            self.app.processEvents()
-            if all(j.status not in (TransferStatus.PENDING, TransferStatus.ACTIVE)
-                   for j in jobs):
-                break
-            time.sleep(0.01)
+        # A job is DONE on the worker's thread; the manager's own end of it - a move's emptied
+        # source folders removed - runs later on this one, and ends in all_finished. Waited for:
+        # stopped at DONE, the moved folder was still there now and then (distro-native run
+        # 47085849916, Fedora 45 full).
+        finished: list = []
+
+        def done() -> None:
+            finished.append(True)
+
+        self.manager.all_finished.connect(done)
+        try:
+            jobs = self.manager.transfer_files(
+                LocalFS(), backend, [str(p) for p in paths], str(self.dst), move=move)
+            end = time.time() + 20
+            while time.time() < end:
+                self.app.processEvents()
+                if finished and all(j.status not in (TransferStatus.PENDING, TransferStatus.ACTIVE)
+                                    for j in jobs):
+                    break
+                time.sleep(0.01)
+        finally:
+            self.manager.all_finished.disconnect(done)
         return jobs
 
 

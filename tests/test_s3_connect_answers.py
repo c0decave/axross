@@ -130,12 +130,15 @@ def test_sad_a_missing_bucket_is_named(s3):
 
 
 def test_sad_a_closed_port_is_a_refused_connection():
+    # The port stays bound (never listening) while the session connects: freed first, another
+    # test's server could take it in between and answer - "Connection was closed before we
+    # received a valid response" (distro-native run 47085849916, Debian 13 full, pytest-xdist).
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    with pytest.raises(ConnectionRefusedError) as info:
-        S3Session(bucket="bkt", access_key="a", secret_key="b",
-                  endpoint=f"http://127.0.0.1:{port}")
+        with pytest.raises(ConnectionRefusedError) as info:
+            S3Session(bucket="bkt", access_key="a", secret_key="b",
+                      endpoint=f"http://127.0.0.1:{port}")
     assert "refused the connection" in describe(info.value)
 
 

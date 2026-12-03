@@ -27,6 +27,8 @@ build/*
 !build/requirements-dist-tools.txt
 !build/requirements-scan-tools.in
 !build/requirements-scan-tools.txt
+# the hashed locks of the tools exported as programs of their own
+!build/requirements-standalone-*.txt
 !build/sysroot/
 !build/young-release-exceptions.txt
 !build/capa-rules.txt

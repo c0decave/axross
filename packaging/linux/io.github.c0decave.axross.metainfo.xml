@@ -50,19 +50,25 @@
   </supports>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.186/docs/screenshots/remote-panes.png</image>
+      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.187/docs/screenshots/remote-panes.png</image>
       <caption>Local, SFTP, FTP and WebDAV panes in one window</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.186/docs/screenshots/editor.png</image>
+      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.187/docs/screenshots/editor.png</image>
       <caption>The built-in editor</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.186/docs/screenshots/markdown-viewer.png</image>
+      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.187/docs/screenshots/markdown-viewer.png</image>
       <caption>The Markdown viewer</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.15.187" date="2026-12-03">
+      <description>
+        <p>A terminal's shell behaves as one opened normally: Up, Down and Ctrl+R find your history, and the shell's colours are shown, each switchable in Settings; Telnet and SCP no longer call a folder you may not open "not there" on a server whose shell warns about its locale.</p>
+      </description>
+      <url type="details">https://github.com/c0decave/axross/releases/tag/v0.15.187</url>
+    </release>
     <release version="0.15.186" date="2026-12-02">
       <description>
         <p>Terminals open as panes among the files; a SQLite browser; a phone's SMS, MMS and contacts in a Messages window; Android phones in fastboot with flashing and unlocking; faster ADB over USB; every file opens the same on every connection; a command palette; nothing waits on the window any more.</p>

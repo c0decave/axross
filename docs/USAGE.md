@@ -2196,10 +2196,12 @@ gathers everything again. The window keeps its size.
   keys stay with axross.
 - **Shell history** decides what a terminal's shell keeps of its commands:
   *Off* (nothing: no history file, Up and Ctrl+R recall nothing),
-  *Session only* (the default of remote shells: Up, Down and Ctrl+R work in this shell,
+  *Session only* (Up, Down and Ctrl+R work in this shell,
   nothing is written to disk – no history file, no `less` history, and
   the history of earlier sessions is not shown) or *Full* (the shell's own
-  history, saved as usual; the default of local shells). Choose the two
+  history, saved as usual: Up and Ctrl+R find the commands of earlier
+  sessions too; the default of local and remote shells, as in any
+  terminal or `ssh host`). Choose the two
   defaults in *Edit → Settings… → Terminal* (*Local shells*, *Remote
   shells*), or a choice for both in
   the *Shell History* menu of the Open Terminal button's arrow, of
@@ -2211,6 +2213,34 @@ gathers everything again. The window keeps its size.
   terminals. A local shell gets the form for bash, zsh, fish or
   PowerShell; a remote shell is not known and gets the POSIX form (bash,
   zsh, ksh, dash, busybox sh). See [OPSEC.md](OPSEC.md#shell-history-in-terminals).
+- **A shell starts as in any terminal.** Three switches in *Edit →
+  Settings… → Terminal*, all on by default, apply to the shells started
+  from then on:
+  - *Start shells like a normal login*: a local shell reads its start
+    files (bash `~/.bashrc`, zsh `~/.zshrc`, fish `config.fish`; on macOS
+    it is a login shell, as Terminal.app starts it) and a remote one is
+    the server's login shell, as `ssh host` opens it - your aliases,
+    prompt and completion are there. Off: no start files (bash
+    `--noprofile --norc`, zsh `-f`, fish `--no-config`, sh without `ENV`),
+    and a local shell gets a clean environment (who you are, `PATH`, the
+    locale and the display only).
+  - *Colours as in my shell*: `TERM=xterm-256color` and
+    `COLORTERM=truecolor` (on SSH in the pty request and as an `env`
+    request, which a server takes where its `AcceptEnv` lists it), and the
+    terminal draws the 16, 256 and 24-bit colours, bold (the 8 basic
+    colours bright), italic, underline, strike-through and reverse video
+    in the palette of GNOME Terminal (Tango): `ls --color`, a coloured
+    prompt, `git diff`, vim, htop and top look as they do elsewhere. Off:
+    `TERM=xterm` and text without colours, as before 0.15.187.
+  - *Alt+letter goes to the shell*: Alt+B, Alt+F, Alt+. reach the shell
+    (a word back, a word on, the last argument). Off: Alt+letter opens the
+    window's menus (Alt+F: File). Alt+Left / Alt+Right stay Back and
+    Forward. (macOS: Option types characters; not available.)
+  The colours and the Alt key also change in the terminals open when
+  Settings is saved. Started without `$SHELL`, a local terminal runs your
+  login shell from `/etc/passwd` (it ran `/bin/sh`, which on
+  Debian is dash, without line editing; a user only in LDAP or SSSD
+  still gets `/bin/sh`).
 - While a file drag is over a pane, the row the drop goes into gets a
   frame and a note beside the cursor names the folder: *Move to …* or,
   with Ctrl, *Copy to …*. The `..` row means the folder above.

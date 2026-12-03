@@ -80,6 +80,7 @@ from core import extensions as EX  # noqa: E402
 from core import i18n  # noqa: E402
 from core import metadata_tools as MT  # noqa: E402
 from core import shell_history as SH  # noqa: E402
+from core import shell_start as TS  # noqa: E402
 from core import open_limits as OL  # noqa: E402
 from core import pane_activation as PA  # noqa: E402
 from core import proxy_settings as PS  # noqa: E402
@@ -283,6 +284,115 @@ def _effect_shell_history(remote):
 
 effect_shell_history_local = _effect_shell_history(False)
 effect_shell_history_remote = _effect_shell_history(True)
+
+
+class _ShellChannel:
+    """What an SSH terminal asks the server for (no server)."""
+
+    def __init__(self):
+        self.calls: list = []
+        self.closed = False
+
+    def get_pty(self, term="", **_kw):
+        self.calls.append(("pty", term))
+
+    def set_environment_variable(self, name, value):
+        self.calls.append(("env", name, value))
+
+    def invoke_shell(self):
+        self.calls.append(("shell",))
+
+    def exec_command(self, command):
+        self.calls.append(("exec", command))
+
+    def sendall(self, _data):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+class _ShellTransport:
+    remote_version = "SSH-2.0-OpenSSH_9.6"
+
+    def __init__(self):
+        self.channel = _ShellChannel()
+
+    def open_session(self):
+        return self.channel
+
+
+def _ssh_shell_requests() -> list:
+    """Start an SSH terminal as Settings > Terminal says: its requests."""
+    from ui.terminal_widget import SSHTerminalSession
+
+    transport = _ShellTransport()
+    session = SSHTerminalSession(transport, history=SH.FULL)
+    session.start()
+    assert session.wait_started()
+    session.close()
+    return transport.channel.calls
+
+
+def effect_terminal_login_shell(ctx, win, value) -> None:
+    """A local shell starts with its start files (bash: interactive, reading
+    ~/.bashrc) or without (--noprofile --norc, a clean environment); an SSH
+    one is the server's login shell or an exec of the shell without them."""
+    from ui.terminal_widget import LocalTerminalSession
+
+    session = LocalTerminalSession()
+    session._take_start_settings()
+    assert session.login is value
+    argv = TS.local_argv("/bin/bash", session.login, macos=False)
+    assert argv == (["/bin/bash"] if value else ["/bin/bash", "--noprofile", "--norc"])
+    env = TS.local_env({"HOME": "/h", "SECRET_TOKEN": "x", "BASH_ENV": "/e"},
+                       colours=True, login=session.login)
+    assert ("SECRET_TOKEN" in env) is value and ("BASH_ENV" in env) is value
+    calls = _ssh_shell_requests()
+    if value:
+        assert ("shell",) in calls and not any(c[0] == "exec" for c in calls)
+    else:
+        assert ("exec", TS.REMOTE_NO_RC_COMMAND) in calls and ("shell",) not in calls
+
+
+def effect_terminal_shell_colours(ctx, win, value) -> None:
+    """TERM / COLORTERM of a new local and SSH shell, and the colours of the
+    terminals open now."""
+    from ui.terminal_widget import LocalTerminalSession, TerminalEmulator
+
+    session = LocalTerminalSession()
+    session._take_start_settings()
+    env = TS.local_env({"COLORTERM": "x"}, colours=session.colours, login=True)
+    assert env["TERM"] == ("xterm-256color" if value else "xterm")
+    assert env.get("COLORTERM") == ("truecolor" if value else None)
+    calls = _ssh_shell_requests()
+    assert ("pty", "xterm-256color" if value else "xterm") in calls
+    assert (("env", "COLORTERM", "truecolor") in calls) is value
+    assert TerminalEmulator().shows_colours is value
+    dock = getattr(win, "_terminal_dock", None)
+    if dock is not None:
+        assert dock._terminal.shows_colours is value
+
+
+def effect_terminal_alt_is_meta(ctx, win, value) -> None:
+    """Alt+F is the shell's (ESC f) or the window's (the File menu), in a new
+    terminal and in the ones open now."""
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtGui import QKeyEvent
+
+    from ui.terminal_widget import TerminalEmulator
+
+    expected = value and sys.platform != "darwin"
+    terms = [TerminalEmulator()]
+    dock = getattr(win, "_terminal_dock", None)
+    if dock is not None:
+        terms.append(dock._terminal)
+    for term in terms:
+        event = QKeyEvent(QEvent.Type.ShortcutOverride, Qt.Key.Key_F,
+                          Qt.KeyboardModifier.AltModifier, "f")
+        event.ignore()
+        term.event(event)
+        assert event.isAccepted() is expected
 
 
 def effect_terminal_open_in(ctx, win, value) -> None:
@@ -1150,12 +1260,28 @@ ROWS = [
         ("all", 5, None, True, ["off"]), effect_shell_history_local),
     Row("terminal_shell_history_remote", "terminal",
         "settings.json terminal_shell_history_remote",
-        ("off", "full"), "session",
+        ("off", "session"), "full",
         _set_combo("terminal", "remote_history_combo"),
         _combo_shown("terminal", "remote_history_combo"),
         lambda c: SH.kind_default(True),
         lambda c, v: _edit_settings(c, SH.SETTING_REMOTE, v),
         ("all", 5, None, True, ["off"]), effect_shell_history_remote),
+    Row("terminal_login_shell", "terminal", "settings.json terminal_login_shell", (False,), True,
+        _set_check("terminal", "login_check"), _page_attr("terminal", "login_check"),
+        lambda c: TS.login_shell(),
+        lambda c, v: _edit_settings(c, TS.SETTING_LOGIN, v), ("no", 0, None),
+        effect_terminal_login_shell),
+    Row("terminal_shell_colours", "terminal", "settings.json terminal_shell_colours", (False,),
+        True,
+        _set_check("terminal", "colours_check"), _page_attr("terminal", "colours_check"),
+        lambda c: TS.shell_colours(),
+        lambda c, v: _edit_settings(c, TS.SETTING_COLOURS, v), ("no", 0, None),
+        effect_terminal_shell_colours),
+    Row("terminal_alt_is_meta", "terminal", "settings.json terminal_alt_is_meta", (False,), True,
+        _set_check("terminal", "alt_meta_check"), _page_attr("terminal", "alt_meta_check"),
+        lambda c: TS.alt_is_meta(),
+        lambda c, v: _edit_settings(c, TS.SETTING_ALT_META, v), ("no", 0, None),
+        effect_terminal_alt_is_meta),
     Row("terminal_open_in", "terminal", "settings.json terminal_open_in",
         (TH.OPEN_IN_PANEL,), TH.OPEN_IN_PANE,
         _set_combo("terminal", "open_in_combo"), _combo_shown("terminal", "open_in_combo"),
@@ -1375,6 +1501,9 @@ _ROW_WIDGETS = {
     "terminal_shell_history_local": ("terminal.history_combo",),
     "terminal_shell_history_remote": ("terminal.remote_history_combo",),
     "terminal_open_in": ("terminal.open_in_combo",),
+    "terminal_login_shell": ("terminal.login_check",),
+    "terminal_shell_colours": ("terminal.colours_check",),
+    "terminal_alt_is_meta": ("terminal.alt_meta_check",),
     "max_open_mb": ("files.open_limit_spin",),
     "sqlite_page_rows": ("files.sqlite_rows_spin",),
     "sqlite_backup_before_write": ("files.sqlite_backup_check",),

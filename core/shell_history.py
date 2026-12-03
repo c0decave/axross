@@ -3,12 +3,15 @@ or Full (docs/OPSEC.md).
 
 * **Off** - nothing: no history file, and no history in the shell either
   (Up and Ctrl+R recall nothing). What axross always sent before 0.15.186.
-* **Session only** (the default of remote shells) - Up, Down and Ctrl+R work in this shell,
-  nothing is written to disk: no history file (``HISTFILE=/dev/null``, zsh
-  ``SAVEHIST=0``, fish's ``fish_history`` empty), ``less`` keeps none, and
-  what the shell had loaded from an earlier session is cleared first.
-* **Full** (the default of local shells) - the shell's own history, saved as
-  it saves it: nothing is sent.
+* **Session only** - Up, Down and Ctrl+R work in this shell (its history
+  in memory stays on), nothing is written to disk: no history file
+  (``HISTFILE=/dev/null``, zsh ``SAVEHIST=0``, fish's ``fish_history``
+  empty), ``less`` keeps none, and what the shell had loaded from an
+  earlier session is cleared first.
+* **Full** (the default of local and of remote shells) - the shell's own
+  history, saved as it saves it: nothing is sent. A shell behaves as one
+  opened in a terminal or with ``ssh host``: Up and Ctrl+R find the
+  commands of earlier sessions too.
 
 The script is typed into the shell right after it starts. A local shell is
 known by its program (bash, zsh, fish, dash / busybox sh, PowerShell); a
@@ -22,9 +25,11 @@ Which mode a shell gets, first match wins:
 2. the start menu's choice (the Shell History menus and the Terminal Panel's
    History list), stored as ``terminal_shell_history`` in settings.json: it
    applies to local and remote shells alike until "Default" is chosen;
-3. Settings > Terminal: ``terminal_shell_history_local`` (Full when unset,
-   as before 0.15.186) and ``terminal_shell_history_remote`` (Session only
-   when unset).
+3. Settings > Terminal: ``terminal_shell_history_local`` and
+   ``terminal_shell_history_remote``, both Full when unset. (0.15.186 gave
+   a remote shell Session only when unset: its Up and Ctrl+R did not know
+   the commands of earlier logins. A remote default chosen and saved in
+   Settings stays.)
 
 A ``terminal_shell_history`` stored by an earlier 0.15.186 build, when it was
 the one default, is the start menu's choice now: it keeps applying to both
@@ -40,10 +45,10 @@ OFF = "off"
 SESSION = "session"
 FULL = "full"
 MODES = (OFF, SESSION, FULL)
-#: What a local shell gets when nothing is chosen (nothing sent, as before
-#: 0.15.186) and what a remote shell gets (nothing written to its disk).
+#: What a local and a remote shell get when nothing is chosen: nothing is
+#: sent, the shell keeps its history as it would in any terminal.
 DEFAULT_LOCAL = FULL
-DEFAULT_REMOTE = SESSION
+DEFAULT_REMOTE = FULL
 #: settings.json keys: the start menu's choice (both kinds), the two defaults.
 SETTING = "terminal_shell_history"
 SETTING_LOCAL = "terminal_shell_history_local"
@@ -100,16 +105,18 @@ def set_override(mode: str) -> None:
     OL.write_setting(SETTING, mode)
 
 
-def set_kind_defaults(local: str, remote: str) -> None:
-    """Store both defaults (Settings > Terminal); the start menu's choice,
-    which would hide them, is cleared."""
+def set_kind_defaults(local: str | None, remote: str | None) -> None:
+    """Store the defaults given (Settings > Terminal; None leaves that one as
+    it is); the start menu's choice, which would hide them, is cleared."""
     for mode in (local, remote):
-        if not valid(mode):
+        if mode is not None and not valid(mode):
             raise ValueError(f"shell history must be one of {', '.join(MODES)}, not {mode!r}")
     from core import open_limits as OL
 
-    OL.write_setting(SETTING_LOCAL, local)
-    OL.write_setting(SETTING_REMOTE, remote)
+    if local is not None:
+        OL.write_setting(SETTING_LOCAL, local)
+    if remote is not None:
+        OL.write_setting(SETTING_REMOTE, remote)
     OL.write_setting(SETTING, "")
 
 

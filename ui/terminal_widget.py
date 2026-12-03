@@ -12,12 +12,23 @@ import struct
 import sys
 import threading
 import time
+import weakref
 from itertools import chain, islice
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QCoreApplication, QEvent, QSocketNotifier, Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QDragLeaveEvent, QFont, QFontMetricsF, QKeyEvent, QKeySequence, QTextCursor
+from PyQt6.QtGui import (
+    QColor,
+    QDragLeaveEvent,
+    QFont,
+    QFontMetricsF,
+    QKeyEvent,
+    QKeySequence,
+    QTextCharFormat,
+    QTextCursor,
+    QTextLayout,
+)
 from PyQt6.QtWidgets import (
     QComboBox,
     QDockWidget,
@@ -32,6 +43,8 @@ from PyQt6.QtWidgets import (
 )
 
 from core import shell_history as SH
+from core import shell_start as TS
+from core import vt_screen as VT
 from core.i18n import tr
 from core.vt_screen import DEFAULT_SCROLLBACK, MAX_ROWS, VTScreen
 from ui.pane_drag import PANE_MIME_TYPE
@@ -56,6 +69,15 @@ POLL_INTERVAL_MS = 50
 POLL_BUSY_INTERVAL_MS = 0
 OUTPUT_READ_BYTES = 16 * 1024
 OUTPUT_POLL_BUDGET_S = 0.025
+#: What is read is fed to the screen in pieces of at most OUTPUT_FEED_BYTES
+#: (plain output: ~8 % more CPU than whole 16 KiB pieces),
+#: smaller (down to OUTPUT_FEED_MIN_BYTES) while a piece takes more than a
+#: quarter of the poll's budget, and what the budget has no room for waits
+#: for the next poll. An erase or a scroll of the whole screen costs rows x
+#: cols for 4 to 6 bytes: 16 KiB of ``ESC[999S`` at once held the window
+#: 0.5 s at 250 x 70 and 12 s at the largest grid (release review 0.15.187 F2).
+OUTPUT_FEED_BYTES = 256
+OUTPUT_FEED_MIN_BYTES = 64
 
 #: Input for a local shell that the pty does not take at once (a paste
 #: while the shell is busy) waits in a queue of at most this many bytes;
@@ -64,26 +86,74 @@ OUTPUT_POLL_BUDGET_S = 0.025
 PTY_WRITE_QUEUE_CAP = 16 * 1024 * 1024
 PTY_WRITE_CHUNK = 64 * 1024
 
+#: Per session: what a poll read but had no time to feed, and the size of
+#: the pieces it was fed in.
+_FEED_LEFT: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_FEED_PIECE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _next_piece(piece: int, fed: int, took: float, budget: float) -> int:
+    """The size of the next piece after *fed* bytes took *took* seconds."""
+    target = budget / 4
+    if took > target:
+        return max(OUTPUT_FEED_MIN_BYTES, min(piece, int(fed * target / took)))
+    if took < target / 4 and fed >= piece:
+        return min(OUTPUT_FEED_BYTES, piece * 2)
+    return piece
+
 
 def drain_output(session, feed, *, budget_s: float | None = None) -> tuple[int, bool]:
     """Hand what *session* has ready to *feed* (bytes), piece by piece,
     without waiting: until nothing is ready or *budget_s* (default
-    OUTPUT_POLL_BUDGET_S) is spent. Returns (bytes taken, more may be
+    OUTPUT_POLL_BUDGET_S) is spent. Returns (bytes fed, more may be
     waiting). A session without ``read_ready`` (an extension's own, an
-    older one) is read with ``read()``."""
+    older one) is read with ``read()``. What was read is fed in pieces
+    (OUTPUT_FEED_BYTES); what the budget leaves is fed first next time."""
     budget = OUTPUT_POLL_BUDGET_S if budget_s is None else budget_s
     ready = getattr(session, "read_ready", None)
     read = (lambda: ready(OUTPUT_READ_BYTES)) if callable(ready) else session.read
+    try:
+        data = _FEED_LEFT.pop(session, b"")
+        piece = _FEED_PIECE.get(session, OUTPUT_FEED_BYTES)
+        keep = True
+    except TypeError:  # (a session that cannot be a weak key: fed whole)
+        data, piece, keep = b"", OUTPUT_FEED_BYTES, False
     taken = 0
     deadline = time.perf_counter() + budget
     while True:
-        data = read()
         if not data:
-            return taken, False
-        taken += len(data)
-        feed(data)
-        if time.perf_counter() >= deadline:
+            data = read()
+            if not data:
+                if keep:
+                    _FEED_PIECE[session] = piece
+                return taken, False
+        if keep:
+            part, data = data[:piece], data[piece:]
+        else:
+            part, data = data, b""
+        started = time.perf_counter()
+        feed(part)
+        now = time.perf_counter()
+        taken += len(part)
+        piece = _next_piece(piece, len(part), now - started, budget)
+        if now >= deadline:
+            if keep:
+                if data:
+                    _FEED_LEFT[session] = data
+                _FEED_PIECE[session] = piece
             return taken, True
+
+
+def feed_left(session, feed) -> int:
+    """Feed what an earlier poll of *session* read and had no time for (a
+    session that ended: its last output is shown before it is closed)."""
+    try:
+        data = _FEED_LEFT.pop(session, b"")
+    except TypeError:
+        return 0
+    if data:
+        feed(data)
+    return len(data)
 
 
 # OpSec: what a freshly started shell keeps of its history - Off, Session
@@ -106,6 +176,42 @@ TERMINAL_THEMES: dict[str, dict[str, str]] = {
 }
 DEFAULT_TERMINAL_THEME = "Dark"
 
+#: The 16 colours of a shell's ``ls``, prompt and ``git diff`` (SGR 30-37,
+#: 90-97 and their backgrounds): the Tango palette of GNOME Terminal, VTE
+#: and many others - readable on a dark and a light background.
+TERMINAL_PALETTE_16 = (
+    "#2e3436", "#cc0000", "#4e9a06", "#c4a000", "#3465a4", "#75507b", "#06989a", "#d3d7cf",
+    "#555753", "#ef2929", "#8ae234", "#fce94f", "#729fcf", "#ad7fa8", "#34e2e2", "#eeeeec",
+)
+
+
+def palette_rgb(index: int) -> tuple[int, int, int]:
+    """Colour *index* (0-255) of the xterm 256-colour palette: the 16 above,
+    the 6 x 6 x 6 cube (16-231), the 24 greys (232-255)."""
+    index = max(0, min(255, int(index)))
+    if index < 16:
+        value = int(TERMINAL_PALETTE_16[index][1:], 16)
+        return value >> 16, (value >> 8) & 0xFF, value & 0xFF
+    if index < 232:
+        index -= 16
+        levels = (0, 95, 135, 175, 215, 255)
+        return levels[index // 36], levels[(index // 6) % 6], levels[index % 6]
+    grey = 8 + 10 * (index - 232)
+    return grey, grey, grey
+
+
+def colour_rgb(colour: int, *, bold: bool = False) -> tuple[int, int, int] | None:
+    """The RGB of a cell colour (core.vt_screen): None for the default; bold
+    makes the 8 basic colours bright (xterm's boldColors)."""
+    if not colour:
+        return None
+    if colour & VT.TRUECOLOR:
+        return (colour >> 16) & 0xFF, (colour >> 8) & 0xFF, colour & 0xFF
+    index = colour - 1
+    if bold and index < 8:
+        index += 8
+    return palette_rgb(index)
+
 # Per-zoom step in points. Ctrl+= grows the font, Ctrl+- shrinks,
 # Ctrl+0 resets. Caps below stop the user from accidentally
 # zooming the widget into uselessness.
@@ -123,6 +229,12 @@ RENDER_INTERVAL_MS = 16
 #: QPlainTextEdit inserts thousands of lines (and drops as many from the
 #: top) slower than it lays out a fresh document.
 RENDER_REPLACE_LINES = 2000
+#: A drawing gives at most this many colour runs of the scrollback their
+#: formats (the newest lines first); older lines get theirs when they are
+#: scrolled into view. 5000 lines of 128 runs at once were ~0.4 s of the
+#: window's CPU, and a host forces such a drawing per frame by leaving the
+#: alternate screen (release review 0.15.187 F1).
+PAINT_RUNS_AT_ONCE = 4096
 
 
 def on_macos() -> bool:
@@ -232,6 +344,17 @@ class TerminalEmulator(QPlainTextEdit):
         # Qt drops blocks from the top past this: the screen's scrollback
         # plus its rows always fit.
         self.setMaximumBlockCount(DEFAULT_SCROLLBACK + MAX_ROWS + 1)
+        #: Colours as in the shell (core.shell_start), and Alt+letter as Meta:
+        #: Settings > Terminal (apply_terminal_settings).
+        self._colours = TS.shell_colours()
+        self._alt_meta = TS.alt_is_meta()
+        #: The text format of each cell attribute shown (the theme's).
+        self._formats: dict[int, QTextCharFormat] = {}
+        #: The block after the scrollback's lines as of the last drawing, and
+        #: whether that drawing left older lines without their colours
+        #: (PAINT_RUNS_AT_ONCE): those are coloured when scrolled into view.
+        self._history_end = 0
+        self._history_lazy = False
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._screen = VTScreen(80, 24)
         # What the document shows: which screen, how much of its
@@ -251,6 +374,7 @@ class TerminalEmulator(QPlainTextEdit):
         self._frame_timer.setSingleShot(True)
         self._frame_timer.timeout.connect(self.flush_render)
         self.document().contentsChange.connect(self._on_contents_change)
+        self.verticalScrollBar().valueChanged.connect(self._paint_visible)
         self._render(full=True)
 
     @property
@@ -305,11 +429,67 @@ class TerminalEmulator(QPlainTextEdit):
             f"color: {spec['fg']}; "
             f"selection-background-color: {spec['sel']}; }}"
         )
+        # Reverse video and dim are made of the theme's colours.
+        self._formats = {}
 
     def set_theme(self, name: str) -> None:
         """Public theme-switch entry point used by the dock toolbar
         and by :meth:`_TerminalTab` profile-restore logic."""
         self._apply_theme(name)
+        if self._shown is not None:
+            self._render(full=True)
+
+    @property
+    def shows_colours(self) -> bool:
+        """The shell's colours are shown (Settings > Terminal)."""
+        return self._colours
+
+    def apply_terminal_settings(self) -> None:
+        """Take Settings > Terminal's switches (colours, Alt as Meta) now."""
+        colours, self._alt_meta = TS.shell_colours(), TS.alt_is_meta()
+        if colours != self._colours:
+            self._colours = colours
+            self._render(full=True)
+
+    def char_format(self, attr: int) -> QTextCharFormat:
+        """The text format of a cell attribute (core.vt_screen) in this
+        theme: its colours (bold: the bright ones of the 8 basic colours),
+        reverse video, dim, hidden, bold, italic, underline, strike-through."""
+        fmt = self._formats.get(attr)
+        if fmt is not None:
+            return fmt
+        spec = TERMINAL_THEMES[self._theme_name]
+        flags = VT.attr_flags(attr)
+        bold = bool(flags & VT.BOLD)
+        fg = colour_rgb(VT.attr_fg(attr), bold=bold)
+        bg = colour_rgb(VT.attr_bg(attr))
+        if flags & VT.REVERSE:
+            theme_fg, theme_bg = (QColor(spec[k]) for k in ("fg", "bg"))
+            fg, bg = (bg or (theme_bg.red(), theme_bg.green(), theme_bg.blue()),
+                      fg or (theme_fg.red(), theme_fg.green(), theme_fg.blue()))
+        if flags & VT.DIM:
+            base = fg or QColor(spec["fg"]).getRgb()[:3]
+            ground = bg or QColor(spec["bg"]).getRgb()[:3]
+            fg = tuple((a + b) // 2 for a, b in zip(base, ground))
+        if flags & VT.HIDDEN:
+            fg = bg or QColor(spec["bg"]).getRgb()[:3]
+        fmt = QTextCharFormat()
+        if fg is not None:
+            fmt.setForeground(QColor(*fg))
+        if bg is not None:
+            fmt.setBackground(QColor(*bg))
+        if bold:
+            fmt.setFontWeight(QFont.Weight.Bold)
+        if flags & VT.ITALIC:
+            fmt.setFontItalic(True)
+        if flags & VT.UNDERLINE:
+            fmt.setFontUnderline(True)
+        if flags & VT.STRIKE:
+            fmt.setFontStrikeOut(True)
+        if len(self._formats) > 4096:
+            self._formats.clear()  # (a host cycling through 24-bit colours)
+        self._formats[attr] = fmt
+        return fmt
 
     @property
     def theme_name(self) -> str:
@@ -519,7 +699,10 @@ class TerminalEmulator(QPlainTextEdit):
         added above the rows, the rows replaced; a different screen, a
         mode switch or lost lines draw everything again."""
         screen = self._screen
-        lines = [line.rstrip() for line in screen.screen_lines()]
+        if self._colours:
+            lines, row_runs = screen.rows_with_attrs()
+        else:
+            lines, row_runs = [line.rstrip() for line in screen.screen_lines()], None
         row, col = screen.cursor
         prefix = "".join(screen._grid[row][:col])  # noqa: SLF001 - text left of the cursor
         if len(lines[row]) < len(prefix):
@@ -540,7 +723,9 @@ class TerminalEmulator(QPlainTextEdit):
                 or screen.scrolled_total - shown[1] >= RENDER_REPLACE_LINES
             ):
                 history = () if alternate else screen.scrollback
+                self._history_lazy = False  # (every block is new)
                 self.setPlainText("\n".join(chain(history, lines)))
+                painted = len(history)
             else:
                 new = screen.scrolled_total - shown[1]
                 # The last *new* lines of the scrollback, without copying
@@ -549,6 +734,9 @@ class TerminalEmulator(QPlainTextEdit):
                 cursor = QTextCursor(doc.findBlockByNumber(doc.blockCount() - shown[3]))
                 cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
                 cursor.insertText("\n".join(added + lines))
+                painted = len(added)
+            if row_runs is not None:
+                self._paint(screen, lines, row_runs, painted)
         finally:
             self._rendering = False
             # Whatever asked for it, the document shows the screen now.
@@ -563,6 +751,116 @@ class TerminalEmulator(QPlainTextEdit):
         caret.setPosition(block.position() + min(units, max(0, block.length() - 1)))
         self.setTextCursor(caret)
         self.ensureCursorVisible()
+
+    def _paint(self, screen: VTScreen, lines: list[str], row_runs: list, history: int) -> None:
+        """Give the blocks just drawn their colours: the last ``len(lines)``
+        blocks are the screen's rows (*row_runs*), the *history* blocks
+        before them the newest lines of the scrollback - the newest
+        PAINT_RUNS_AT_ONCE runs of them now, the older ones when they are
+        scrolled into view (:meth:`_paint_visible`). A block of the
+        screen's rows that has none loses what it had (the document may
+        keep a block it replaced)."""
+        doc = self.document()
+        total = doc.blockCount()
+        rows = len(lines)
+        history = max(0, min(history, len(screen.scrollback), total - rows))
+        first = total - rows - history
+        self._history_end = total - rows
+        lowest = None
+        if history:
+            budget = PAINT_RUNS_AT_ONCE
+            number = total - rows
+            # The newest lines first, taken from the end of the deques.
+            for text, runs in zip(islice(reversed(screen.scrollback), history),
+                                  islice(reversed(screen.scrollback_attrs), history)):
+                number -= 1
+                if runs and budget <= 0:
+                    self._history_lazy = True
+                    runs = None
+                    if number != first:
+                        continue
+                if runs or number == first:  # (the first may be a block the edit kept)
+                    if self._set_block_formats(doc.findBlockByNumber(number), text, runs,
+                                               clear=number == first):
+                        lowest = number
+                    if runs:
+                        budget -= len(runs)
+        block = doc.findBlockByNumber(total - rows)
+        for text, runs in zip(lines, row_runs):
+            if not block.isValid():
+                break
+            if self._set_block_formats(block, text, runs, clear=True) and lowest is None:
+                lowest = block.blockNumber()
+            block = block.next()
+        if lowest is not None:
+            start = doc.findBlockByNumber(lowest).position()
+            doc.markContentsDirty(start, doc.characterCount() - start)
+        # (The lines left plain are coloured by _paint_visible when the view
+        # moves to them - ensureCursorVisible after the drawing, a scroll.)
+
+    def _paint_visible(self, *_args) -> None:
+        """Colour the scrollback lines in view that a drawing left plain
+        (PAINT_RUNS_AT_ONCE). A block is matched to its scrollback line by
+        its place before the screen's rows - counting the lines scrolled
+        since that drawing - and by its text: one that does not match
+        stays plain."""
+        if not self._history_lazy or self._rendering or not self._colours:
+            return
+        shown, screen = self._shown, self._screen
+        if shown is None or shown[0] is not screen or shown[2] or screen.alternate:
+            return
+        end = self._history_end
+        lag = screen.scrolled_total - shown[1]
+        if lag < 0:
+            return
+        doc = self.document()
+        height = self.viewport().height()
+        offset = self.contentOffset()
+        count = len(screen.scrollback)
+        block = self.firstVisibleBlock()
+        low = high = None
+        while block.isValid() and block.blockNumber() < end:
+            if self.blockBoundingGeometry(block).translated(offset).top() > height:
+                break
+            back = end - block.blockNumber() + lag  # 1: the newest line
+            if back <= count:
+                runs = screen.scrollback_attrs[-back]
+                if runs and not block.layout().formats():
+                    text = screen.scrollback[-back]
+                    if block.text() == text and self._set_block_formats(block, text, runs):
+                        low = block.position() if low is None else low
+                        high = block.position() + block.length()
+            block = block.next()
+        if low is not None:
+            doc.markContentsDirty(low, high - low)
+
+    def _set_block_formats(self, block, text: str, runs, *, clear: bool = False) -> bool:
+        """Set *runs* (character offsets of *text*) on *block*; True when
+        something changed."""
+        layout = block.layout()
+        if not runs:
+            if clear and layout.formats():
+                layout.setFormats([])
+                return True
+            return False
+        if not text.isascii() and any(ord(ch) > 0xFFFF for ch in text):
+            # Qt counts UTF-16 units: a character past the BMP is two.
+            units = [0]
+            for ch in text:
+                units.append(units[-1] + (2 if ord(ch) > 0xFFFF else 1))
+            limit = len(text)
+            runs = [(units[min(a, limit)], units[min(b, limit)], attr) for a, b, attr in runs]
+        ranges = []
+        for start, end, attr in runs:
+            if end <= start:
+                continue
+            item = QTextLayout.FormatRange()
+            item.start = start
+            item.length = end - start
+            item.format = self.char_format(attr)
+            ranges.append(item)
+        layout.setFormats(ranges)
+        return True
 
     @staticmethod
     def _is_own_key(key: int, mods: Qt.KeyboardModifier) -> bool:
@@ -588,6 +886,8 @@ class TerminalEmulator(QPlainTextEdit):
         if on_macos() and mods & Qt.KeyboardModifier.ControlModifier:
             # Command: only Copy and Paste are the terminal's own.
             return _is_copy_or_paste(event)
+        if self._alt_is_meta_key(event, key, mods):
+            return True  # Alt+B, Alt+F, Alt+.: the shell's Meta keys
         if mods & _app_modifiers():
             return False
         if self._is_own_key(key, mods):
@@ -607,6 +907,20 @@ class TerminalEmulator(QPlainTextEdit):
         ):
             return True
         return bool(event.text()) and key not in _FUNCTION_KEYS
+
+    def _alt_is_meta_key(self, event: QKeyEvent, key: int, mods) -> bool:
+        """Alt (with or without Shift) and a key that types a character, while
+        Settings > Terminal sends Alt+letter to the shell: not a cursor,
+        editing or function key (Alt+Left / Right are the window's Back and
+        Forward), not with Ctrl (AltGr on Windows) or the command key."""
+        if not self._alt_meta or not mods & Qt.KeyboardModifier.AltModifier:
+            return False
+        if mods & ~(Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.ShiftModifier):
+            return False
+        if key in _CURSOR_KEYS or key in _EDIT_KEYS or key in _FUNCTION_KEYS or key in _TILDE_KEYS:
+            return False
+        text = event.text()
+        return bool(text) and text.isprintable()
 
     def event(self, event: QEvent) -> bool:  # noqa: D102 - Qt override
         # Qt offers every key to the focus widget as a ShortcutOverride
@@ -708,6 +1022,18 @@ class TerminalEmulator(QPlainTextEdit):
         if alt and not ctrl and not on_macos():
             return b"\x1b" + text.encode("utf-8")
         return text.encode("utf-8")
+
+
+def refresh_terminal_settings() -> None:
+    """Settings > Terminal was saved: every open terminal takes its colours
+    and Alt key switches now (a shell started already keeps its TERM)."""
+    from PyQt6.QtWidgets import QApplication
+
+    if QApplication.instance() is None:
+        return
+    for widget in QApplication.allWidgets():
+        if isinstance(widget, TerminalEmulator):
+            widget.apply_terminal_settings()
 
 
 #: After the hangup (the master closed): how long a local shell has to save
@@ -824,14 +1150,42 @@ def end_unreaped_shells() -> None:
 atexit.register(end_unreaped_shells)
 
 
+def _runnable(shell: str) -> bool:
+    return os.path.isabs(shell) and os.path.isfile(shell) and os.access(shell, os.X_OK)
+
+
 def local_shell() -> str:
-    """The shell a local terminal starts: $SHELL when it names a program
-    that can be run, /bin/sh otherwise (unset, gone, not executable, a
-    folder)."""
+    """The shell a local terminal starts, as a terminal emulator picks it:
+    $SHELL when it names a program that can be run, else the user's login
+    shell from /etc/passwd (axross started without $SHELL - from
+    a service, a container, some launchers - got /bin/sh, often dash, which
+    has no line editing: Up and Ctrl+R did nothing), else /bin/sh."""
     shell = os.environ.get("SHELL") or ""
-    if os.path.isabs(shell) and os.path.isfile(shell) and os.access(shell, os.X_OK):
+    if _runnable(shell):
         return shell
+    login = _passwd_shell()
+    if _runnable(login) and os.path.basename(login) not in ("nologin", "false"):
+        return login
     return "/bin/sh"
+
+
+def _passwd_shell(path: str = "/etc/passwd") -> str:
+    """The user's login shell in the local password file ("" when unknown).
+    The file, not getpwuid: NSS may ask a directory server, and this runs
+    on the window's thread (a user only in LDAP gets /bin/sh, as before)."""
+    getuid = getattr(os, "getuid", None)
+    if getuid is None:
+        return ""
+    uid = str(getuid())
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                fields = line.rstrip("\n").split(":")
+                if len(fields) >= 7 and fields[2] == uid:
+                    return fields[6]
+    except OSError:
+        pass
+    return ""
 
 
 class LocalTerminalSession:
@@ -847,6 +1201,10 @@ class LocalTerminalSession:
         #: What the shell keeps of its history (core.shell_history); None:
         #: the stored default, taken when the shell starts.
         self.history_mode = history
+        #: Its start files read, and TERM / COLORTERM for colours
+        #: (core.shell_start); None: Settings > Terminal's, taken at the start.
+        self.login: bool | None = None
+        self.colours: bool | None = None
         # Taken now, in the parent: a fork must not look anything up.
         self._fallback_cwd = str(Path.home())
         self._master_fd: int | None = None
@@ -880,11 +1238,13 @@ class LocalTerminalSession:
         # Everything the child needs is worked out here, in the parent: a
         # fork must not look anything up.
         shell = local_shell()
+        self._take_start_settings()
         # A frozen bundle points LD_LIBRARY_PATH at its own
         # extraction directory, and the shell would resolve
         # libreadline against ours — "symbol lookup error:
         # undefined symbol: rl_trim_arg_from_keyseq".
-        env = clean_child_env(TERM="xterm")
+        env = TS.local_env(clean_child_env(), colours=self.colours, login=self.login)
+        argv = TS.local_argv(shell, self.login)
         folders = (self._cwd, self._fallback_cwd) if self._cwd else ()
         max_fd = _child_fd_limit()
         pid, master_fd = pty.fork()
@@ -893,7 +1253,7 @@ class LocalTerminalSession:
             # that would run a second, hidden copy of the application.
             # Whatever fails here - execve included - ends it.
             try:
-                self._exec_shell(shell, env, folders, max_fd)
+                self._exec_shell(shell, env, folders, max_fd, argv)
             except BaseException:
                 pass
             os._exit(127)
@@ -908,8 +1268,16 @@ class LocalTerminalSession:
         self._pid = pid
         self._master_fd = master_fd
         self._running = True
-        log.info("Local terminal started (PID %d, %s)", pid, shell)
+        log.info("Local terminal started (PID %d, %s, %s, TERM=%s)", pid, shell,
+                 "start files read" if self.login else "no start files", env["TERM"])
         self._send_history_script(shell)
+
+    def _take_start_settings(self) -> None:
+        """Settings > Terminal's switches for what was not set on this session."""
+        if self.login is None:
+            self.login = TS.login_shell()
+        if self.colours is None:
+            self.colours = TS.shell_colours()
 
     def _send_history_script(self, shell: str) -> None:
         """Type the history mode's script for *shell* (nothing for Full): it
@@ -922,10 +1290,12 @@ class LocalTerminalSession:
         log.info("Local terminal: shell history %s", self.history_mode)
 
     @staticmethod
-    def _exec_shell(shell: str, env: dict, folders: tuple, max_fd: int = 0) -> None:
+    def _exec_shell(shell: str, env: dict, folders: tuple, max_fd: int = 0,
+                    argv: list | None = None) -> None:
         """In the forked child: close every fd above stdio (below *max_fd*),
         enter the first folder of *folders* that works and replace the
-        process with *shell*. Returns only by raising."""
+        process with *shell* (*argv*: its arguments, argv[0] first). Returns
+        only by raising."""
         # The shell gets its terminal (0, 1, 2) and nothing else of ours:
         # not the other shells' pty masters - it could read and write their
         # terminals, and kept them from hanging up when closed (P2-M1) -
@@ -946,7 +1316,7 @@ class LocalTerminalSession:
                 if index:
                     break
         try:
-            os.execve(shell, [shell], env)
+            os.execve(shell, argv or [shell], env)
         except OSError as exc:
             try:
                 os.write(2, f"axross: cannot start {shell}: {exc}\r\n".encode())
@@ -972,8 +1342,10 @@ class LocalTerminalSession:
 
         ok = bool(self._cwd) and local_folder_state(self._cwd) is True
         cwd = self._cwd if ok else self._fallback_cwd
+        self._take_start_settings()
         self._winpty = PtyProcess.spawn(
-            [shell], cwd=cwd or None, env=clean_child_env(TERM="xterm")
+            TS.local_argv(shell, self.login, macos=False), cwd=cwd or None,
+            env=TS.local_env(clean_child_env(), colours=self.colours, login=self.login)
         )
         self._pid = getattr(self._winpty, "pid", None)
         self._running = True
@@ -1221,6 +1593,11 @@ class SSHTerminalSession:
         else:
             self.history_mode = None if suppress_history else SH.FULL
         self._suppress_history = self.history_mode != SH.FULL
+        #: The server's login shell with its start files, and TERM / COLORTERM
+        #: for colours (core.shell_start); None: Settings > Terminal's, taken
+        #: at the start.
+        self.login: bool | None = None
+        self.colours: bool | None = None
         # Input the channel has not taken yet (its send window is shut: the
         # remote does not read); it goes out on the next write or poll.
         self._pending = bytearray()
@@ -1253,13 +1630,36 @@ class SSHTerminalSession:
         self._start_box = box
         self._starting = True
         self._closed_while_starting = False
+        if self.login is None:
+            self.login = TS.login_shell()
+        if self.colours is None:
+            self.colours = TS.shell_colours()
+        from core.terminal_here import windows_server
+
+        # TERM goes in the pty request, COLORTERM as an env request (taken
+        # where the server's AcceptEnv lists it, as ssh's SendEnv); the login
+        # shell as ``ssh host`` opens it, or the user's shell without its
+        # start files (core.shell_start).
+        term = TS.term(self.colours)
+        env = TS.remote_env(self.colours)
+        command = TS.remote_command(self.login, windows=windows_server(transport))
+        log.info("SSH terminal: TERM=%s, %s", term,
+                 "login shell" if command is None else "shell without start files")
 
         def open_shell() -> None:
             try:
                 channel = transport.open_session()
                 try:
-                    channel.get_pty(term="xterm", width=cols, height=rows)
-                    channel.invoke_shell()
+                    channel.get_pty(term=term, width=cols, height=rows)
+                    for name, value in env.items():
+                        try:
+                            channel.set_environment_variable(name, value)
+                        except Exception as exc:  # noqa: BLE001 - the server's choice
+                            log.debug("SSH terminal: %s not sent: %s", name, exc)
+                    if command is None:
+                        channel.invoke_shell()
+                    else:
+                        channel.exec_command(command)
                 except BaseException:
                     channel.close()  # not left open on the server
                     raise
@@ -1946,6 +2346,9 @@ class TerminalDock(QDockWidget):
             if not tab.session:
                 continue
             if not tab.session.is_active:
+                shown = key == self._current_key() and self._terminal.screen is tab.screen
+                feed_left(tab.session,
+                          lambda data, tab=tab, shown=shown: self._take_output(tab, data, shown))
                 tab.session.close()
                 tab.session = None
                 if key == self._current_key():

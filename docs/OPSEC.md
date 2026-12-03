@@ -95,8 +95,8 @@ choose what is kept (`core/shell_history.py`):
 | Mode | In memory (Up, Ctrl+R) | On disk | What is sent (POSIX form) |
 |---|---|---|---|
 | **Off** | nothing | nothing | `unset HISTFILE; export HISTFILE=/dev/null HISTSIZE=0 HISTFILESIZE=0 LESSHISTFILE=/dev/null; set +o history` |
-| **Session only** (default of remote shells) | this session's commands | nothing | `unset HISTFILE; export HISTFILE=/dev/null LESSHISTFILE=/dev/null; SAVEHIST=0;` a non-zero `HISTSIZE`; `set -o history; history -c` |
-| **Full** (default of local shells) | the shell's own | the shell's own | nothing |
+| **Session only** | this session's commands | nothing | `unset HISTFILE; export HISTFILE=/dev/null LESSHISTFILE=/dev/null; SAVEHIST=0;` a non-zero `HISTSIZE`; `set -o history; history -c` |
+| **Full** (default of local and remote shells) | the shell's own | the shell's own | nothing |
 
 Session only drops what the shell had loaded from earlier sessions
 (bash `history -c`, zsh `fc -p`, fish `history clear-session`), so the
@@ -111,18 +111,39 @@ their history. Telnet's automation shell, which axross uses for file
 operations and not as a terminal, keeps getting the Off set.
 
 The defaults are set in Settings ▸ Terminal, one for **Local shells**
-(Full) and one for **Remote shells** (Session only). The Shell History
+and one for **Remote shells**, both Full unless changed. The Shell History
 menu where terminals are started (and the Terminal Panel's History list)
 overrides both for the shells started from then on, until its *Default*
 entry hands the choice back; a profile's `shell_history` overrides that
 for its connection. A single default stored by an earlier 0.15.186 build
 (`terminal_shell_history`) counts as that menu choice - for both kinds -
 until Settings ▸ Terminal is saved, which clears it. Up to 0.15.185 every
-remote shell got Off, a local shell nothing; since 0.15.186 a remote shell
-gets Session only - the arrow keys work and still nothing reaches the
-disk - and a local shell still nothing. The line is typed and echoed like any command,
+remote shell got Off, a local shell nothing; 0.15.186 gave a remote shell
+Session only. Since 0.15.187 a remote shell, too, keeps its own history
+(Full), as with `ssh host`: Up and Ctrl+R find the commands of earlier
+logins, and what you type ends up in the server's `~/.bash_history`.
+**On a box you are visiting, choose Session only or Off for Remote
+shells** (or for that connection). A 0.15.186 build that saved Settings ▸
+Terminal wrote the remote default as it was shown (Session only); that
+stored choice is kept. The line is typed and echoed like any command,
 and it shows up in process accounting and audit logs (`auditd`'s TTY
 logging records keystrokes regardless of the shell's history).
+
+How a shell starts (Settings ▸ Terminal, `core/shell_start.py`, all on by
+default): *Start shells like a normal login* runs the shell's start files
+- locally `~/.bashrc` and the like, remotely the server's login shell with
+its profile, as `ssh host` does; whatever they run (a `history -r`, a
+logger) runs. Switched off, a local shell starts without them and with a
+clean environment (no tokens or proxies of axross's environment), and a
+remote one is started by an `exec` without them (`bash --noprofile
+--norc`, `zsh -f`, `fish --no-config`; the login shell runs that one
+`exec` itself, so fish still reads its configuration for it and a bash
+built to read `~/.bashrc` for an ssh command (Debian's) reads it -
+non-interactively - first; a Windows server gets its shell as before).
+*Colours as in my shell* sends `TERM=xterm-256color` in the pty request
+and `COLORTERM=truecolor` as an `env` request - as `ssh` does where its
+`SendEnv` lists `COLORTERM`; the server logs it where it logs env requests.
+Nothing typed is stored by axross itself.
 
 ## The update check at start
 

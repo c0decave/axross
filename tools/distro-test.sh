@@ -231,8 +231,10 @@ if [ "$SKIP_TESTS" = 0 ] && [ -f "$TESTS" ]; then
     step "tests: $(wc -l < "$LIST") files of $SRC/tests, offscreen, $WORKERS workers, as $TEST_USER"
     TEST_SRC="$(tester_copy "$SRC")" || fail "the sources could not be copied for $TEST_USER"
     cd "$TEST_SRC"
+    # (COLUMNS: pytest fits each "FAILED test - why" line to the terminal and drops the why when a
+    # test's name is long - on an 80-column CI log the failures read without their reason)
     # shellcheck disable=SC2046
-    as_tester env QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 \
+    as_tester env QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 COLUMNS=300 \
         PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring \
         $PY -m pytest -q -p no:cacheprovider -n "$WORKERS" --timeout 300 -rfE \
         $(cat "$LIST") || fail "tests failed on $PRETTY_NAME"
@@ -249,7 +251,7 @@ if [ "$SKIP_TESTS" = 0 ] && [ -f "$TESTS" ]; then
             [ -f "tests/$name.py" ] && MD_TESTS="$MD_TESTS tests/$name.py"
         done
         # shellcheck disable=SC2086
-        as_tester env QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 \
+        as_tester env QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 COLUMNS=300 \
             $PY -m pytest -q -p no:cacheprovider -n "$WORKERS" --timeout 300 -rfE $MD_TESTS \
             || fail "axross-markdown tests failed on $PRETTY_NAME"
     fi

@@ -548,7 +548,11 @@ def test_edge_a_cut_download_leaves_nothing(fake, binary):
 
 def test_edge_cancel_during_the_download_cleans_up(fake, binary):
     cancel = threading.Event()
-    fake.on_chunk = lambda sent: cancel.set() if sent > 100000 else None
+    # Set after the first of the binary's two chunks, before the server writes the second: the
+    # reader sees it after that chunk at the latest. Set after the last one (sent > 100000), it
+    # raced the reader's end of the download - on Debian's runner the download won (distro-native
+    # run 47069218656: DID NOT RAISE Cancelled).
+    fake.on_chunk = lambda sent: cancel.set() if sent == 65536 else None
     release = SU.check(opener=opener_for(fake)).release
     with pytest.raises(SU.Cancelled):
         SU.update(release, frozen_install(binary), opener=opener_for(fake), cancel=cancel)

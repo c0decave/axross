@@ -45,6 +45,13 @@ def test_sad_an_index_out_of_range_raises(store, index):
 
 
 def test_sad_a_bookmark_not_saved_raises(store, monkeypatch):
+    # The scripting call raises - what is tested here. A main window an earlier test of this
+    # process left alive (one created before conftest's per-test snapshot of the listeners: a
+    # setUpClass) would also say "Not saved" and leave its box up in this test (distro-native
+    # run 47080323813, Debian 13 full); the full disk is this test's alone.
+    from core import json_store
+
+    monkeypatch.setattr(json_store, "_SAVE_FAILURE_LISTENERS", [])
     scripting.add_bookmark("a", "/a")
 
     def full(self, bf):

@@ -242,6 +242,19 @@ def _background_tasks_dropped():
 
 
 @pytest.fixture(autouse=True)
+def _markdown_update_checks_stopped():
+    """The Markdown reader's update controller (ui.markdown_update_ui.controller(), one a process) stopped
+    after a test that started it (ui.markdown_app.build: a first check 5 s later, then hourly): its check ran
+    in a later test, with the environment the test had set back - where the network reaches GitHub (the
+    distro-native CI) it found the newer release and left "axross-markdown 0.17.5 is available (this is
+    0.15.186)" up in a test of its own (run 47069218656)."""
+    yield
+    from tests.markdown_update_guard import stop_markdown_update_checks
+
+    stop_markdown_update_checks()
+
+
+@pytest.fixture(autouse=True)
 def _save_failure_listeners_reset():
     """The save-failure listeners (core.json_store) back to what they were before the test: every
     MainWindow registers its "Not saved" box there for good (one window a process in the program), so

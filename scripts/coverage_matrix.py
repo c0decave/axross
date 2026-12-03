@@ -1133,6 +1133,7 @@ FEATURES: tuple[Feature, ...] = (
             "ui/terminal_pane.py",
             "core/vt_screen.py",
             "core/shell_history.py",
+            "core/shell_start.py",
             "ui/shell_history_menu.py",
             "core/terminal_here.py",
             "core/exec_util.py",

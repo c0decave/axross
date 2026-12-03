@@ -108,7 +108,8 @@ def test_happy_the_shell_starts_in_a_conpty_in_the_folder(windows, tmp_path):
     assert session.is_active
     assert spawned["argv"] == [r"C:\Windows\system32\cmd.exe"]
     assert spawned["cwd"] == str(tmp_path)
-    assert spawned["env"]["TERM"] == "xterm"
+    # (colours as in the shell, the default: core.shell_start)
+    assert spawned["env"]["TERM"] == "xterm-256color"
     session.close()
 
 

@@ -70,8 +70,8 @@ REPOSITORY = "c0decave/axross-android-companion"
 #: The companion release this axross installs, and its APK's SHA-256 (the
 #: release's SHA256SUMS). A new companion release is taken by changing
 #: these with an axross release.
-COMPANION_VERSION = "0.2.0"
-COMPANION_APK_SHA256 = "37f2b3c3f44d72d987f307e29465ec3ea1e5f2191e0ef6461212b9417cd992f9"
+COMPANION_VERSION = "0.2.1"
+COMPANION_APK_SHA256 = "d66ccee8439594c6f1ec503477e4c537f3869d1104ef8c3bc04b8f55d8bd40f0"
 #: Earlier pinned companion APKs that this axross still speaks to (their
 #: SHA-256): a phone updated later is not refused meanwhile. Only exact
 #: APKs count - never "signed with the right key": the certificate in an
@@ -82,6 +82,7 @@ PREVIOUS_APK_SHA256 = frozenset({
     "19469d969201beece1a0611c6bd9596fa9ac1eb631019d6de7b41c2f498fa582",   # 0.1.1
     "4f71cf5d99f28029d3097103f6ad6494d2864764752518fee98999e09416c03d",   # 0.1.2
     "e8c52d166c996033ddad355e4a9ff7f029a6a4a8fb3ac1cc862f614815177812",   # 0.1.3
+    "37f2b3c3f44d72d987f307e29465ec3ea1e5f2191e0ef6461212b9417cd992f9",   # 0.2.0
 })
 #: By its tag: GitHub's releases/latest never answers a pre-release, and a
 #: newer release must not change what this axross installs.

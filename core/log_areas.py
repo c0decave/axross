@@ -196,7 +196,7 @@ AREAS: tuple[Area, ...] = (
         *_ui("production_gate"),
     )),
     Area("terminal", "Terminal / Remote Commands", (
-        *_core("terminal_here", "vt_screen", "shell_history"),
+        *_core("terminal_here", "vt_screen", "shell_history", "shell_start"),
         *_ui("terminal_pane", "terminal_widget", "shell_history_menu"),
         *_models("exec_result", "interactive_shell"),
     )),

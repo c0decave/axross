@@ -2170,12 +2170,14 @@ nuevo. La ventana conserva su tamaño.
   con Command en macOS y las teclas de zoom siguen siendo de axross.
 - **Shell history** decide qué guarda la shell de un terminal de sus
   órdenes: *Off* (nada: ningún fichero de historial; flecha arriba y
-  Ctrl+R no recuperan nada), *Session only* (lo predeterminado de las shells remotas: flecha
+  Ctrl+R no recuperan nada), *Session only* (flecha
   arriba, flecha abajo y Ctrl+R funcionan en esta shell y no se escribe
   nada en disco – ni fichero de historial ni historial de `less`, y no se
   muestra el historial de sesiones anteriores) o *Full* (el historial
-  propio de la shell, guardado como siempre; lo predeterminado de las
-  shells locales). Los dos valores predeterminados están en *Edit →
+  propio de la shell, guardado como siempre: flecha arriba y Ctrl+R
+  encuentran también las órdenes de sesiones anteriores; lo predeterminado
+  de las shells locales y remotas, como en cualquier terminal y con
+  `ssh host`). Los dos valores predeterminados están en *Edit →
   Settings… → Terminal* (*Local shells*, *Remote shells*); una elección
   para ambas, en el menú *Shell History* de la flecha del botón
   Open Terminal, de Open Terminal Here y del clic derecho de un
@@ -2187,6 +2189,36 @@ nuevo. La ventana conserva su tamaño.
   shell local recibe la forma para bash, zsh, fish o PowerShell; una
   remota no se conoce y recibe la forma POSIX (bash, zsh, ksh, dash,
   busybox sh). Ver [OPSEC.md](OPSEC.md#shell-history-in-terminals).
+- **Una shell arranca como en cualquier terminal.** Tres interruptores en
+  *Edit → Settings… → Terminal*, todos activos por defecto, valen para
+  las shells que se inician después:
+  - *Start shells like a normal login*: una shell local lee sus ficheros
+    de inicio (bash `~/.bashrc`, zsh `~/.zshrc`, fish `config.fish`; en
+    macOS es una shell de login, como la inicia Terminal.app) y una remota
+    es la shell de login del servidor, como la abre `ssh host`: tus
+    alias, tu prompt y el autocompletado están ahí. Desactivado: ningún
+    fichero de inicio (bash `--noprofile --norc`, zsh `-f`, fish
+    `--no-config`, sh sin `ENV`), y una shell local recibe un entorno
+    limpio (solo quién eres, `PATH`, el idioma y la pantalla).
+  - *Colours as in my shell*: `TERM=xterm-256color` y
+    `COLORTERM=truecolor` (por SSH en la petición de pty y como petición
+    `env`, que el servidor acepta donde su `AcceptEnv` la incluye), y el
+    terminal dibuja los 16, 256 y 24 bits de colores, negrita (los 8
+    colores básicos en claro), cursiva, subrayado, tachado y vídeo
+    inverso con la paleta de GNOME Terminal (Tango): `ls --color`, un
+    prompt de colores, `git diff`, vim, htop y top se ven como en otros
+    sitios. Desactivado: `TERM=xterm` y texto sin colores, como antes de
+    0.15.187.
+  - *Alt+letter goes to the shell*: Alt+B, Alt+F y Alt+. llegan a la
+    shell (una palabra atrás, una adelante, el último argumento).
+    Desactivado: Alt+letra abre los menús de la ventana (Alt+F: File).
+    Alt+Izquierda / Alt+Derecha siguen siendo Atrás y Adelante. (macOS:
+    Option escribe caracteres; no disponible.)
+  Los colores y la tecla Alt cambian también en los terminales abiertos
+  al guardar Settings. Iniciado sin `$SHELL`, un terminal local ejecuta
+  tu shell de login de `/etc/passwd` (ejecutaba `/bin/sh`, que en
+  Debian es dash, sin edición de línea; un usuario que solo está en LDAP
+  o SSSD sigue recibiendo `/bin/sh`).
 - Mientras se arrastra un fichero sobre un pane, la fila donde caerá
   queda enmarcada y una nota junto al cursor nombra la carpeta:
   *Move to …* o, con Ctrl, *Copy to …*. La fila `..` es la carpeta de

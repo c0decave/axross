@@ -82,6 +82,7 @@ def test_happy_the_shell_starts_off_the_gui_thread_with_its_size():
 
     transport = Transport()
     backend = TW.SSHTerminalSession(transport, rows=30, cols=100)
+    backend.colours = True  # (not the settings of whoever runs the test)
     began = time.monotonic()
     backend.start()
     # (it returns at once: run_off_gui held every key and click for the
@@ -91,7 +92,8 @@ def test_happy_the_shell_starts_off_the_gui_thread_with_its_size():
     _started(backend)
     assert [step for step, _t, _kw in transport.log] == ["open", "pty", "shell"]
     assert all(thread != "MainThread" for _s, thread, _kw in transport.log)
-    assert transport.log[1][2] == {"term": "xterm", "width": 100, "height": 30}
+    # (TERM: core.shell_start, "Colours as in my shell" - on unless switched off)
+    assert transport.log[1][2] == {"term": "xterm-256color", "width": 100, "height": 30}
     assert backend.is_active and backend._channel is not None
 
 

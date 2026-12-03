@@ -142,12 +142,33 @@ def test_happy_ctrl_shift_v_pastes_the_clipboard_into_the_shell(app, window):
     ],
 )
 def test_sad_application_and_zoom_keys_stay_with_the_application(app, window, key, mods, seq):
-    """Ctrl+Shift+letter, Alt+letter and the zoom / find keys are not
-    terminal input: their shortcuts still fire and nothing goes out."""
+    """Ctrl+Shift+letter, Alt+letter (with "Alt+letter goes to the shell"
+    switched off) and the zoom / find keys are not terminal input: their
+    shortcuts still fire and nothing goes out."""
     _win, term, fired, sent = window
+    term._alt_meta = False  # (Settings > Terminal: Alt+letter for the menus)
     _press(app, term, key, mods)
     assert fired == [seq]
     assert sent == []
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="Option types characters on macOS")
+@pytest.mark.parametrize(("key", "text", "expected"), [
+    (Qt.Key.Key_F, "f", b"\x1bf"), (Qt.Key.Key_B, "b", b"\x1bb"), (Qt.Key.Key_Period, ".", b"\x1b."),
+])
+def test_happy_alt_letter_reaches_the_shell_by_default(app, window, key, text, expected):
+    """Alt+F, Alt+B, Alt+. are readline's word on, word back and last
+    argument - with "Alt+letter goes to the shell" (the default since
+    0.15.187) they reach the shell as ESC f, ESC b, ESC ., even where the
+    window has a shortcut (Alt+F: the File menu); Alt+Left stays the
+    window's."""
+    _win, term, fired, sent = window
+    term._alt_meta = True
+    term.setFocus()
+    QTest.keyClick(term, key, ALT)
+    _pump(app)
+    assert fired == []
+    assert sent == [expected]
 
 
 def test_sad_an_empty_clipboard_sends_nothing_on_ctrl_shift_v(app, window):
@@ -188,6 +209,7 @@ def test_edge_shortcut_override_claims_terminal_input_only(app):
     from ui.terminal_widget import TerminalEmulator
 
     term = TerminalEmulator()
+    term._alt_meta = False  # (Alt+letter for the window's menus)
     sent: list[bytes] = []
     term.data_ready.connect(sent.append)
     cases = [

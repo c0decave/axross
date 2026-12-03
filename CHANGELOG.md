@@ -4,6 +4,79 @@ What changed in each axross release, for the people who use it. The full
 notes of a release, with every fix, are on its
 [GitHub release page](https://github.com/c0decave/axross/releases).
 
+## 0.15.187 - 2026-12-03
+
+A terminal's shell now behaves as one opened normally - Up, Down and Ctrl+R
+find your history, and its colours are shown - each switchable in Settings;
+Telnet and SCP no longer call a folder you may not open "not there" on a
+server whose shell warns about its locale; and Messages installs companion
+0.2.1. The full notes are
+[RELEASE-NOTES-0.15.187.md](docs/releases/RELEASE-NOTES-0.15.187.md);
+installed binaries update to it.
+
+- **A terminal's shell behaves as one opened normally: Up, Down and
+  Ctrl+R find your history, and the colours are your shell's.** Three
+  switches in *Edit → Settings… → Terminal*, all on by default, and the
+  remote shell history default changed:
+  - **Shell history: remote shells now keep theirs (Full), as `ssh host`
+    does.** 0.15.186 gave a remote shell *Session only*, which drops the
+    history it loaded: Up and Ctrl+R knew none of the commands of earlier
+    logins. *Session only* and *Off* stay to be chosen (Settings,
+    the Shell History menus, a connection's own `shell_history`); on a
+    box you are visiting, choose one of them (docs/OPSEC.md). A remote
+    default saved in Settings ▸ Terminal stays as saved; saving the page
+    now writes only the box that was changed.
+  - **Colours as in my shell.** The terminal ignored every colour
+    sequence and announced `TERM=xterm`: no `ls` colours, and Debian's
+    `~/.bashrc` - which colours its prompt only for `*-256color` - gave a
+    plain prompt. Now `TERM=xterm-256color` and `COLORTERM=truecolor`
+    (on SSH in the pty request and as an `env` request, taken where the
+    server's `AcceptEnv` lists it), and the terminal draws the 16, 256
+    and 24-bit colours, bold, dim, italic, underline, strike-through and
+    reverse video, erased cells in the current background (vim, htop,
+    top, `git diff`), in GNOME Terminal's Tango palette. Off: `TERM=xterm`
+    and plain text, as before.
+  - **Start shells like a normal login.** On: a local shell reads its
+    start files (on macOS it is a login shell, as Terminal.app starts
+    it), a remote one is the server's login shell - as before. Off, new:
+    no start files at all (`bash --noprofile --norc`, `zsh -f`,
+    `fish --no-config`, sh without `ENV`), and a local shell gets a clean
+    environment.
+  - **Alt+letter goes to the shell.** Alt+B / Alt+F / Alt+. are the
+    shell's word back, word on and last argument; Alt+F opened the File
+    menu instead. Off: Alt+letter opens the menus as before. Alt+Left /
+    Alt+Right stay Back and Forward; not on macOS, where Option types
+    characters.
+  - A local terminal started without `$SHELL` (from a service, a
+    container, some launchers) ran `/bin/sh` - dash on Debian, which has
+    no line editing, so Up and Ctrl+R did nothing. It runs your login
+    shell from `/etc/passwd` now (a user only in a directory service -
+    LDAP, SSSD - still gets `/bin/sh`: no lookup that could wait).
+  - The colours and the Alt key change in the open terminals when
+    Settings is saved; the other switches apply to the shells started
+    from then on. Drawing the colours keeps the window free: a flood of
+    20 000 coloured lines takes about a quarter of a second of CPU, drawn
+    at most 60 times a second.
+- **Telnet and SCP: a folder you may not open is no longer "not there"
+  on a server whose shell warns about its locale.** bash on a host without
+  the session's locale (Fedora) prints "cannot change locale (...): No such
+  file or directory" before the real answer, and that was read as "the
+  file does not exist" - the go-ahead a no-overwrite copy takes. Such a
+  warning is not read any more; the refusal stays a refusal.
+- **A host's output cannot hold the window up through the new colours.**
+  Leaving the alternate screen (vim, less) redrew the whole coloured
+  scrollback at once - up to half a second each time, and a host could
+  ask for it every frame; now the newest lines get their colours at once
+  and older ones when you scroll to them. Output that erases or scrolls
+  the whole screen over and over is taken in small pieces between the
+  window's other work, and a colour number past 255 is ignored, as in
+  xterm.
+- **Messages installs axross-android-companion 0.2.1** (was 0.1.3; its
+  APK pinned by SHA-256). It speaks the same protocol 2 to axross; what is
+  new in it (the screen, input and messenger switches for
+  axross-android-buddy) is off until the phone's user turns it on in the
+  app. A phone that still has 0.1.1 to 0.2.0 keeps working.
+
 ## 0.15.186 - 2026-12-02
 
 Terminals as panes among the files, a SQLite browser, a phone's SMS, MMS

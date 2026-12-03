@@ -29,6 +29,7 @@ from ui.terminal_widget import (
     SSHTerminalSession,
     TerminalEmulator,
     drain_output,
+    feed_left,
 )
 
 if TYPE_CHECKING:
@@ -785,6 +786,7 @@ class TerminalPaneWidget(QWidget):
         if not self._session:
             return
         if not self._session.is_active:
+            feed_left(self._session, lambda data: self._terminal.feed_bytes(data, render=False))
             self._session.close()
             self._session = None
             self._read_timer.stop()

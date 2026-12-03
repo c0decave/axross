@@ -52,6 +52,10 @@ Jedes [Release](https://github.com/c0decave/axross/releases/latest) enthält Pro
 | `axross-full-macos-arm64`, `axross-slim-macos-arm64` (auch als `.dmg`) | macOS auf Apple Silicon ([erster Start](docs/PACKAGING.md#macos-binary-the-first-start)) |
 | `axross-full-windows-x64.exe`, `axross-slim-windows-x64.exe` | Windows 10 / 11 |
 | `pip install "axross[all]"` | jedes System mit Python 3.11+ ([Extras pro Protokoll](INSTALL.md)) |
+| `sudo apt install axross` ([erst die Paketquelle eintragen](https://github.com/c0decave/axross-packaging#install-users)) | Debian 12 / 13, Ubuntu 24.04 |
+| `sudo dnf install axross` ([erst die Paketquelle eintragen](https://github.com/c0decave/axross-packaging#install-users)) | Fedora 44 / 45 |
+| `brew tap c0decave/axross && brew install axross` | macOS und Linux mit [Homebrew](https://github.com/c0decave/homebrew-axross) |
+| `pip install axross-headless-mcp` oder `ghcr.io/c0decave/axross-headless-mcp` | nur der MCP-Server, ohne Oberfläche und Qt ([MCP](docs/MCP_de.md)) |
 
 Das Build `full` hat alles, `slim` lässt Cloud-SDKs, Windows-Protokolle, Matrix/XMPP, Sprache und Analyse weg, `base` holt den Rest als Packs nach: **[Welches axross?](docs/README-extended_de.md#welches-axross)**. Jede Datei steht in `SHA256SUMS`, signiert mit dem axross-Release-Key (`SHA256SUMS.sig`, Ed25519), und die Binaries aktualisieren sich selbst.
 

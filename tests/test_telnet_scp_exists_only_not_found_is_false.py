@@ -83,6 +83,19 @@ def test_sad_a_folder_it_may_not_search_is_an_oserror_not_absent(cls, tree):
         s.is_dir(str(tree / "sub" / "hidden.txt"))
 
 
+def test_sad_a_shell_s_locale_warning_does_not_make_a_refusal_absent(cls):
+    # Fedora's sh is bash: in a locale the host lacks it warns, with the words the classifier
+    # reads as "not there", before ls says why it cannot (distro-native run 47069218656).
+    warned = ("sh: warning: setlocale: LC_ALL: cannot change locale (de_DE.UTF-8): No such file or directory\n"
+              "ls: cannot access '/srv/sub/hidden.txt': Permission denied\n")
+    s = _session(cls, lambda cmd, timeout=30.0, **_kw: (warned, 1))
+    with pytest.raises(PermissionError):
+        s.exists("/srv/sub/hidden.txt")
+    gone = warned.replace("Permission denied", "No such file or directory")
+    s = _session(cls, lambda cmd, timeout=30.0, **_kw: (gone, 1))
+    assert s.exists("/srv/sub/hidden.txt") is False
+
+
 def test_sad_a_failed_command_is_an_oserror_not_absent(cls):
     s = _session(cls, lambda cmd, timeout=30.0, **_kw: ("sh: 1: Syntax error\n", 2))
     with pytest.raises(OSError):
