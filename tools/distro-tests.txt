@@ -282,6 +282,7 @@ tests/test_markdown_single_tilde_in_link.py
 tests/test_markdown_themes.py
 tests/test_markdown_update.py
 tests/test_markdown_update_checks_stopped.py
+tests/test_markdown_view_cursor_release.py
 tests/test_markdown_viewer.py
 tests/test_markdown_viewer_window.py
 tests/test_metadata_decode_budget.py

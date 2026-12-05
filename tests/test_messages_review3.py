@@ -244,13 +244,14 @@ def test_sad_n3m3_the_window_never_offers_send_again_after_a_clock_jump(answers)
 
 
 def test_happy_n3m3_against_the_pinned_companion_a_lost_send_is_not_sent_by_its_proof(answers):
-    """The pinned companion (0.1.3, revision 2) gives the clock-free proof:
+    """The pinned companion (revision 2 since 0.1.3; 0.3.0 is revision 5)
+    gives the clock-free proof:
     a send the phone never got is "not sent" after two not_founds, Send Again
     sends it under its own id, once - and no update is offered."""
     phone = make_phone()
     window = open_window(phone)
     assert window.transport.client.hello.app_version == MC.COMPANION_VERSION
-    assert window.transport.client.hello.revision == 2
+    assert window.transport.client.hello.revision >= 2
     assert "older" not in window.banner.text.text()
     select(window, ADA)
     phone.lose_before_doing.add("sms.send")

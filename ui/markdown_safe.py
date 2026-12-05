@@ -224,12 +224,14 @@ def _unmark(document: QTextDocument, since: int = 0) -> None:
         return
     cursor = QTextCursor(document)
     cursor.beginEditBlock()
-    for position, added in reversed(marks):
-        cursor.setPosition(position)
-        cursor.setPosition(position + (2 if added else 1), QTextCursor.MoveMode.KeepAnchor)
-        cursor.removeSelectedText()
-    _unmark_targets(document, cursor, since)
-    cursor.endEditBlock()
+    try:  # (closed however it ends: an edit block left open finished no change again)
+        for position, added in reversed(marks):
+            cursor.setPosition(position)
+            cursor.setPosition(position + (2 if added else 1), QTextCursor.MoveMode.KeepAnchor)
+            cursor.removeSelectedText()
+        _unmark_targets(document, cursor, since)
+    finally:
+        cursor.endEditBlock()
 
 
 def _unmark_targets(document: QTextDocument, cursor: QTextCursor, since: int = 0) -> None:

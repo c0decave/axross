@@ -604,7 +604,9 @@ class UpdatesPage(_FormPage):
         super().__init__(window, parent)
         self.check_box = QCheckBox(tr("Check for updates at start"))
         self.check_box.setToolTip(tr(
-            "One request to api.github.com, in the background, after the window is shown"))
+            "One request to api.github.com, in the background, after the window is shown – and, "
+            "at most once a day, one for the phone companion app's releases when a phone "
+            "connects in Messages"))
         self.check_box.setChecked(SU.check_at_start())
         self.auto_box = QCheckBox(tr("Download updates automatically"))
         self.auto_box.setToolTip(tr(

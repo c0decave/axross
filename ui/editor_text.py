@@ -572,8 +572,10 @@ class BigTextEditor(CodeEditor):
             text = self._unfolded(text, cursor.selectionStart(), cursor.selectionEnd())
         here = self.textCursor().block() == block
         cursor.beginEditBlock()
-        cursor.insertText(FOLD, self._fold_format(text))
-        cursor.endEditBlock()
+        try:  # (closed however it ends: an edit block left open finished no change again)
+            cursor.insertText(FOLD, self._fold_format(text))
+        finally:
+            cursor.endEditBlock()
         if here:
             self.setTextCursor(cursor)
         self.folds_changed.emit()
@@ -654,8 +656,10 @@ class BigTextEditor(CodeEditor):
             cursor.setPosition(cut)
             cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
             cursor.beginEditBlock()
-            cursor.removeSelectedText()
-            cursor.endEditBlock()
+            try:  # (closed however it ends: an edit block left open finished no change again)
+                cursor.removeSelectedText()
+            finally:
+                cursor.endEditBlock()
             pace.end(end - cut)
             end = cut
             yield None
@@ -666,11 +670,13 @@ class BigTextEditor(CodeEditor):
         for kind, start, end in pieces(text, self.fold_limit, pace):
             pace.begin()
             cursor.beginEditBlock()
-            if kind == "fold":
-                cursor.insertText(FOLD, self._fold_format(text[start:end]))
-            else:
-                cursor.insertText(text[start:end], _PLAIN)
-            cursor.endEditBlock()
+            try:  # (closed however it ends: an edit block left open finished no change again)
+                if kind == "fold":
+                    cursor.insertText(FOLD, self._fold_format(text[start:end]))
+                else:
+                    cursor.insertText(text[start:end], _PLAIN)
+            finally:
+                cursor.endEditBlock()
             if kind == "text":
                 pace.end(end - start)
             yield None
@@ -719,13 +725,15 @@ class BigTextEditor(CodeEditor):
         while index >= 0:
             began = time.thread_time()
             cursor.beginEditBlock()
-            while index >= 0 and time.thread_time() - began < TURN_SECONDS / 2:
-                start, end, text = edits[index]
-                cursor.setPosition(start)
-                cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
-                cursor.insertText(text, _PLAIN)
-                index -= 1
-            cursor.endEditBlock()
+            try:  # (closed however it ends: an edit block left open finished no change again)
+                while index >= 0 and time.thread_time() - began < TURN_SECONDS / 2:
+                    start, end, text = edits[index]
+                    cursor.setPosition(start)
+                    cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+                    cursor.insertText(text, _PLAIN)
+                    index -= 1
+            finally:
+                cursor.endEditBlock()
             yield None
         self._group(before)
 

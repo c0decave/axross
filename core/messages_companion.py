@@ -27,8 +27,16 @@ Where the APK comes from (:func:`find_apk`):
   is kept in a private cache folder (0700) and checked again before each
   use.
 
-This is the only network use of the Messages feature, and only when the
-user asks for the install; messages and contacts never leave the computer.
+A newer companion release than the pinned one is fetched and checked by
+core.messages_companion_update (its signed SHA256SUMS, the release key in
+:data:`COMPANION_RELEASE_KEYS`, the APK certificate in
+:data:`COMPANION_APK_CERT_SHA256`); its APK's SHA-256 counts as the
+companion beside the pins (:func:`trusted_digests`).
+
+These are the only network uses of the Messages feature: the install when
+the user asks for it, and the companion update check (asked by the user, or
+at most once a day where the self-update's check at start may run);
+messages and contacts never leave the computer.
 Android itself checks the APK's signature, and an update must be signed by
 the same key as the installed app.
 """
@@ -70,8 +78,8 @@ REPOSITORY = "c0decave/axross-android-companion"
 #: The companion release this axross installs, and its APK's SHA-256 (the
 #: release's SHA256SUMS). A new companion release is taken by changing
 #: these with an axross release.
-COMPANION_VERSION = "0.2.1"
-COMPANION_APK_SHA256 = "d66ccee8439594c6f1ec503477e4c537f3869d1104ef8c3bc04b8f55d8bd40f0"
+COMPANION_VERSION = "0.3.0"
+COMPANION_APK_SHA256 = "4c045e0b84cd19efa99c5774bac26ad33abd76992affb894cca6b5891d092a96"
 #: Earlier pinned companion APKs that this axross still speaks to (their
 #: SHA-256): a phone updated later is not refused meanwhile. Only exact
 #: APKs count - never "signed with the right key": the certificate in an
@@ -83,7 +91,26 @@ PREVIOUS_APK_SHA256 = frozenset({
     "4f71cf5d99f28029d3097103f6ad6494d2864764752518fee98999e09416c03d",   # 0.1.2
     "e8c52d166c996033ddad355e4a9ff7f029a6a4a8fb3ac1cc862f614815177812",   # 0.1.3
     "37f2b3c3f44d72d987f307e29465ec3ea1e5f2191e0ef6461212b9417cd992f9",   # 0.2.0
+    "d66ccee8439594c6f1ec503477e4c537f3869d1104ef8c3bc04b8f55d8bd40f0",   # 0.2.1
 })
+#: The companion release key(s): companion updates from GitHub
+#: (core.messages_companion_update) trust a newer companion release only
+#: when its SHA256SUMS.sig - the raw 64-byte Ed25519 signature of
+#: SHA256SUMS - verifies with one of these keys: the raw 32-byte public key
+#: in base64, one string per key (more than one only while a key is
+#: rotated). The same keys are in the companion repository's
+#: security/release-keys.txt (``python3 scripts/sign_release.py pubkey
+#: --key <the companion release key>`` prints the line). Empty: no update
+#: is checked or offered (the pins still install), and
+#: scripts/assemble_release.py --require-all refuses to assemble a release.
+COMPANION_RELEASE_KEYS: tuple[str, ...] = (
+    "jfmDbzqo13iUeawcYcjjApMkEsEdRgEWpuVbPldNyJw=",   # companion-release-signing (2026-12-05)
+)
+#: The SHA-256 of the certificate the companion's APKs are signed with (its
+#: APK Signature Scheme v2 / v3 block, core.apk_signature; ``apksigner
+#: verify --print-certs``). An update is installed only when the release's
+#: APK and the app installed on the phone both carry it.
+COMPANION_APK_CERT_SHA256 = "fa7336c9bd014dc7f9e88f01d28cd7c0b928f9f5f2e2af3edf7d6315187b110d"
 #: By its tag: GitHub's releases/latest never answers a pre-release, and a
 #: newer release must not change what this axross installs.
 RELEASE_URL = f"https://api.github.com/repos/{REPOSITORY}/releases/tags/v{COMPANION_VERSION}"
@@ -235,9 +262,18 @@ def install(session, apk: str, cancel=None, *, where: str = "release") -> dict:
     """``adb install -r`` *apk*, checked first (:func:`check_apk`): an APK of
     the release must be the pinned one (:data:`COMPANION_APK_SHA256`) - the
     file in the cache is checked again here, not only when it was
-    downloaded; *where* ``setting`` is the developer's own APK."""
+    downloaded; *where* ``setting`` is the developer's own APK, ``update``
+    a newer release whose signed SHA256SUMS lists it (checked again from
+    the cache: core.messages_companion_update.verified_digests). Never
+    ``-d``: Android refuses a downgrade."""
     digest = check_apk(apk)
-    if where != "setting" and digest != COMPANION_APK_SHA256:
+    if where == "update":
+        from core import messages_companion_update as CU
+
+        if digest not in CU.verified_digests():
+            raise CompanionInstallError(tr("The companion APK is not one of a verified companion "
+                                           "release; it is not installed."))
+    elif where != "setting" and digest != COMPANION_APK_SHA256:
         raise CompanionInstallError(tr("The companion APK is not the one this axross is pinned "
                                        "to; it is not installed."))
     tools = A.AndroidTools(session, cancelled=cancel)
@@ -263,8 +299,13 @@ def debug_allowed() -> bool:
 
 def trusted_digests() -> frozenset:
     """The APK digests that count as the companion: the pinned release's,
-    the earlier pinned ones, and the developer's own APK (the setting)."""
+    the earlier pinned ones, the newer releases verified by their signed
+    SHA256SUMS (core.messages_companion_update: re-verified from the cache
+    on every call) and the developer's own APK (the setting)."""
     out = {COMPANION_APK_SHA256, *PREVIOUS_APK_SHA256}
+    from core import messages_companion_update as CU
+
+    out |= CU.verified_digests()
     local = local_apk()
     if local:
         try:
@@ -525,7 +566,8 @@ def older_than_pin(state: CompanionState) -> bool:
                 and have < version(COMPANION_VERSION))
 
 
-__all__ = ["APK_SETTING", "COMPANION_APK_SHA256", "CompanionNotTrusted", "DEBUG_SETTING",
+__all__ = ["APK_SETTING", "COMPANION_APK_CERT_SHA256", "COMPANION_APK_SHA256",
+           "COMPANION_RELEASE_KEYS", "CompanionNotTrusted", "DEBUG_SETTING",
            "apk_path", "older_than_pin", "trusted_digests", "PREVIOUS_APK_SHA256", "debug_allowed", "verify", "COMPANION_VERSION", "CompanionInstallError", "CompanionState", "PACKAGE", "PERMISSIONS",
            "Release", "check_apk", "download", "find_apk", "grant", "install", "local_apk",
            "open_app", "open_default_apps", "parse_release", "probe", "set_local_apk",

@@ -388,7 +388,12 @@ class CompanionTransport(Transport):
             have.add("sims")
         if self.session is not None:
             have.add("compose")
-        missing = [p for p, ok in sorted(perms.items()) if not ok]
+        from core import messages_companion as MC
+
+        # (only what axross uses and grants: a permission of a method it
+        # never asks for - companion 0.3.0's READ_CALL_LOG - is no reason
+        # to warn, and Grant Permissions would never grant it)
+        missing = [p for p, ok in sorted(perms.items()) if not ok and p in MC.PERMISSIONS]
         notes = []
         if missing:
             notes.append(tr("Not granted on the phone: {names}").format(names=", ".join(missing)))

@@ -409,6 +409,7 @@ FEATURES: tuple[Feature, ...] = (
         ["core/messages_model.py", "core/messages_transport.py", "core/messages_protocol.py",
          "core/messages_adb.py", "core/messages_companion.py", "core/messages_bluetooth.py",
          "core/messages_settings.py", "core/messages_outbox.py", "core/adb_stream.py",
+         "core/messages_companion_update.py", "core/apk_signature.py",
          "ui/messages_window.py", "ui/messages_views.py", "ui/messages_compose.py"],
         [
             ("tests/test_messages_core.py::test_happy_two_phones_at_once_over_tcp_share_nothing",

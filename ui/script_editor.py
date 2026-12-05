@@ -305,25 +305,29 @@ class CodeEditor(QPlainTextEdit):
     def _indent_selection(self) -> None:
         cursor = self.textCursor()
         cursor.beginEditBlock()
-        for block in self._selected_blocks():
-            edit = QTextCursor(block)
-            edit.insertText(INDENT)
-        cursor.endEditBlock()
+        try:  # (closed however it ends: an edit block left open finished no change again)
+            for block in self._selected_blocks():
+                edit = QTextCursor(block)
+                edit.insertText(INDENT)
+        finally:
+            cursor.endEditBlock()
 
     def _dedent_selection(self) -> None:
         cursor = self.textCursor()
         cursor.beginEditBlock()
-        for block in self._selected_blocks():
-            text = block.text()
-            remove = len(text) - len(text.lstrip(" "))
-            remove = min(remove, len(INDENT))
-            if remove:
-                edit = QTextCursor(block)
-                edit.movePosition(
-                    QTextCursor.MoveOperation.Right, QTextCursor.MoveMode.KeepAnchor, remove
-                )
-                edit.removeSelectedText()
-        cursor.endEditBlock()
+        try:  # (closed however it ends: an edit block left open finished no change again)
+            for block in self._selected_blocks():
+                text = block.text()
+                remove = len(text) - len(text.lstrip(" "))
+                remove = min(remove, len(INDENT))
+                if remove:
+                    edit = QTextCursor(block)
+                    edit.movePosition(
+                        QTextCursor.MoveOperation.Right, QTextCursor.MoveMode.KeepAnchor, remove
+                    )
+                    edit.removeSelectedText()
+        finally:
+            cursor.endEditBlock()
 
     def _newline_with_indent(self) -> None:
         cursor = self.textCursor()

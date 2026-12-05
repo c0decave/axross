@@ -4,6 +4,50 @@ What changed in each axross release, for the people who use it. The full
 notes of a release, with every fix, are on its
 [GitHub release page](https://github.com/c0decave/axross/releases).
 
+## 0.15.188 - 2026-12-05
+
+The Markdown viewer no longer crashes after a jump within a page, a link
+and Back; Messages updates the phone's companion app from the computer -
+only releases signed with the companion release key - and installs
+companion 0.3.0. The full notes are
+[RELEASE-NOTES-0.15.188.md](docs/releases/RELEASE-NOTES-0.15.188.md);
+installed binaries update to it.
+
+- **The Markdown viewer no longer crashes after a jump, a link and Back.**
+  After a jump within a page (a `#heading` link), following a link to
+  another file and going Back could end axross with a segmentation fault
+  or an abort, or leave the page's outline empty, on Debian 13 (PyQt6
+  6.8; found by the distribution packages' CI). The view freed the place
+  the jump held - a text cursor of the page - while Qt was emptying the
+  page for the next one, and Qt kept using it. What the view keeps of a
+  page is now let go of with that page and only between two of Qt's
+  changes, Find's marks are not set while a page is replaced, every edit
+  of a page is closed even when a step of it fails, and a file a link was
+  still being looked at for is no longer opened after Back.
+- **Messages updates the companion app from the computer.** A newer
+  companion release no longer waits for a new axross: *Check for Companion
+  Updates* in the Messages window's menu asks GitHub, and when a phone
+  connects axross asks by itself at most once a day, under the same rules
+  as its own update check (`AXROSS_NO_UPDATE_CHECK`, Settings > Updates,
+  the paranoid mode). A release is taken only when its `SHA256SUMS` is
+  signed with the companion release key built into axross and names that
+  very version, and its APK matches it and is signed with the companion's
+  certificate; the window then offers *Update available: companion X → Y*
+  (never a downgrade), or installs it by itself once nothing runs in the
+  window with *Update the Companion Automatically* (off by default). A
+  phone updated this way is still trusted by Messages; a companion signed
+  with another key is not updated - the window says to reinstall it. The
+  companion itself still has no internet permission.
+- **Messages installs axross-android-companion 0.3.0** (was 0.2.1; its
+  APK pinned by SHA-256, its release signed with the companion release
+  key). It speaks the same protocol 2 to axross; what is new in it - the
+  radio's state, message counts, the chat copy and the call log for
+  axross-android-buddy - axross does not use. 0.3.0 asks for the call log
+  permission for the buddy: axross does not grant it and no longer names
+  it as missing. A phone with 0.2.1 or older is offered the update
+  (*Update available: companion 0.2.1 → 0.3.0*) and keeps working
+  meanwhile.
+
 ## 0.15.187 - 2026-12-03
 
 A terminal's shell now behaves as one opened normally - Up, Down and Ctrl+R

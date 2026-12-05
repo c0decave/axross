@@ -102,7 +102,7 @@ AREAS: tuple[Area, ...] = (
                                             "svn_fs_client")),
     Area("protocols.devices", "Devices (ADB, MTP, Bluetooth)", (
         *_core("adb_client", "adb_server", "adb_device", "adb_stream", "adb_wire", "fastboot",
-               "mtp_client"),
+               "mtp_client", "apk_signature"),
         *_ui("android_device", "android_hub", "android_menu", "android_boot", "adb_device_chooser",
              "adb_pane_switch", "apk_install", "fastboot_panel", "logcat_search"),
         "core.adb_labels"),

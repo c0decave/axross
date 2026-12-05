@@ -172,6 +172,8 @@ class MarkdownViewerDialog(QDialog):
         self.cut = False
         self.loaded_once = False
         self._generation = 0
+        #: how many times another file was shown here (_show): a look begun before (open_file) is dropped
+        self._shows = 0
         #: what is shown: "markdown", or "text" (a text file shown as its text)
         self.shown_as = "markdown"
         #: the places visited before and after this one: (path, scroll, shown_as)
@@ -774,7 +776,10 @@ class MarkdownViewerDialog(QDialog):
         draws each of them in every turn it paints, wherever it is - 1,000 marks held each turn of a page
         0.1 s. Again when the page is scrolled (a mark's place in the text: cheap)."""
         marks = getattr(self, "_marks", None)
-        if not marks:
+        if not marks or self.view.replacing:
+            # (not while the page is emptied - the bar moves then too: setExtraSelections frees the cursors of
+            # the marks set before, and one freed inside Qt's clear() corrupted the heap - see
+            # markdown_view._let_go_later; the new page's marks come with it, _page_anew)
             return
         browser = self.view.browser
         if marks[0].cursor.document() is not browser.document():  # (another page's: a zoom's new document)
@@ -965,6 +970,7 @@ class MarkdownViewerDialog(QDialog):
         return paths.normcase(paths.normpath(path)) == paths.normcase(paths.normpath(other))
 
     def _show(self, path: str, shown_as: str, anchor: str = "", scroll: int | None = None) -> None:
+        self._shows += 1
         self.path, self.shown_as = path, shown_as
         self.view.source = MV.ImageSource(self.backend, path)
         self.edit_button.setEnabled(bool(path))
@@ -1013,6 +1019,7 @@ class MarkdownViewerDialog(QDialog):
         backend, local, paths = self.backend, MV._is_local(self.backend), self._paths()
         link_text = getattr(self.view, "last_link_text", "")
         self.view.status.setText(tr("Reading…"))
+        shows = self._shows
 
         def look():
             if backend.is_dir(path):
@@ -1047,8 +1054,8 @@ class MarkdownViewerDialog(QDialog):
             return "text", path, None
 
         def done(result, error):
-            if sip.isdeleted(self):
-                return
+            if sip.isdeleted(self) or shows != self._shows:
+                return  # (the window went to another file meanwhile - Back, a link: not this one's to open)
             # (said once the page is made: set while it was, its end took it away)
             if error is not None:
                 self.view.say(tr("Cannot read {path}: {error}").format(

@@ -320,6 +320,66 @@
       "expect": "ok"
     },
     {
+      "name": "telephony info (revision 5)",
+      "method": "telephony.info",
+      "params": {},
+      "expect": "ok"
+    },
+    {
+      "name": "message stats (revision 5)",
+      "method": "messages.stats",
+      "params": {},
+      "expect": "ok"
+    },
+    {
+      "name": "chats, defaults (revision 5)",
+      "method": "chats.list",
+      "params": {},
+      "expect": "ok"
+    },
+    {
+      "name": "chats, a page before an id",
+      "method": "chats.list",
+      "params": {
+        "limit": 1000,
+        "before": 42
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "chats, limit 1001",
+      "method": "chats.list",
+      "params": {
+        "limit": 1001
+      },
+      "expect": "bad_request",
+      "field": "limit"
+    },
+    {
+      "name": "chats, limit 0",
+      "method": "chats.list",
+      "params": {
+        "limit": 0
+      },
+      "expect": "bad_request",
+      "field": "limit"
+    },
+    {
+      "name": "chats, negative before",
+      "method": "chats.list",
+      "params": {
+        "before": -1
+      },
+      "expect": "bad_request",
+      "field": "before"
+    },
+    {
+      "name": "chats, clear",
+      "method": "chats.clear",
+      "params": {},
+      "expect": "ok"
+    },
+    {
       "name": "contacts, defaults",
       "method": "contacts.list",
       "params": {},
@@ -369,6 +429,48 @@
       },
       "expect": "bad_request",
       "field": "limit"
+    },
+    {
+      "name": "calls, defaults",
+      "method": "calls.list",
+      "params": {},
+      "expect": "ok"
+    },
+    {
+      "name": "calls, a page",
+      "method": "calls.list",
+      "params": {
+        "offset": 500,
+        "limit": 500
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "calls, limit 0",
+      "method": "calls.list",
+      "params": {
+        "limit": 0
+      },
+      "expect": "bad_request",
+      "field": "limit"
+    },
+    {
+      "name": "calls, limit 501",
+      "method": "calls.list",
+      "params": {
+        "limit": 501
+      },
+      "expect": "bad_request",
+      "field": "limit"
+    },
+    {
+      "name": "calls, negative offset",
+      "method": "calls.list",
+      "params": {
+        "offset": -1
+      },
+      "expect": "bad_request",
+      "field": "offset"
     },
     {
       "name": "contact photo",
@@ -1874,6 +1976,229 @@
       "method": "contacts.edit",
       "params": {},
       "expect": "unknown_method"
+    },
+    {
+      "name": "screen.prepare",
+      "method": "screen.prepare",
+      "params": {},
+      "expect": "ok"
+    },
+    {
+      "name": "screen.start defaults",
+      "method": "screen.start",
+      "params": {},
+      "expect": "ok"
+    },
+    {
+      "name": "screen.start jpeg, native size",
+      "method": "screen.start",
+      "params": {
+        "codec": "jpeg",
+        "max_size": 0,
+        "max_fps": 10,
+        "quality": 60
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "screen.start unknown codec",
+      "method": "screen.start",
+      "params": {
+        "codec": "vp9"
+      },
+      "expect": "bad_request",
+      "field": "codec"
+    },
+    {
+      "name": "screen.start too small",
+      "method": "screen.start",
+      "params": {
+        "max_size": 100
+      },
+      "expect": "bad_request",
+      "field": "max_size"
+    },
+    {
+      "name": "screen.start fps 0",
+      "method": "screen.start",
+      "params": {
+        "max_fps": 0
+      },
+      "expect": "bad_request",
+      "field": "max_fps"
+    },
+    {
+      "name": "screen.stop",
+      "method": "screen.stop",
+      "params": {},
+      "expect": "ok"
+    },
+    {
+      "name": "screen.keyframe",
+      "method": "screen.keyframe",
+      "params": {},
+      "expect": "ok"
+    },
+    {
+      "name": "input.tap",
+      "method": "input.tap",
+      "params": {
+        "point": [
+          540,
+          1200
+        ]
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "input.tap negative",
+      "method": "input.tap",
+      "params": {
+        "point": [
+          -1,
+          5
+        ]
+      },
+      "expect": "bad_request",
+      "field": "point"
+    },
+    {
+      "name": "input.tap one number",
+      "method": "input.tap",
+      "params": {
+        "point": [
+          5
+        ]
+      },
+      "expect": "bad_request",
+      "field": "point"
+    },
+    {
+      "name": "input.long_press",
+      "method": "input.long_press",
+      "params": {
+        "point": [
+          10,
+          10
+        ],
+        "duration_ms": 800
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "input.long_press too short",
+      "method": "input.long_press",
+      "params": {
+        "point": [
+          10,
+          10
+        ],
+        "duration_ms": 100
+      },
+      "expect": "bad_request",
+      "field": "duration_ms"
+    },
+    {
+      "name": "input.swipe",
+      "method": "input.swipe",
+      "params": {
+        "points": [
+          [
+            100,
+            1800
+          ],
+          [
+            100,
+            600
+          ]
+        ],
+        "duration_ms": 300
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "input.swipe one point",
+      "method": "input.swipe",
+      "params": {
+        "points": [
+          [
+            100,
+            1800
+          ]
+        ]
+      },
+      "expect": "bad_request",
+      "field": "points"
+    },
+    {
+      "name": "input.global",
+      "method": "input.global",
+      "params": {
+        "action": "back"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "input.global unknown",
+      "method": "input.global",
+      "params": {
+        "action": "reboot"
+      },
+      "expect": "bad_request",
+      "field": "action"
+    },
+    {
+      "name": "input.text",
+      "method": "input.text",
+      "params": {
+        "text": "Hallo \ud83d\udc4b",
+        "mode": "append"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "input.text NUL",
+      "method": "input.text",
+      "params": {
+        "text": "a\u0000b"
+      },
+      "expect": "bad_request",
+      "field": "text"
+    },
+    {
+      "name": "input.text empty",
+      "method": "input.text",
+      "params": {
+        "text": ""
+      },
+      "expect": "bad_request",
+      "field": "text"
+    },
+    {
+      "name": "clipboard.set",
+      "method": "clipboard.set",
+      "params": {
+        "text": "copied on the computer"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "clipboard.set empty",
+      "method": "clipboard.set",
+      "params": {
+        "text": ""
+      },
+      "expect": "bad_request",
+      "field": "text"
+    },
+    {
+      "name": "clipboard.set NUL",
+      "method": "clipboard.set",
+      "params": {
+        "text": "a\u0000"
+      },
+      "expect": "bad_request",
+      "field": "text"
     }
   ]
 }

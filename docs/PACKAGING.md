@@ -704,7 +704,7 @@ it).
 
 ```bash
 export GH_HOST=github.com   # gh must talk to github.com, whatever its default host is
-VERSION=0.15.187
+VERSION=0.15.188
 ```
 
 1. **maintainer** - prepare the commit. `axross/_version.py` says
@@ -894,7 +894,7 @@ VERSION=0.15.187
 
 8. **maintainer** - assemble, sign and check the release, with the
    **field key**: a key of `FIELD_KEYS` in `scripts/sign_release.py`, the
-   key the binaries in use pin (for 0.15.187 that is still the first key,
+   key the binaries in use pin (for 0.15.188 that is still the first key,
    `rJX0yymA5/...`; see "Key rotation" below):
 
    ```bash
@@ -950,7 +950,12 @@ VERSION=0.15.187
    must be the tag's build: a `BUILD-INFO.md` naming another commit
    ("From commit ...") than this repository's tag `v$VERSION` is refused
    (the `linux` job also builds `ci/` branches and runs by hand); without
-   the tag, or without that line, the check is named as missing. A
+   the tag, or without that line, the check is named as missing. The
+   companion release key (`COMPANION_RELEASE_KEYS` in
+   `core/messages_companion.py`, the key companion updates from GitHub are
+   checked with) is named as missing too while it is the empty
+   placeholder or no Ed25519 key, so `--require-all` (and `--check ...
+   --require-all`) refuses until it is pinned. A
    re-issue of the pack manifest under the same version adds
    `--packs-issue N` (see below).
 

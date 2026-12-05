@@ -1944,7 +1944,7 @@ choosing another one opens that phone's window.
 - **Nothing leaves the computer.** Messages and contacts are never logged
   (log area *Messages*, which logs only counts and error codes) and never
   sent anywhere; the only network use is downloading the companion APK
-  when you ask for it.
+  when you ask for it, and looking for a newer companion (below).
 
 **Over USB (ADB): the companion app.** Android lets a computer read SMS
 over ADB only on some builds and never send one. *axross-android-companion*
@@ -1985,6 +1985,29 @@ shows what the companion needs:
   companion's start activity, which only the shell may open), shows
   "axross is connected" on the phone and stops five minutes after the last
   window closed.
+
+**Companion updates from the computer.** The companion has no internet
+permission; axross looks for a newer companion release on GitHub for it.
+**Messages ▸ Check for Companion Updates** asks at once; when a phone
+connects, axross asks by itself at most once a day, and only where its own
+update check at start may run (not with `AXROSS_NO_UPDATE_CHECK=1`, Settings
+▸ Updates' check switched off, a distribution package or the paranoid
+security mode). A release is taken only when its `SHA256SUMS.sig` verifies
+with the companion release key built into axross, its `SHA256SUMS` names
+exactly the release's version (`# axross-android-companion X.Y.Z`) and the
+APK, the APK has that SHA-256 (and GitHub's digest) and is signed with the
+companion's certificate. It is kept in axross's private cache and checked
+again every time it is used; from then on a phone running it is the
+companion for Messages too. The window then says **Update available:
+companion X → Y** with **Update Companion…** (`pm install -r`, never a
+downgrade, never the same version). An installed companion signed with
+another key cannot be updated: the window says to uninstall it on the
+phone and install the companion again - axross never uninstalls by itself.
+With **Messages ▸ Update the Companion Automatically** (setting
+`messages_companion_auto_update`, off by default) a verified newer
+companion is installed by itself when the phone connects - only once
+nothing runs in the window (no send under way, nothing typed, no request
+pending), and the window says so afterwards.
 
 Mark read and delete need the companion as the phone's default SMS app
 (Android's rule; only a tap on the phone makes it so). When you ask for

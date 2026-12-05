@@ -4,6 +4,13 @@ What changed in each release of axross-headless-mcp. The code is axross's MCP
 server (https://github.com/c0decave/axross), written out by axross's
 `scripts/export_standalone.py mcp`; its version is axross's.
 
+## 0.15.188 - 2026-12-05
+
+The MCP server's part of axross 0.15.188: no change of its tools; the
+version follows axross's (0.15.188 fixes axross's Markdown viewer and adds
+companion updates to its Messages window, neither of which the MCP server
+carries).
+
 ## 0.15.187 - 2026-12-03
 
 The MCP server's part of axross 0.15.187: on Telnet and SCP profiles, a

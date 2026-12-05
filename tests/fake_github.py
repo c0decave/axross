@@ -4,6 +4,8 @@ One ``http.server`` on loopback answers for every host and tells them apart
 by the ``Host`` header, the way the real chain looks (measured 2026-10-25):
 
 * ``api.github.com``  ``/repos/c0decave/axross/releases/latest`` - the JSON
+  (``/repos/<repo>/releases``, the listing, when :attr:`FakeGitHub.listing`
+  is set: the companion updates of core.messages_companion_update)
 * ``github.com``      ``/c0decave/axross/releases/download/vX/<name>`` -
   302 to the asset host
 * ``release-assets.githubusercontent.com`` - the bytes
@@ -107,6 +109,12 @@ class FakeRelease:
     #: The "# axross-release" line SHA256SUMS starts with (None: this
     #: release's version; "": no such line - an old or replayed SHA256SUMS).
     release_line: str | None = None
+    #: The repository the release belongs to, and the prefix of its version
+    #: line (axross-android-companion's: "# axross-android-companion ").
+    repo: str = REPO
+    line_prefix: str = "# axross-release "
+    #: Lines put into SHA256SUMS after the version line, as they are.
+    extra_lines: list[str] = field(default_factory=list)
 
     @property
     def tag(self) -> str:
@@ -114,7 +122,7 @@ class FakeRelease:
 
     def sums_text(self) -> str:
         named = self.version if self.release_line is None else self.release_line
-        lines = [f"# axross-release {named}"] if named else []
+        lines = ([f"{self.line_prefix}{named}"] if named else []) + list(self.extra_lines)
         for name, data in self.files.items():
             digest = self.sums_override.get(name)
             if digest == "":
@@ -144,7 +152,7 @@ class FakeRelease:
                 "name": name,
                 "size": self.size_override.get(name, len(data)),
                 "browser_download_url":
-                    f"https://{WEB_HOST}/{REPO}/releases/download/{self.tag}/{name}",
+                    f"https://{WEB_HOST}/{self.repo}/releases/download/{self.tag}/{name}",
                 "content_type": "application/octet-stream",
             }
             if digest != "":
@@ -153,7 +161,7 @@ class FakeRelease:
         return {
             "tag_name": self.tag,
             "name": f"axross {self.version}",
-            "html_url": f"https://{WEB_HOST}/{REPO}/releases/tag/{self.tag}",
+            "html_url": f"https://{WEB_HOST}/{self.repo}/releases/tag/{self.tag}",
             "draft": self.draft,
             "prerelease": self.prerelease,
             "body": self.notes,
@@ -176,8 +184,12 @@ class FakeGitHub:
     attributes change how it answers (status, raw body, redirects, ...)."""
 
     def __init__(self, release: FakeRelease | None = None, *,
-                 tls: tuple[str, str] | None = None) -> None:
+                 tls: tuple[str, str] | None = None, repo: str = REPO) -> None:
         self.release = release
+        self.repo = repo
+        #: The answer of ``/repos/<repo>/releases`` (the listing, newest
+        #: first as GitHub sends it); None: that path is not served.
+        self.listing: list[FakeRelease] | None = None
         self.requests: list[tuple[str, str]] = []  # (host, path) in order
         self.api_status = 200
         self.api_headers: dict[str, str] = {}
@@ -214,6 +226,13 @@ class FakeGitHub:
 
     def __exit__(self, *exc):
         self.close()
+
+    def by_tag(self, tag: str) -> FakeRelease | None:
+        """The release of *tag* (the listing's, else ``release``)."""
+        for release in (self.listing or []) + ([self.release] if self.release else []):
+            if release.tag == tag:
+                return release
+        return None
 
     def hosts(self) -> list[str]:
         with self._lock:
@@ -258,7 +277,16 @@ class FakeGitHub:
             def _api(self, path):
                 if fake.api_delay:
                     time.sleep(fake.api_delay)
-                if path != f"/repos/{REPO}/releases/latest":
+                if fake.listing is not None and path == f"/repos/{fake.repo}/releases":
+                    if fake.api_status != 200:
+                        return self._send(fake.api_status,
+                                          b'{"message": "API rate limit exceeded"}',
+                                          fake.api_headers, "application/json")
+                    body = fake.api_body if fake.api_body is not None else \
+                        json.dumps([r.json() for r in fake.listing]).encode()
+                    return self._send(200, body, fake.api_headers,
+                                      "application/json; charset=utf-8")
+                if path != f"/repos/{fake.repo}/releases/latest":
                     return self._send(404, b'{"message": "Not Found"}')
                 if fake.api_status != 200:
                     return self._send(fake.api_status, b'{"message": "API rate limit exceeded"}',
@@ -272,14 +300,18 @@ class FakeGitHub:
                 self._send(200, body, fake.api_headers, "application/json; charset=utf-8")
 
             def _web(self, path):
-                prefix = f"/{REPO}/releases/download/"
-                if not path.startswith(prefix) or fake.release is None:
+                prefix = f"/{fake.repo}/releases/download/"
+                if not path.startswith(prefix):
                     return self._send(404)
                 tag, _, name = path[len(prefix):].partition("/")
-                if tag != fake.release.tag or name not in fake.release.all_files():
+                release = fake.by_tag(tag)
+                if release is None or name not in release.all_files():
                     return self._send(404)
                 if fake.redirect_loop:
                     location = f"https://{WEB_HOST}{path}"
+                elif fake.listing is not None:
+                    location = (f"{fake.redirect_to}/github-production-release-asset/1/{tag}/"
+                                f"{name}?sig=abc&rscd=attachment%3B+filename%3D{name}")
                 else:
                     location = (f"{fake.redirect_to}/github-production-release-asset/1/{name}"
                                 f"?sig=abc&rscd=attachment%3B+filename%3D{name}")
@@ -287,7 +319,11 @@ class FakeGitHub:
 
             def _asset(self, path):
                 name = path.rsplit("/", 1)[-1]
-                files = fake.release.all_files() if fake.release else {}
+                if fake.listing is not None:
+                    release = fake.by_tag(path.rsplit("/", 2)[-2])
+                else:
+                    release = fake.release
+                files = release.all_files() if release else {}
                 if fake.asset_status != 200:
                     return self._send(fake.asset_status)
                 if name not in files:

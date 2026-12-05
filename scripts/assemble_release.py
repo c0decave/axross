@@ -34,6 +34,11 @@ refuses then):
   (default ``DIST/packs``).
 * ``DIST/NATIVE-COMPONENTS.md`` (scripts/native_inventory.py --notes) and
   the version's section of ``CHANGELOG.md`` - for the release notes.
+* The pinned companion release key (``COMPANION_RELEASE_KEYS`` in
+  core/messages_companion.py, an empty PLACEHOLDER until it is filled):
+  while it is empty (or not a key) it is named as missing, and
+  ``--require-all`` - the real release run, and ``--check --require-all`` -
+  refuses (:func:`companion_key_problem`).
 
 Output, ``DIR`` (must not exist or be empty):
 
@@ -1188,6 +1193,25 @@ def _notes_inputs(args, plan: Plan, dist: Path | None) -> tuple[str, str]:
     return section, native
 
 
+def companion_key_problem() -> str:
+    """Why this tree may not be released for the companion updates ("" =
+    it may): core.messages_companion.COMPANION_RELEASE_KEYS, the companion
+    release key(s) the companion updates from GitHub check signatures with,
+    is still the empty PLACEHOLDER, or holds an entry that is no Ed25519
+    public key (32 bytes, base64). ``--require-all`` refuses then."""
+    from core import messages_companion as MC
+
+    keys = tuple(MC.COMPANION_RELEASE_KEYS)
+    where = "core/messages_companion.py COMPANION_RELEASE_KEYS"
+    if not keys:
+        return (f"{where} is empty (the PLACEHOLDER): pin the companion release key first - "
+                "in axross-android-companion, python3 scripts/sign_release.py pubkey --key KEY "
+                "prints the line")
+    if len(SU._public_keys(keys)) != len(keys):
+        return f"{where} holds an entry that is no Ed25519 public key (32 bytes, base64)"
+    return ""
+
+
 def assemble(args) -> int:
     with contextlib.ExitStack() as stack:  # an unpacked axross-linux-dist.zip lives as long
         return _assemble(args, stack)
@@ -1225,6 +1249,9 @@ def _assemble(args, stack: contextlib.ExitStack) -> int:
     if not plan.items:
         raise Refused("nothing to assemble")
     notes_inputs = _notes_inputs(args, plan, dist)
+    companion = companion_key_problem()
+    if companion:
+        plan.missing.append(companion)
     if plan.missing and args.require_all:
         raise Refused("--require-all: missing " + "; ".join(plan.missing))
     out = args.out
@@ -1351,6 +1378,9 @@ def github_release_json(release_id: str) -> str:
 
 
 def check_only(args) -> int:
+    companion = companion_key_problem()
+    if companion and args.require_all:
+        raise Refused(f"--require-all: {companion}")
     folder = args.check
     assets = folder / "assets" if (folder / "assets").is_dir() else folder
     order = None

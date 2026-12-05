@@ -44,7 +44,23 @@ REPLAYED = ("backup", "browse", "restore", "send", "send_duplicate", "subscribe"
             "hello_revision", "send_events_ref", "send_duplicate_across_runs",
             "status_earlier_run", "backup_window", "backup_ack_errors",
             # revision 2 (companion 0.1.3)
-            "status_dropped_clock_jump", "status_dropped_before_session")
+            "status_dropped_clock_jump", "status_dropped_before_session",
+            # revision 5 (companion 0.3.0): a method axross does not ask for,
+            # replayed as any request
+            "telephony")
+#: The methods of revisions 3 to 5 (companion 0.2.0 to 0.3.0) axross never
+#: asks for - the screen stream and input (axross-android-buddy's), the
+#: radio's state, the message counts, the chat copy, the call log: additions
+#: a client of revision 2 ignores (the companion's docs/PROTOCOL.md, section
+#: 10). The fake companion does not model them, so their request checks are
+#: not compared; that axross sends none of them is checked below.
+NOT_ASKED = frozenset({
+    "screen.prepare", "screen.start", "screen.stop", "screen.keyframe",               # revision 3
+    "input.tap", "input.long_press", "input.swipe", "input.global", "input.text",
+    "clipboard.set",
+    "telephony.info", "messages.stats", "chats.list", "chats.clear", "calls.list",    # revision 5
+})
+CHECKED = [c for c in REQUESTS if c["method"] not in NOT_ASKED]
 #: Sessions whose client pipelines its requests (answers come out of order).
 PIPELINED = ("status_not_found", "status_pending")
 
@@ -304,7 +320,24 @@ def test_happy_the_store_is_told_and_a_not_found_is_believed_only_on_proof():
     transport.client.close()
 
 
-@pytest.mark.parametrize("case", REQUESTS, ids=[c["name"] for c in REQUESTS])
+def test_happy_axross_asks_for_no_method_it_does_not_check():
+    """Every method axross's companion client sends is one whose request
+    checks the fake companion answers as the real one; the methods left out
+    (NOT_ASKED) are never sent by axross."""
+    import re
+
+    root = Path(__file__).resolve().parent.parent / "core"
+    sent = set()
+    for path in root.glob("messages_*.py"):
+        sent |= set(re.findall(r'(?:_call|request|_request_now)\(\s*"([a-z_.]+)"',
+                               path.read_text(encoding="utf-8")))
+    assert sent and "threads.list" in sent and "sms.send" in sent
+    assert not sent & NOT_ASKED
+    assert sent <= {c["method"] for c in CHECKED}
+    assert NOT_ASKED <= {c["method"] for c in REQUESTS}   # (the fixtures' own names)
+
+
+@pytest.mark.parametrize("case", CHECKED, ids=[c["name"] for c in CHECKED])
 def test_happy_the_fake_companion_checks_requests_as_the_companion(case):
     from tests.fake_companion import check
 

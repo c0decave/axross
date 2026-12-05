@@ -2157,6 +2157,32 @@ zählt nur mit der Einstellung `messages_companion_debug` auf `true` in
   auf dem Telefon „axross is connected" und endet fünf Minuten nachdem das
   letzte Fenster schloss.
 
+**Updates der Begleit-App vom Computer.** Die Begleit-App hat keine
+Internet-Berechtigung; axross sucht für sie auf GitHub nach einer neueren
+Veröffentlichung. **Nachrichten ▸ Nach Updates der Begleit-App suchen**
+fragt sofort; verbindet sich ein Telefon, fragt axross von selbst höchstens
+einmal am Tag, und nur wo seine eigene Update-Suche beim Start laufen darf
+(nicht mit `AXROSS_NO_UPDATE_CHECK=1`, abgeschalteter Suche in den
+Einstellungen, einem Distributionspaket oder im paranoiden Modus). Eine
+Veröffentlichung wird nur genommen, wenn ihre `SHA256SUMS.sig` mit dem in
+axross eingebauten Veröffentlichungsschlüssel der Begleit-App gültig ist,
+ihre `SHA256SUMS` genau ihre Version nennt
+(`# axross-android-companion X.Y.Z`) und die APK, die APK diese SHA-256
+(und GitHubs Prüfsumme) hat und mit dem Zertifikat der Begleit-App signiert
+ist. Sie liegt im privaten Zwischenspeicher von axross und wird bei jeder
+Verwendung neu geprüft; ein Telefon mit ihr gilt danach auch für
+Nachrichten als Begleit-App. Das Fenster sagt dann **Update verfügbar:
+Begleit-App X → Y** mit **Companion aktualisieren…** (`pm install -r`, nie
+ein Downgrade, nie dieselbe Version). Eine installierte Begleit-App, die mit
+einem anderen Schlüssel signiert ist, lässt sich nicht aktualisieren: Das
+Fenster sagt, sie auf dem Telefon zu deinstallieren und die Begleit-App neu
+zu installieren – axross deinstalliert nie von selbst. Mit **Nachrichten ▸
+Begleit-App automatisch aktualisieren** (Einstellung
+`messages_companion_auto_update`, aus ab Werk) wird eine geprüfte neuere
+Begleit-App von selbst installiert, wenn sich das Telefon verbindet – erst
+wenn im Fenster nichts läuft (kein Senden unterwegs, nichts getippt, keine
+offene Anfrage), und das Fenster sagt es danach.
+
 Als gelesen markieren und Löschen brauchen die Begleit-App als
 Standard-SMS-App des Telefons (Androids Regel; nur ein Tippen am Telefon
 macht sie dazu). Willst du eines davon, sagt es das Fenster und bietet

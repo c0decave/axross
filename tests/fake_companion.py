@@ -37,6 +37,13 @@ store whose id ``hello`` names (``sends.store``); events carry the
 still being checked (:attr:`FakePhone.send_check_delay`) answers
 ``pending``; ``backup.export`` takes a ``window`` and ``backup.ack``.
 Revision 0 is 0.1.1: a restart forgets every send and counts ids from 1.
+Revision 5 (companion 0.3.0, the default - the release axross pins) adds
+what axross ignores: the capabilities of methods it never asks for
+(:data:`REVISION5_CAPABILITIES`), the call log's permission READ_CALL_LOG
+in ``permissions`` - not granted, axross never grants it - MMS with their
+``m_type``, and threads that are not in Android's threads table
+(:meth:`FakePhone.add_orphan`: ``"orphan": true``, read as any thread) or
+whose recipients come from their messages (``"recipients_from"``).
 :meth:`FakePhone.wipe_store` is the app's data cleared.
 
 Steering for the tests: :attr:`FakePhone.delay` (seconds before every
@@ -68,9 +75,13 @@ KIND_JSON, KIND_BLOB = 0x01, 0x02
 PACKAGE = "io.github.c0decave.axross.companion"
 PERMISSIONS = ("READ_SMS", "SEND_SMS", "RECEIVE_SMS", "READ_CONTACTS", "READ_PHONE_STATE",
                "POST_NOTIFICATIONS")
+#: Revision 5's permission that axross neither needs nor grants.
+CALL_LOG = "READ_CALL_LOG"
 CAPABILITIES = ["contacts", "contacts.photo", "threads", "messages", "messages.search",
                 "message.mark_read", "message.delete", "sms.send", "sms.status", "mms.parts",
                 "mms.part_data", "subscribe", "subscriptions", "backup.export", "backup.restore"]
+#: Revision 5's capabilities (companion 0.3.0) of methods axross never asks for.
+REVISION5_CAPABILITIES = ["telephony.info", "messages.stats", "chats", "calls.list"]
 LIMITS = {"max_frame": 16777216, "max_request_json": 4194304, "max_blob_in": 8388608,
           "max_blobs_pending": 33554432, "max_blob_out": 67108864, "max_in_flight": 8,
           "max_recipients": 10, "max_text_chars": 5000, "max_parts": 30, "sends_per_minute": 20,
@@ -190,6 +201,7 @@ class FakePhone:
         self.model = model
         self.serial = serial
         self.permissions = {p: True for p in PERMISSIONS}
+        self.permissions[CALL_LOG] = False   # (revision 5; axross never grants it)
         self.default_sms_app = False
         self.capabilities = list(CAPABILITIES)
         self.subscriptions = [
@@ -240,8 +252,8 @@ class FakePhone:
         self._local = threading.local()
         self._next_id = 1000
         self._send_ids = 0
-        #: protocol 2's revision: 1 (0.1.2) keeps sends across restarts
-        self.revision = 2
+        #: protocol 2's revision: 1 (0.1.2) keeps sends across restarts; 5 is 0.3.0
+        self.revision = 5
         #: the highest send id the store ever dropped (revision 2)
         self.dropped_through = 0
         self.store = secrets.token_hex(16)
@@ -311,8 +323,21 @@ class FakePhone:
                "date_sent": 0, "box": box, "read": True, "seen": True, "subject": None,
                "addresses": [{"address": address, "role": "from" if box == "inbox" else "to"}],
                "text": text, "attachments": attachments, "sub_id": 1, "locked": False}
+        if self.revision >= 5:
+            msg["m_type"] = 132 if box == "inbox" else 128
         self.messages[tid].append(msg)
         return msg
+
+    def add_orphan(self, address: str, text: str, *, recipients_from: bool = True) -> int:
+        """Revision 5: a thread of messages whose thread id names no thread
+        of Android's threads table (an app wrote its own), its recipient
+        taken from its newest message; its id."""
+        tid = self.thread_for(address)
+        self.threads[tid]["orphan"] = True
+        if recipients_from:
+            self.threads[tid]["recipients_from"] = "messages"
+        self.add_sms(address, text)
+        return tid
 
     def add_big_thread(self, address: str, count: int) -> int:
         tid = self.thread_for(address)
@@ -528,7 +553,8 @@ class FakePhone:
                              "model": self.model},
                  "capabilities": self.capabilities + (["sms.refs", "backup.ack"]
                                                       if self.revision else [])
-                 + (["sms.dropped"] if self.revision >= 2 else []),
+                 + (["sms.dropped"] if self.revision >= 2 else [])
+                 + (REVISION5_CAPABILITIES if self.revision >= 5 else []),
                  "limits": LIMITS,
                  "default_sms_app": self.default_sms_app, "permissions": dict(self.permissions),
                  "auth": {"companion_nonce": session.companion_nonce, "proof": mac}}
@@ -627,13 +653,19 @@ class FakePhone:
             unread = sum(1 for m in msgs if not m["read"] and m["box"] == "inbox")
         contact = next((c for c in self.contacts if any(n["number"] == thread["address"]
                                                          for n in c["numbers"])), None)
-        return {"id": tid, "date": newest["date"], "message_count": count, "unread_count": unread,
-                "snippet": newest.get("body") or newest.get("text"), "read": unread == 0,
-                "has_attachment": any(m["kind"] == "mms" for m in self.messages[tid]),
-                "error": False, "archived": False,
-                "recipients": [{"address": thread["address"],
-                                "contact_id": contact["id"] if contact else None,
-                                "name": contact["name"] if contact else None}]}
+        obj = {"id": tid, "date": newest["date"], "message_count": count, "unread_count": unread,
+               "snippet": newest.get("body") or newest.get("text"), "read": unread == 0,
+               "has_attachment": any(m["kind"] == "mms" for m in self.messages[tid]),
+               "error": False, "archived": False,
+               "recipients": [{"address": thread["address"],
+                               "contact_id": contact["id"] if contact else None,
+                               "name": contact["name"] if contact else None}]}
+        if self.revision >= 5:
+            if thread.get("orphan"):
+                obj["orphan"] = True
+            if thread.get("recipients_from"):
+                obj["recipients_from"] = thread["recipients_from"]
+        return obj
 
     def m_threads_list(self, session, params, ok, fail):
         offset, limit = params.get("offset", 0), params.get("limit", 200)

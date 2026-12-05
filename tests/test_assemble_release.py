@@ -204,6 +204,18 @@ def release_tag(monkeypatch):
     return tags
 
 
+@pytest.fixture(autouse=True)
+def companion_key(monkeypatch):
+    """A companion release key of the tests' own (the real tree's is checked
+    by test_happy_the_real_tree_pins_the_companion_release_key;
+    test_sad_require_all_refuses_an_empty_companion_key is the gate)."""
+    from core import messages_companion as MC
+
+    key = public_key_b64(Ed25519PrivateKey.generate())
+    monkeypatch.setattr(MC, "COMPANION_RELEASE_KEYS", (key,))
+    return key
+
+
 @pytest.fixture
 def field_key(tmp_path, monkeypatch):
     """A throwaway key, pinned and in the field (as the old key is today)."""
@@ -1217,3 +1229,46 @@ def test_sad_a_refused_signature_leaves_no_notes_and_no_assets(tmp_path, capsys)
                "--key", other) == 1
     assert not (out / "notes.md").exists() and not (out / "assets").exists()
     assert "not pinned" in capsys.readouterr().err
+
+
+# -- the companion release key (core.messages_companion.COMPANION_RELEASE_KEYS) ----------
+
+
+@pytest.mark.parametrize("keys", [(), ("not a key",), ("AAAA",)])
+def test_sad_require_all_refuses_an_empty_companion_key(tmp_path, monkeypatch, field_key, capsys,
+                                                        keys):
+    """The release gate: while the companion key is the empty PLACEHOLDER (or
+    no key), the real release run refuses before it writes anything; a run
+    without --require-all names it as missing and goes on (CI's dry run)."""
+    from core import messages_companion as MC
+
+    monkeypatch.setattr(MC, "COMPANION_RELEASE_KEYS", keys)
+    _key, key_file = field_key
+    out = tmp_path / "rel"
+    assert run("--version", VERSION, "--dist", make_dist(tmp_path), "--ci", make_ci(tmp_path),
+               "--out", out, "--key", key_file, "--require-all") == 1
+    err = capsys.readouterr().err
+    assert "COMPANION_RELEASE_KEYS" in err
+    assert not (out / "assets").exists()
+    assert run("--version", VERSION, "--dist", make_dist(tmp_path / "2"), "--out",
+               tmp_path / "dry", "--key", key_file) == 0
+    assert "COMPANION_RELEASE_KEYS" in capsys.readouterr().out
+    assert run("--check", tmp_path / "dry", "--version", VERSION, "--require-all") == 1
+    assert "COMPANION_RELEASE_KEYS" in capsys.readouterr().err
+
+
+def test_happy_the_real_tree_pins_the_companion_release_key(monkeypatch):
+    """The pin stays where the gate and the lead look for it, and it is the
+    companion's release key (axross-android-companion's
+    security/release-keys.txt, 2026-12-05): the gate lets the tree pass."""
+    source = (ROOT / "core" / "messages_companion.py").read_text(encoding="utf-8")
+    assert "COMPANION_RELEASE_KEYS: tuple[str, ...] = (" in source
+    assert "sign_release.py pubkey" in source
+    from core import messages_companion as MC
+
+    monkeypatch.undo()   # (the autouse companion_key: the tree's own pin here)
+    assert MC.COMPANION_RELEASE_KEYS == ("jfmDbzqo13iUeawcYcjjApMkEsEdRgEWpuVbPldNyJw=",)
+    assert AR.companion_key_problem() == ""
+
+    assert MC.COMPANION_APK_CERT_SHA256 == \
+        "fa7336c9bd014dc7f9e88f01d28cd7c0b928f9f5f2e2af3edf7d6315187b110d"

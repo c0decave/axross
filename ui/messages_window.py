@@ -117,6 +117,9 @@ INCOMING_MS = 120
 REVERIFY_S = 30.0
 #: New messages taken in one turn at most.
 INCOMING_BATCH = 400
+#: How often an automatic companion update looks whether the window is
+#: idle (ms): it never interrupts a send, a read or what is being typed.
+COMPANION_IDLE_MS = 3000
 NOTIFY_GAP_S = 5.0
 #: The longest side a contact photo is decoded at.
 PHOTO_SIDE = 256
@@ -772,6 +775,13 @@ class MessagesWindow(QDialog):
         self._thumb_asked: set[str] = set()
         self._closing = False
         self._found: list[M.Message] = []
+        #: a verified companion release newer than the phone's
+        #: (core.messages_companion_update.Verified), offered or waiting
+        #: for an idle window (auto mode); what to say after the update; the
+        #: versions an automatic update failed for (not tried again)
+        self.companion_update = None
+        self._companion_notice: tuple[str, str] | None = None
+        self._companion_failed: set[str] = set()
         self.worker = Worker(self)
         self._event = GuiCall(self._on_event)
         self._changed_timer = QTimer(self)
@@ -792,6 +802,10 @@ class MessagesWindow(QDialog):
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(POLL_MS)
         self._poll_timer.timeout.connect(self._poll)
+        self._companion_timer = QTimer(self)
+        self._companion_timer.setSingleShot(True)
+        self._companion_timer.setInterval(COMPANION_IDLE_MS)
+        self._companion_timer.timeout.connect(self._auto_update_tick)
         self._build()
         self.setMinimumSize(560, 420)
         VW.allow_maximize(self)
@@ -859,6 +873,18 @@ class MessagesWindow(QDialog):
         self.menu.addSeparator()
         self.act_install = self.menu.addAction(tr("Install or Update the Companion App…"),
                                                self.install_companion)
+        self.act_companion_check = self.menu.addAction(
+            tr("Check for Companion Updates"), lambda: self.check_companion_update(manual=True))
+        self.act_companion_update = self.menu.addAction(tr("Update the Companion App…"),
+                                                        lambda: self.update_companion())
+        self.act_companion_update.setVisible(False)
+        self.act_companion_auto = self.menu.addAction(tr("Update the Companion Automatically"))
+        self.act_companion_auto.setCheckable(True)
+        self.act_companion_auto.setChecked(MS.companion_auto_update())
+        self.act_companion_auto.setToolTip(tr(
+            "A verified newer companion release is installed by itself when the phone connects, "
+            "once nothing runs in the window"))
+        self.act_companion_auto.toggled.connect(self._companion_auto_toggled)
         self.act_grant = self.menu.addAction(tr("Grant the Companion's Permissions"),
                                              self.grant_permissions)
         self.act_open_app = self.menu.addAction(tr("Open the Companion App on the Phone"),
@@ -1122,6 +1148,10 @@ class MessagesWindow(QDialog):
             action.setVisible(adb)
             action.setEnabled(changes)
         self.act_fallback.setVisible(adb)
+        for action in (self.act_companion_check, self.act_companion_auto):
+            action.setVisible(adb)
+        self.act_companion_update.setVisible(adb and self.companion_update is not None)
+        self.act_companion_update.setEnabled(changes)
         self.compose.setVisible(sending and (self.thread is not None or self.new_message))
         reason = self.transport.read_only_reason if self.transport is not None else ""
         if self.transport is not None and not sending and (self.thread is not None or self.new_message):
@@ -1319,6 +1349,11 @@ class MessagesWindow(QDialog):
         if transport.can("send") or self._sends:
             self._load_outbox(transport)
             QTimer.singleShot(int(ASK_PENDING_S * 1000), self._ask_open_sends)
+        if self._companion_notice:
+            text, kind = self._companion_notice
+            self.banner.show_state(text, kind=kind)
+            self._companion_notice = None
+        self._companion_connected(transport)
         log.info("Messages: connected (%s)", transport.kind)
 
     def _connect_failed(self, exc: BaseException) -> None:
@@ -1435,6 +1470,243 @@ class MessagesWindow(QDialog):
     def _install_failed(self, exc: BaseException) -> None:
         self.banner.show_state(tr("The companion app was not installed: {reason}").format(
             reason=_error_text(exc)), [(tr("Try Again"), self.install_companion)], kind="warn")
+
+    # -- companion updates from GitHub (core.messages_companion_update) --------
+
+    def _companion_state(self):
+        """The companion on the phone as the connection found it (None
+        without one)."""
+        from core import messages_companion as MC
+
+        transport = self.transport
+        state = getattr(transport, "companion_state", None)
+        if state is not None:
+            return state
+        hello = getattr(transport, "hello", None)
+        if hello is not None and getattr(hello, "app_version", ""):
+            return MC.CompanionState(True, version=hello.app_version)
+        return None
+
+    def _companion_connected(self, transport) -> None:
+        """A phone's companion connected: the cache (and, once a day where
+        the update check may run, GitHub) is asked for a newer companion."""
+        self.companion_update = None
+        if transport.kind != "adb" or transport.read_only_reason or self._session() is None or \
+                self._companion_state() is None:
+            self._enable()
+            return
+        self.check_companion_update(manual=False)
+
+    def check_companion_update(self, manual: bool = True) -> None:
+        """*manual* (the menu): GitHub is asked now; else the automatic
+        check - at most once a day, under the rules of the self-update's
+        check at start (core.messages_companion_update.auto_check_allowed).
+        The verified cache is looked at either way. Off the GUI thread."""
+        from core import messages_companion_update as CU
+
+        if manual:
+            allowed, why = True, ""
+        else:
+            allowed, why = CU.auto_check_allowed()
+            if not allowed:
+                log.info("Messages: no automatic companion update check: %s", why)
+        state = self._companion_state()
+        installed = state.version if state is not None else ""
+
+        def work(cancel):
+            message, failed = "", False
+            if allowed:
+                try:
+                    message = CU.check(cancel=cancel, installed=installed).message
+                except CU.CompanionUpdateError as exc:
+                    message, failed = str(exc), True
+            return CU.newest_cached(), message, failed
+
+        self.worker.run(work, lambda result: self._companion_update_known(*result, manual=manual),
+                        key="companion-check", quiet=not manual,
+                        label=tr("Looking for a companion update…"))
+
+    def _companion_update_known(self, release, message: str, failed: bool, *,
+                                manual: bool) -> None:
+        from core import messages_companion as MC
+        from core import messages_companion_update as CU
+
+        if message:
+            log.info("Messages: companion update check: %s", message)
+            try:
+                CU.record_check(message)
+            except (OSError, ValueError) as exc:
+                log.warning("Messages: the companion check was not stored: %s", exc)
+        state = self._companion_state()
+        installed = state.version if state is not None else ""
+        newer = release is not None and state is not None and \
+            CU.is_newer(release.version, installed)
+        self.companion_update = release if newer else None
+        self._enable()
+        if newer:
+            if MS.companion_auto_update() and release.version not in self._companion_failed:
+                log.info("Messages: companion %s waits for an idle window", release.version)
+                self._companion_timer.start(0 if self._companion_idle() else COMPANION_IDLE_MS)
+                return
+            if manual or not self.banner.text.text():
+                self.banner.show_state(
+                    tr("Update available: companion {old} → {new}.").format(
+                        old=installed, new=release.version),
+                    [(tr("Update Companion…"), self.update_companion)], kind="info")
+            return
+        if manual:
+            if failed:
+                self.banner.show_state(tr("The companion update check failed: {reason}").format(
+                    reason=message), [(tr("Try Again"), self.check_companion_update)],
+                    kind="warn")
+            elif state is not None and MC.older_than_pin(state) and self.target is not None \
+                    and not read_only_reason(self.target):
+                # (never "up to date" for a phone older than the companion this axross brings)
+                self.banner.show_state(tr("The companion app on the phone ({old}) is older than the "
+                                          "one this axross brings ({new}).").format(
+                                              old=installed, new=MC.COMPANION_VERSION),
+                                       [(tr("Update Companion…"), self.install_companion)],
+                                       kind="info")
+            elif state is not None and not MC.older_than_pin(state):
+                self.banner.show_state(tr("The companion app {version} is up to date. {detail}")
+                                       .format(version=installed, detail=message).strip(),
+                                       kind="info")
+            else:
+                self.banner.show_state(message, kind="info")
+
+    def _companion_auto_toggled(self, on: bool) -> None:
+        try:
+            MS.set_companion_auto_update(bool(on))
+        except (OSError, ValueError) as exc:
+            log.warning("Messages: the setting was not stored: %s", exc)
+        if on and self.companion_update is not None:
+            self._companion_timer.start()
+
+    def _companion_idle(self) -> bool:
+        """Nothing runs that an update would interrupt: connected, no request
+        of the window under way, no send that has not ended, nothing typed,
+        no dialog open."""
+        if self._closing or self.stage != "connected" or self.transport is None:
+            return False
+        if self.worker.busy or self._inflight or self._queued or self._asking:
+            return False
+        if any(job.open and not job.forgotten for job in self._sends.values()):
+            return False
+        if self.compose.text.toPlainText().strip():
+            return False
+        return QApplication.activeModalWidget() is None
+
+    def _auto_update_tick(self) -> None:
+        """Auto mode: the waiting update starts once the window is idle."""
+        release = self.companion_update
+        if release is None or self._closing or not MS.companion_auto_update() or \
+                release.version in self._companion_failed:
+            return
+        if self.target is None or read_only_reason(self.target):
+            return
+        if not self._companion_idle():
+            self._companion_timer.start(COMPANION_IDLE_MS)
+            return
+        self._start_companion_update(auto=True)
+
+    def update_companion(self) -> None:
+        """Install the verified newer companion (after a question)."""
+        release, state, session = self.companion_update, self._companion_state(), self._session()
+        if release is None or state is None or session is None or \
+                not self._change_allowed(tr("Update Companion")):
+            return
+        question = tr(
+            "Update the companion app on {phone} from {old} to {new}?\n\nThe release's "
+            "SHA256SUMS is signed with the companion release key, the APK is the one it lists and "
+            "is signed with the companion's certificate. The messages stay on the phone; the "
+            "window connects again after the update.").format(
+                phone=self.target.label, old=state.version, new=release.version)
+        if QMessageBox.question(self, tr("Update Companion"), question,
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        self._start_companion_update(auto=False)
+
+    def _start_companion_update(self, *, auto: bool) -> None:
+        """Check first, with the connection still open (the phone's app, its
+        certificate, the versions); only then is it closed and the APK
+        installed."""
+        from core import messages_companion_update as CU
+
+        release, state, session = self.companion_update, self._companion_state(), self._session()
+        if release is None or state is None or session is None or \
+                self.stage == "updating-companion":
+            return
+        self.worker.run(lambda cancel: CU.prepare_update(session, state, release, cancel),
+                        lambda _v: self._companion_prepared(release, state, auto),
+                        lambda exc: self._companion_update_failed(exc, release, auto, False),
+                        key="companion-update", label=tr("Checking the companion update…"))
+
+    def _companion_prepared(self, release, state, auto: bool) -> None:
+        from core import messages_companion_update as CU
+
+        if self._closing or self.companion_update is not release:
+            return
+        if auto and not self._companion_idle():
+            self._companion_timer.start(COMPANION_IDLE_MS)   # (something began meanwhile)
+            return
+        if self.target is None or read_only_reason(self.target):
+            # (the paranoid mode or a production profile came on while it was checked)
+            if not auto:
+                self._change_allowed(tr("Update Companion"))
+            return
+        session = self._session()
+        old, self.transport = self.transport, None
+        if old is not None:
+            old.set_event_sink(None)
+        self.stage = "updating-companion"
+        self._poll_timer.stop()
+        self.banner.show_state(tr("Updating the companion app to {version}…").format(
+            version=release.version))
+        self._enable()
+
+        def work(cancel):
+            if old is not None:
+                old.close()
+            return CU.install_update(session, state, release, cancel)
+
+        self.worker.run(work, lambda result: self._companion_updated(result, state, release, auto),
+                        lambda exc: self._companion_update_failed(exc, release, auto, True),
+                        key="companion-update",
+                        label=tr("Installing the companion app {version}…").format(
+                            version=release.version))
+
+    def _companion_updated(self, result, before, release, auto: bool) -> None:
+        state, refused = result
+        self.companion_update = None
+        text = (tr("The companion app was updated automatically: {old} → {new}.") if auto else
+                tr("The companion app was updated: {old} → {new}.")).format(
+                    old=before.version, new=release.version)
+        self.busy.say(text)
+        if [name for name, why in refused.items() if why]:
+            self._needs_permissions(state, connected=False)
+            return
+        self._companion_notice = (text, "info")
+        self.connect()
+
+    def _companion_update_failed(self, exc: BaseException, release, auto: bool,
+                                 closed: bool) -> None:
+        from core import messages_companion_update as CU
+
+        if auto:
+            self._companion_failed.add(release.version)
+        if isinstance(exc, CU.ReinstallNeeded):
+            text = str(exc)
+        else:
+            text = tr("The companion app was not updated: {reason}").format(
+                reason=_error_text(exc))
+        log.warning("Messages: the companion update to %s failed (%s)", release.version,
+                    type(exc).__name__)
+        if closed and not self._closing:
+            self._companion_notice = (text, "warn")
+            self.connect()
+            return
+        self.banner.show_state(text, kind="warn")
 
     def grant_permissions(self) -> None:
         session = self._session()
@@ -3297,6 +3569,7 @@ class MessagesWindow(QDialog):
         self._changed_timer.stop()
         self._incoming_timer.stop()
         self._notify_timer.stop()
+        self._companion_timer.stop()
         self.worker.cancel_all()
         self._keep_queued()
         if self.outbox is not None:

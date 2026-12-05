@@ -1,0 +1,290 @@
+{
+  "name": "telephony",
+  "description": "Revision 5: telephony.info answers the radio's state per active SIM; no cell identities (no location permission) and no identifier.",
+  "phone": {
+    "token": "5afa13f17c48638a818cf4fd0800db3d4ef51302933a4313d3eac1dbabd6f91f",
+    "hello": {
+      "revision": 2,
+      "app": "axross-android-companion",
+      "app_version": "0.1.3",
+      "app_version_code": 103,
+      "package": "io.github.c0decave.axross.companion",
+      "android": {
+        "sdk_int": 34,
+        "release": "14",
+        "manufacturer": "Google",
+        "model": "sdk_gphone64_x86_64"
+      },
+      "capabilities": [
+        "contacts",
+        "contacts.photo",
+        "threads",
+        "messages",
+        "messages.search",
+        "message.mark_read",
+        "message.delete",
+        "sms.send",
+        "sms.status",
+        "mms.parts",
+        "mms.part_data",
+        "subscribe",
+        "subscriptions",
+        "backup.export",
+        "backup.restore",
+        "sms.refs",
+        "backup.ack",
+        "sms.dropped"
+      ],
+      "limits": {
+        "max_frame": 16777216,
+        "max_request_json": 4194304,
+        "max_blob_in": 8388608,
+        "max_blobs_pending": 33554432,
+        "max_blob_out": 67108864,
+        "max_in_flight": 8,
+        "max_recipients": 10,
+        "max_text_chars": 5000,
+        "max_parts": 30,
+        "sends_per_minute": 20,
+        "sends_per_hour": 100,
+        "max_page": 500
+      },
+      "default_sms_app": false,
+      "permissions": {
+        "READ_SMS": true,
+        "SEND_SMS": true,
+        "RECEIVE_SMS": true,
+        "READ_CONTACTS": true,
+        "READ_PHONE_STATE": true,
+        "POST_NOTIFICATIONS": true
+      },
+      "sends": {
+        "store": "6feebacd6df89e21d7171200838883d5",
+        "keep_ms": 86400000,
+        "next_id": 1,
+        "dropped_through": 0
+      }
+    },
+    "answers": {
+      "telephony.info": [
+        {
+          "result": {
+            "subscriptions": [
+              {
+                "sub_id": 1,
+                "slot_index": 0,
+                "operator_name": "Telekom.de",
+                "operator_numeric": "26201",
+                "sim_state": "ready",
+                "roaming": false,
+                "data_network_type": "lte",
+                "voice_network_type": "lte",
+                "override_network_type": null,
+                "signal": {
+                  "level": 3,
+                  "lte": {
+                    "rsrp": -96,
+                    "rsrq": -11,
+                    "rssnr": 14,
+                    "rssi": -65
+                  },
+                  "nr": {
+                    "ss_rsrp": -92,
+                    "ss_rsrq": -11,
+                    "ss_sinr": 17,
+                    "csi_rsrp": null,
+                    "csi_rsrq": null,
+                    "csi_sinr": null
+                  },
+                  "gsm": null,
+                  "wcdma": null
+                }
+              },
+              {
+                "sub_id": 2,
+                "slot_index": 1,
+                "operator_name": null,
+                "operator_numeric": null,
+                "sim_state": "absent",
+                "roaming": false,
+                "data_network_type": "unknown",
+                "voice_network_type": "unknown",
+                "override_network_type": null,
+                "signal": null
+              }
+            ],
+            "cells": null,
+            "cells_reason": "no_location_permission"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "client": {
+        "id": 1,
+        "method": "hello",
+        "params": {
+          "protocols": [
+            2
+          ],
+          "client": "axross",
+          "client_version": "0.15.186",
+          "client_nonce": "3dcdd07d15067a98edb7285e0077180495eee15a99a75fc773bcdf5f636a61ee",
+          "token_id": "8c1b57b8b3a7a0c67ddece853a774618"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 1,
+        "ok": true,
+        "result": {
+          "protocol": 2,
+          "revision": 2,
+          "app": "axross-android-companion",
+          "app_version": "0.1.3",
+          "app_version_code": 103,
+          "package": "io.github.c0decave.axross.companion",
+          "android": {
+            "sdk_int": 34,
+            "release": "14",
+            "manufacturer": "Google",
+            "model": "sdk_gphone64_x86_64"
+          },
+          "capabilities": [
+            "contacts",
+            "contacts.photo",
+            "threads",
+            "messages",
+            "messages.search",
+            "message.mark_read",
+            "message.delete",
+            "sms.send",
+            "sms.status",
+            "mms.parts",
+            "mms.part_data",
+            "subscribe",
+            "subscriptions",
+            "backup.export",
+            "backup.restore",
+            "sms.refs",
+            "backup.ack",
+            "sms.dropped"
+          ],
+          "limits": {
+            "max_frame": 16777216,
+            "max_request_json": 4194304,
+            "max_blob_in": 8388608,
+            "max_blobs_pending": 33554432,
+            "max_blob_out": 67108864,
+            "max_in_flight": 8,
+            "max_recipients": 10,
+            "max_text_chars": 5000,
+            "max_parts": 30,
+            "sends_per_minute": 20,
+            "sends_per_hour": 100,
+            "max_page": 500
+          },
+          "default_sms_app": false,
+          "permissions": {
+            "READ_SMS": true,
+            "SEND_SMS": true,
+            "RECEIVE_SMS": true,
+            "READ_CONTACTS": true,
+            "READ_PHONE_STATE": true,
+            "POST_NOTIFICATIONS": true
+          },
+          "sends": {
+            "store": "6feebacd6df89e21d7171200838883d5",
+            "keep_ms": 86400000,
+            "next_id": 1,
+            "dropped_through": 0
+          },
+          "auth": {
+            "companion_nonce": "*",
+            "proof": "*"
+          }
+        }
+      }
+    },
+    {
+      "client": {
+        "id": 2,
+        "method": "auth",
+        "params": {
+          "proof": "*"
+        }
+      }
+    },
+    {
+      "companion": {
+        "id": 2,
+        "ok": true,
+        "result": {}
+      }
+    },
+    {
+      "client": {
+        "id": 3,
+        "method": "telephony.info",
+        "params": {}
+      }
+    },
+    {
+      "companion": {
+        "id": 3,
+        "ok": true,
+        "result": {
+          "subscriptions": [
+            {
+              "sub_id": 1,
+              "slot_index": 0,
+              "operator_name": "Telekom.de",
+              "operator_numeric": "26201",
+              "sim_state": "ready",
+              "roaming": false,
+              "data_network_type": "lte",
+              "voice_network_type": "lte",
+              "override_network_type": null,
+              "signal": {
+                "level": 3,
+                "lte": {
+                  "rsrp": -96,
+                  "rsrq": -11,
+                  "rssnr": 14,
+                  "rssi": -65
+                },
+                "nr": {
+                  "ss_rsrp": -92,
+                  "ss_rsrq": -11,
+                  "ss_sinr": 17,
+                  "csi_rsrp": null,
+                  "csi_rsrq": null,
+                  "csi_sinr": null
+                },
+                "gsm": null,
+                "wcdma": null
+              }
+            },
+            {
+              "sub_id": 2,
+              "slot_index": 1,
+              "operator_name": null,
+              "operator_numeric": null,
+              "sim_state": "absent",
+              "roaming": false,
+              "data_network_type": "unknown",
+              "voice_network_type": "unknown",
+              "override_network_type": null,
+              "signal": null
+            }
+          ],
+          "cells": null,
+          "cells_reason": "no_location_permission"
+        }
+      }
+    }
+  ]
+}

@@ -591,9 +591,11 @@ class SqlTab(QWidget):
             return
         cursor = self.editor.textCursor()
         cursor.beginEditBlock()
-        cursor.movePosition(cursor.MoveOperation.End)
-        cursor.insertText(joined[len(now):] if joined.startswith(now) else "\n\n" + script)
-        cursor.endEditBlock()
+        try:  # (closed however it ends: an edit block left open finished no change again)
+            cursor.movePosition(cursor.MoveOperation.End)
+            cursor.insertText(joined[len(now):] if joined.startswith(now) else "\n\n" + script)
+        finally:
+            cursor.endEditBlock()
         self.editor.setTextCursor(cursor)
 
     def _paste_aside(self, text: str) -> None:
@@ -980,9 +982,11 @@ class SqlTab(QWidget):
             self.discard_aside()
         cursor = self.editor.textCursor()
         cursor.beginEditBlock()
-        cursor.select(cursor.SelectionType.Document)
-        cursor.insertText(entry)
-        cursor.endEditBlock()
+        try:  # (closed however it ends: an edit block left open finished no change again)
+            cursor.select(cursor.SelectionType.Document)
+            cursor.insertText(entry)
+        finally:
+            cursor.endEditBlock()
         self.editor.setTextCursor(cursor)
         self.editor.setFocus()
 
