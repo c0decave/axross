@@ -439,9 +439,9 @@ The release notes name the components and their versions.
 |---|---|---|---|---|---|
 | `libbz2.so.1` | [bzip2](https://sourceware.org/bzip2/) | 1.0.8-11.el9 | rpm | rpm bzip2-libs | full, slim |
 | `libdbus-1.so.3` | [D-Bus](https://www.freedesktop.org/wiki/Software/dbus/) | 1.12.20-10.el9 | rpm | rpm dbus-libs | full, slim |
-| `libglib-2.0.so.0` | [GLib](https://gitlab.gnome.org/GNOME/glib) | 2.68.4-29.el9_9.1 | rpm | rpm glib2 | full, slim |
-| `libgobject-2.0.so.0` | [GLib](https://gitlab.gnome.org/GNOME/glib) | 2.68.4-29.el9_9.1 | rpm | rpm glib2 | full, slim |
-| `libgthread-2.0.so.0` | [GLib](https://gitlab.gnome.org/GNOME/glib) | 2.68.4-29.el9_9.1 | rpm | rpm glib2 | full, slim |
+| `libglib-2.0.so.0` | [GLib](https://gitlab.gnome.org/GNOME/glib) | 2.68.4-29.el9_9.2 | rpm | rpm glib2 | full, slim |
+| `libgobject-2.0.so.0` | [GLib](https://gitlab.gnome.org/GNOME/glib) | 2.68.4-29.el9_9.2 | rpm | rpm glib2 | full, slim |
+| `libgthread-2.0.so.0` | [GLib](https://gitlab.gnome.org/GNOME/glib) | 2.68.4-29.el9_9.2 | rpm | rpm glib2 | full, slim |
 | `libgnutls.so.30` | [GnuTLS](https://www.gnutls.org) | 3.8.10-9.el9_8 | rpm | rpm gnutls | full, slim |
 | `libgraphite2.so.3` | [Graphite](https://github.com/silnrsi/graphite) | 1.3.14-9.el9 | rpm | rpm graphite2 | full, slim |
 | `libharfbuzz.so.0` | [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | 2.7.4-10.el9 | rpm | rpm harfbuzz | full, slim |
@@ -482,12 +482,12 @@ The release notes name the components and their versions.
 | `libxml2.so.2` | [libxml2](https://gitlab.gnome.org/GNOME/libxml2) | 2.9.13-18.el9_9.1 | rpm | rpm libxml2 | full, slim |
 | `libXrandr.so.2` | [X.Org client libraries](https://www.x.org) | 1.5.2-8.el9 | rpm | rpm libXrandr | full, slim |
 | `libXrender.so.1` | [X.Org client libraries](https://www.x.org) | 0.9.10-17.el9_9.1 | rpm | rpm libXrender | full, slim |
-| `libzstd.so.1` | [Zstandard](https://github.com/facebook/zstd) | 1.5.5-1.el9 | rpm | rpm libzstd | full, slim |
+| `libzstd.so.1` | [Zstandard](https://github.com/facebook/zstd) | 1.5.5-1.el9_9.1 | rpm | rpm libzstd | full, slim |
 | `liblz4.so.1` | [LZ4](https://github.com/lz4/lz4) | 1.9.3-5.el9 | rpm | rpm lz4-libs | full, slim |
 | `libhogweed.so.6` | [Nettle](https://www.lysator.liu.se/~nisse/nettle/) | 3.10.1-1.el9 | rpm | rpm nettle | full, slim |
 | `libnettle.so.8` | [Nettle](https://www.lysator.liu.se/~nisse/nettle/) | 3.10.1-1.el9 | rpm | rpm nettle | full, slim |
-| `libcrypto.so.3` | [OpenSSL](https://www.openssl.org) | 3.5.9-1.el9_9 | rpm | rpm openssl-libs | full, slim |
-| `libssl.so.3` | [OpenSSL](https://www.openssl.org) | 3.5.9-1.el9_9 | rpm | rpm openssl-libs | full, slim |
+| `libcrypto.so.3` | [OpenSSL](https://www.openssl.org) | 3.5.10-1.el9_9 | rpm | rpm openssl-libs | full, slim |
+| `libssl.so.3` | [OpenSSL](https://www.openssl.org) | 3.5.10-1.el9_9 | rpm | rpm openssl-libs | full, slim |
 | `libp11-kit.so.0` | [p11-kit](https://p11-glue.github.io/p11-glue/p11-kit.html) | 0.26.4-1.el9_8 | rpm | rpm p11-kit | full, slim |
 | `libpcre.so.1` | [PCRE and PCRE2](https://www.pcre.org) | 8.44-4.el9 | rpm | rpm pcre | full, slim |
 | `libpcre2-8.so.0` | [PCRE and PCRE2](https://www.pcre.org) | 10.40-7.el9_8 | rpm | rpm pcre2 | full, slim |
