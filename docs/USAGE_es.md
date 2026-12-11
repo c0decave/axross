@@ -80,6 +80,28 @@ layouts guardados.
   Connection Manager o, con clic derecho sobre un perfil en Quick Connect,
   elige *Connect in New Pane*.
 
+- **Clonar una conexión.** Clic derecho sobre un perfil en Quick Connect
+  → *Clone Config…* (o *File → Clone Connection…*, también como "Clone
+  Connection" con Ctrl+K): el Connection Manager se abre para un perfil
+  nuevo con todos los ajustes del original - host, usuario, puerto,
+  archivo de clave, proxy, opciones del protocolo -, llamado "*nombre*
+  (copy)" y seleccionado, para escribir el nombre nuevo enseguida. No se
+  copia ninguna contraseña ni otro secreto guardado, y la del original ni
+  siquiera se lee: una copia suele ir a otro host, donde esa contraseña
+  no tiene nada que hacer. Escribe la de la copia (con *Save in keyring*
+  se guarda para la copia) o sigue usando el original. *Save* o *Connect*
+  crea el perfil nuevo - un nombre ya usado se rechaza, el original nunca
+  cambia; *Cancel* no crea nada. Las claves de host de confianza siguen
+  siendo por host y puerto.
+- **Conexiones con bookmark.** En Quick Connect, un perfil que abre un
+  bookmark - de carpeta o de shell (la sección *Shells*) - muestra el
+  icono de bookmark (con su símbolo de seguridad en la esquina) y
+  "Bookmarked" a la derecha; su tooltip nombra los bookmarks
+  ("Bookmarked: ~/projects, /srv/www", "Shell bookmark: ~"). Un bookmark
+  cuenta para el perfil con el que conecta un clic sobre él - nunca para
+  otro perfil de nombre parecido -, y la lista sigue un cambio de
+  bookmarks al instante, incluso abierta.
+
 - **Cómo está protegida una conexión.** Un icono junto a cada conexión -
   la cabecera del panel, la pestaña del workspace (su conexión más débil),
   los marcadores, Quick Connect - muestra texto claro, solo firmado, TLS
@@ -104,7 +126,18 @@ layouts guardados.
   sift, ofrece la misma ventana.
 - **Verificación de host-key.** El primer contacto SSH muestra un
   diálogo con el fingerprint SHA-256 antes de conectar; las claves
-  confiadas persisten en `~/.ssh/known_hosts`.
+  confiadas persisten en `~/.ssh/known_hosts`. Una clave que cambió desde
+  la última conexión muestra *Host Key Changed*: host y puerto (y el jump
+  host o el proxy), el fingerprint viejo y el nuevo (`SHA256:…`) y el
+  archivo y la línea de la clave vieja. *Cancel* es la opción por defecto
+  (Enter y Escape). Tras reinstalar el servidor o rotar sus claves, si lo
+  sabes, marca *I checked the new fingerprint* y elige *Remove old key and
+  trust the new one*: las claves viejas de exactamente ese host y puerto
+  salen de known_hosts (queda una copia `known_hosts.axross-bak-<hora>` al
+  lado), se añade la nueva y axross conecta de nuevo, aceptando solo esa
+  clave. Si no, comprueba antes el fingerprint con el administrador del
+  servidor. Los scripts y el servidor MCP headless nunca reemplazan una
+  clave; un known_hosts de solo lectura se deja como está.
 - **Flujos OAuth.** OneDrive / SharePoint / Google Drive / Dropbox
   abren un navegador para el paso de consent (Dropbox pide después en una
   ventana el código que muestra). El diálogo de conexión indica, por servicio,
@@ -401,9 +434,44 @@ layouts guardados.
 
 - Añade panels dividiendo con **Ctrl+Shift+H** /
   **Ctrl+Shift+V**, cierra con **Ctrl+W**; el teclado se queda en la lista
-  de ficheros (tras cerrar, en la del panel activo). **Retroceso**, el
+  de ficheros (tras cerrar, en la del panel activo). **Close Pane**
+  (Ctrl+W, el menú Pane, la ✕ de la barra de herramientas) cierra el panel
+  en el que está el teclado - de ficheros o de terminal - y el origen
+  cuando el teclado no está en ningún panel; nunca uno de otro workspace,
+  y la ventana se queda en el workspace que ves. Ctrl+W tecleado en un
+  terminal va a la shell. **Retroceso**, el
   botón Up y `..` abren la carpeta padre con la carpeta recién dejada
   seleccionada, así Return vuelve a entrar.
+- **Ordenar**: un clic en la cabecera de una columna ordena por ella, el
+  siguiente al revés; `.` y `..` se quedan arriba y las carpetas antes
+  de los ficheros. **Size** y **Modified** empiezan por lo más grande o
+  más reciente y tienen dos pasos más: el tercer y el cuarto clic
+  mezclan las carpetas con los ficheros - por *Modified* la entrada más
+  reciente (luego la más antigua) va primero, sea carpeta o fichero, por
+  *Size* el fichero más grande (luego el más pequeño), y las carpetas
+  sin tamaño medido (*Calculate Size*) al final. `..` se queda arriba y
+  los valores iguales van por nombre. La etiqueta de la cabecera lleva
+  entonces un `*`, su tooltip, el nombre de la columna para lectores de
+  pantalla y la línea de estado dicen *folders mixed in*, y el quinto
+  clic vuelve a empezar. Otra columna empieza de
+  nuevo con las carpetas arriba; *Name*, *Permissions* y *Owner*
+  mantienen sus dos pasos. El orden se mantiene mientras el panel está
+  abierto, también en otras carpetas.
+- **Columnas en un panel estrecho**: las columnas llenan el panel y
+  *Name* toma lo que dejan las demás. En un panel más estrecho las otras
+  columnas se encogen primero hasta su contenido y su cabecera, luego
+  *Name* hasta lo que necesita; más estrecho aún, ninguna columna se
+  oculta: el panel se desplaza de lado. Aparece una barra de
+  desplazamiento horizontal, **Shift+rueda** y una rueda lateral o el
+  touchpad desplazan a la derecha y a la izquierda, la rueda sola sube y
+  baja, y al moverse con las flechas la celda actual queda a la vista.
+  Las columnas que ocultaste siguen ocultas y los anchos que arrastraste
+  se quedan; cambiar el tamaño del panel no escribe nada en los ajustes
+  de columnas. Mientras el panel se desplaza, el divisor a la derecha de
+  *Name* (arrastrado o con doble clic) ensancha el propio *Name*, para
+  esta sesión. La vista previa de archivos comprimidos, la lista de
+  Transfers y los resultados de búsqueda se desplazan igual en vez de
+  recortar sus columnas por debajo de la cabecera.
 - El panel activo lleva borde azul; el panel **destino** (donde
   aterrizan las copias) lleva borde verde. El último panel
   enfocado se vuelve destino.
@@ -412,6 +480,14 @@ layouts guardados.
   **When clicked**. El foco del
   teclado solo sigue desde la lista de archivos de otro panel, nunca
   desde un campo de texto.
+- Origen y destino cambian solo por tu mano: un clic, el puntero movido
+  a un panel (en la ventana en la que trabajas), Tab, los comandos de
+  teclado, ◎. Al volver a la ventana - desde otro programa, un diálogo,
+  un menú, la pantalla bloqueada - se mantienen, y también con un panel
+  que se reconecta. Un puntero que solo se queda donde estaba (pantalla
+  desbloqueada, una ventana encima que se va) no activa nada hasta que
+  entra en un panel. Al cerrar el origen o el destino, otro panel del
+  workspace toma el papel, y la barra de estado lo nombra.
 - **Alt+Izq / Alt+Der** recorren la historia de panels;
   **Tab** / **Shift+Tab** en una lista de archivos ciclan los panels.
 - **Ctrl+F6** / **Ctrl+Shift+F6** (View → Focus Next Area / Focus
@@ -441,7 +517,9 @@ varios a la vez, cada uno con su carpeta y su conexión:
   primer nivel) abre un nuevo terminal pane a la derecha de ese pane:
   una shell local en la carpeta (una carpeta seleccionada, si no la que
   se muestra) o, en un pane SFTP / SCP, una shell en la misma conexión
-  SSH que entra en la carpeta. Abierto otra vez, la siguiente shell se
+  SSH que entra en la carpeta – en un pane Telnet, rsh, ADB o WinRM una
+  shell de ese protocolo (ver *Shells sobre Telnet, rlogin, ADB y WinRM*
+  más abajo). Abierto otra vez, la siguiente shell se
   pone en la fila detrás de las anteriores. Un nombre de carpeta que no
   se puede enviar con seguridad a una shell remota (un carácter de
   control; en un servidor Windows, cuya shell es cmd.exe o PowerShell,
@@ -451,16 +529,19 @@ varios a la vez, cada uno con su carpeta y su conexión:
 - **Open Terminal** – el botón `>_` de la barra principal, **Pane → Open
   Terminal**, **View → Open Terminal** o **Ctrl+Shift+T** – abre un
   nuevo terminal pane para el pane con el foco: la carpeta de un pane de
-  archivos, en su conexión SSH si la tiene; con un terminal pane con el
+  archivos, en su conexión si esta da una shell (SSH, Telnet, rsh, ADB,
+  WinRM); con un terminal pane con el
   foco, la misma shell otra vez (una local en la carpeta donde está su
   shell ahora, una remota en la misma conexión). Sin pane, o en una
   conexión sin shell (WebDAV, S3, …), se abre una shell local en tu
   carpeta personal y la barra de estado dice por qué. Un pane SFTP / SCP
   cuya conexión está caída no abre ninguna shell – tampoco una local en
   su lugar, donde correrían órdenes pensadas para el servidor: la barra
-  de estado pide reconectar primero. La flecha del botón
-  tiene **Terminal Pane on Host…** (elegir esta máquina o una de las
-  conexiones SSH abiertas de una lista) y el menú *Shell History*.
+  de estado pide reconectar primero (igual un pane Telnet, rsh, ADB o
+  WinRM cuya conexión está cerrada). La flecha del botón
+  tiene **Terminal Pane on Host ▸** (también en el menú **Pane**, para
+  el teclado: la misma lista que **New Shell** de un terminal pane, más
+  abajo) y el menú *Shell History*.
 - Todos los panes del workspace reciben el mismo espacio cuando se abre
   un terminal, y de nuevo cuando uno se cierra (su **✕**); **Equalize
   Pane Sizes** lo iguala a mano. Una fila sin sitio para un pane más
@@ -472,9 +553,243 @@ varios a la vez, cada uno con su carpeta y su conexión:
   modo de historial, p. ej. `Local Shell · ~/src · History: Full`; la
   carpeta de una shell local sigue su `cd`. En un pane estrecho el modo
   de historial cae primero y la carpeta se corta por el principio; el
-  tooltip lo tiene todo. Los botones de la cabecera: ☆ bookmark, ⇄ Send
-  to Workspace, el pin, reiniciar (una shell nueva en la carpeta donde
-  empezó) y ✕ cerrar.
+  tooltip lo tiene todo. Los botones de la cabecera: **+ ▾** New Shell,
+  ☆ bookmark, ⇄ Send to Workspace, el pin, reiniciar (una shell nueva en
+  la carpeta donde empezó) y ✕ cerrar.
+- Clic derecho en la pantalla: Copy, Paste, Select All, *Send to
+  Workspace ▸*, Shell History y
+  luego **Open Shell** - otra shell en el mismo host y la misma conexión
+  (un canal nuevo en la misma conexión SSH, o la misma conexión Telnet,
+  rlogin, ADB o WinRM: sin nuevo login), una shell local en la carpeta en
+  la que está esta; una conexión que no está abierta no abre nada y la
+  barra de estado lo dice -, **Bookmark this Shell…** y **Display ▸**: la
+  fuente (las fuentes monoespaciadas del sistema; *More Fonts…* las lista
+  todas, con búsqueda), Bigger / Smaller / Reset Size (al tamaño con el
+  que empiezan las shells nuevas) y el esquema de colores de esta shell.
+  *Use for New Shells* las hace el valor por defecto de cada shell abierta
+  después, *Apply to All Open Shells* se las da a las abiertas. Ctrl+= /
+  Ctrl+- / Ctrl+0 siguen siendo View → Zoom (todo axross). Una shell
+  abierta con Open Shell o New Shell ▾ desde una shell, y la de una sesión
+  restaurada, mantienen fuente, colores y modo de historial - nunca un
+  historial que guarde más que la shell de la que vienen.
+- Un clic en la pantalla le da el teclado con el cursor donde la shell lo
+  tiene (arrastrar selecciona). Si el ratón descansa en un terminal pane,
+  este recibe el teclado, como se activa un pane de archivos (Edit →
+  Settings… → General → Activate a pane) - solo desde la lista de otro
+  pane u otra shell, nunca desde un campo de texto ni desde una shell en
+  la que estás tecleando (una tecla en el último segundo). Un clic o el
+  foco que vuelve dejan donde está una vista desplazada hacia atrás;
+  Shift+clic selecciona desde el último clic.
+- Desplazarse: la rueda desplaza el historial, tres líneas por muesca
+  (los pasos pequeños de un touchpad se suman), igual que Shift+PageUp /
+  PageDown / Home / End. Mientras estás desplazado hacia atrás, la salida
+  nueva no mueve la vista; una tecla para la shell te devuelve abajo. En
+  la pantalla alternativa, un programa que pide el ratón recibe la rueda
+  como eventos de ratón (con Ctrl y Alt) - Shift+rueda sigue desplazando
+  la vista, y un clic sigue seleccionando texto aquí. En la pantalla
+  propia de la shell la rueda siempre desplaza la vista, y nunca envía
+  Arriba / Abajo. El ratón de un programa cuenta solo si lo pidió cuando
+  su pantalla alternativa ya se mostraba, en un trozo posterior de la
+  salida (axross lee en trozos de hasta 256 bytes): tmux lo hace cuando
+  un panel pide el ratón, vim cuando `:set mouse=a` llega después de
+  arrancar - una salida que activa estos modos (`cat` de un fichero
+  hostil) no puede hacer que la rueda escriba teclas en el prompt. less
+  (también `less --mouse`), man y vim con el ratón puesto en un vimrc o
+  por `defaults.vim` piden el ratón en la misma escritura que su
+  pantalla: ahí la rueda desplaza la vista de axross, no el programa -
+  usa Re Pág / Av Pág o las teclas del programa. Shift+Home / End ya no llegan al
+  editor de línea de la shell en la pantalla normal (PSReadLine de
+  PowerShell selecciona con ellas hasta el inicio / fin de la línea); un
+  programa de pantalla completa los sigue recibiendo. Reiniciar arranca la
+  shell nueva en una pantalla restablecida, y una shell terminada o
+  reconectada no deja ningún modo de sus programas. La pantalla tiene
+  tantas filas como caben enteras: su última fila nunca queda bajo el
+  borde.
+- **New Shell** (el botón **+ ▾** de la cabecera de un terminal pane)
+  abre otra shell junto a ese pane: **Local Shell**, o una en un host que
+  está abierto ahora mismo en cualquier parte de axross – un pane de
+  archivos SFTP / SCP, Telnet, rsh, ADB o WinRM o una shell en uno, en
+  cualquier espacio de trabajo, también en los separados. Cada conexión aparece una vez, con su
+  protocolo, `user@host` y dónde está abierta, p. ej. `sftp · alice@nas ·
+  file pane /srv/www (+1 more)`; dos conexiones guardadas a la misma
+  cuenta (otros jump hosts) llevan su nombre, dos iguales sin nombre un
+  número ([1], [2] – en el orden en que se abrieron). La lista se hace cada vez que se abre el
+  menú. En SSH la shell es un canal nuevo en la conexión ya abierta: sin
+  nuevo inicio de sesión, sin pedir ni guardar ninguna contraseña en un
+  sitio nuevo; en los otros protocolos, un inicio de sesión propio con lo
+  que la conexión abierta ya tiene (más abajo). Desde un pane de archivos empieza en su carpeta (el `cd`
+  de *Open Terminal Here*), desde un terminal pane en la carpeta a la que
+  se envió ese. El pane nuevo mantiene la conexión abierta mientras
+  corre, aunque se cierre el pane de archivos, y la conexión se cierra
+  con el último pane que la usa. Cada entrada es una conexión: dos
+  conexiones – una conexión guardada que apunta a un servidor nuevo, dos
+  routers en una dirección detrás de otros jump hosts – son dos entradas,
+  y una shell solo se abre en la conexión que nombra su entrada. Las
+  conexiones sin shell – FTP, WebDAV, S3, WMI, … – y aquellas cuya shell
+  no puede abrirse ahora (un enlace SSH o Telnet caído, rsh sin el
+  programa rlogin) aparecen en gris al final, con el motivo como
+  tooltip: un host abierto que falta en la lista nunca es un misterio.
+  Una conexión que se cerró después de abrir el menú no abre nada: un
+  mensaje lo dice. Un terminal anclado (pin) de la ventana se suelta en
+  cuanto un terminal nuevo recibe el teclado (New Shell, Open Terminal,
+  Terminal Pane on Host, Open Terminal Here como pane o en el Terminal
+  Panel, **Workspace → Add Terminal Pane**, **Workspace → New Workspace
+  → With Terminal**), y la barra de estado lo dice: si no, lo que
+  escribes en la shell nueva iría al anclado.
+- **Shells sobre Telnet, rlogin, ADB y WinRM.** Cada una se abre en un
+  terminal pane (o en el Terminal Panel) desde **Open Terminal Here**,
+  **New Shell**, **Terminal Pane on Host**, una conexión guardada (un
+  marcador de terminal, un layout restaurado) y **Open Terminal**; cada
+  una mantiene la conexión abierta mientras corre, como una shell SSH.
+  El título (en el Terminal Panel: el nombre de la entrada) dice qué es,
+  y `[unencrypted]` detrás del nombre – con cómo
+  está protegida la conexión en el tooltip – para una conexión en texto
+  claro (Telnet, rlogin, ADB por TCP):
+  - **Telnet** (también *Cisco IOS / IOS-XE*): una conexión propia del
+    terminal (la única sesión del pane de archivos ejecuta sus órdenes),
+    por el proxy y la versión de IP del profile, con las opciones que un
+    terminal necesita – el servidor hace el eco, el tamaño de la ventana
+    va con ella y sigue un cambio de tamaño, el tipo de terminal es
+    `xterm-256color` – y el inicio de sesión con el usuario y la
+    contraseña que tiene la conexión abierta, en la dirección que alcanzó
+    esa conexión – nunca una nueva respuesta DNS (a través de un proxy, el
+    proxy resuelve el nombre, como para el pane): mientras la conexión del
+    pane de archivos está caída no hay terminal Telnet (reconecta antes).
+    El diálogo de inicio de sesión se ve en el terminal según llega;
+    también conoce peticiones en alemán, español, francés, neerlandés y
+    portugués
+    (`Benutzername:`, `Passwort:`, `contraseña:` …), y un servidor que
+    cuelga justo después de la contraseña cuenta como inicio rechazado.
+    No se pregunta nada, la
+    contraseña no se guarda en ningún sitio nuevo ni se registra, y si un
+    servidor la devuelve, ese eco se tapa. Un prompt cuenta solo al final
+    de la última línea del servidor, cuando este calla – un banner que
+    menciona "password:" o "login:", o un banner de `####`, nunca recibe
+    respuesta –, y la contraseña solo va a una petición de contraseña;
+    el teclado nunca se retiene mucho: las teclas que escribes antes de
+    que se envíe la contraseña la esperan como mucho un segundo desde la
+    primera – como mucho un segundo más mientras hay en pantalla una
+    petición de usuario o de contraseña aún no en calma, para que se
+    conteste. Si el inicio se
+    entrega antes de enviar su contraseña (el usuario enviado, la petición
+    de contraseña sin contestar), las teclas que escribiste se
+    **descartan**, no se envían – se tomarían como contraseña, un inicio
+    fallido – y el terminal lo dice. Las teclas de después de la
+    contraseña se **descartan** (y el terminal lo dice) hasta que el
+    servidor vuelve a pedir una entrada – el inicio acaba en el prompt de
+    una shell o entrega una línea desconocida, o una pregunta lleva medio
+    segundo quieta: una línea que acaba en un signo de prompt (`:` `?`
+    `]` `>`, o `)` tras una elección como `(1-3)`) con una palabra de
+    pregunta (contraseña, código, token, OTP, PIN) o un [s/n] – "Checking
+    password (pam_sss)" es un aviso, no una pregunta; a los 30 segundos
+    salen en cualquier caso – y una línea descartada en parte se descarta
+    hasta su Enter. Las teclas escritas en una pregunta así antes de que
+    se quede quieta se retienen y se envían enteras en cuanto lo está: un
+    código escrito al instante sale completo (una tecla escrita después de
+    aparecer la pregunta pasa a formar parte de la respuesta; una de antes
+    no cambia nada). Durante todo el primer
+    minuto tampoco se ejecuta una línea escrita o pegada (también cada
+    línea de un pegado) que sea la contraseña, sus últimos cuatro
+    caracteres o más, o una de ellas con una o dos erratas (una nota lo
+    dice); solo una petición de contraseña (`password:`, la de sudo) lo
+    desactiva - en ese minuto también se descarta una frase de paso de una
+    clave ssh o una contraseña de git igual a la de inicio, y en los
+    programas a pantalla completa el cinturón retiene teclas sueltas hasta
+    la siguiente. No se detecta: una línea con una tecla de control (Tab,
+    una flecha, Inicio, Ctrl+A), tres o más caracteres antes de la
+    contraseña, un resto de ella de seis caracteres o menos con una errata
+    (siete con dos) escrito después de que la puerta se abriera en medio. Las respuestas propias del terminal al servidor (un
+    informe de la posición del cursor) no cuentan como escribir. Lo que
+    llega tras la contraseña y el inicio no conoce – un código de un solo
+    uso, un prompt desconocido como `➜  ~` – es tuyo en un segundo; solo
+    una línea vacía (PAM, un mensaje del día en curso) se espera. El modo
+    de historial y la carpeta de inicio salen solo cuando el inicio
+    automático terminó en un prompt que acaba en `$`, `#` o `%` – en calma
+    0,3 s, salvo que hayas escrito. Un prompt que acaba en `>` (un menú,
+    una CLI de red, `cmd.exe`, PowerShell, fish) no recibe nada. Salen
+    como dos líneas: el script de historial, luego el `cd` y una marca
+    invisible que la shell devuelve solo cuando el modo de historial rige
+    (`HISTFILE=/dev/null`) – leída cuando el fichero de historial ya no
+    está, así que una shell que escribe cada línea al leerla (zsh
+    `INC_APPEND_HISTORY`, `SHARE_HISTORY`) no guarda ni la carpeta ni la
+    marca. Cada línea empieza con un espacio (`ignorespace`) y una
+    expansión que csh y tcsh no analizan, así que una csh (cuyo prompt
+    también acaba en `%` o `#`) no ejecuta nada. Con historial Full solo
+    sale el `cd`, sin marca (sin `ignorespace` esa línea queda en el
+    historial). Si la marca no vuelve en cinco segundos – una pregunta en
+    `.profile` leyó una línea, una csh, o rara vez una falsa alarma: sin
+    `printf` en un equipo mínimo, tmux iniciado antes del prompt, un
+    enlace más lento – el terminal lo dice. En todos esos casos no se
+    escribe nada por ti, ni entonces ni después: el título dice *history
+    not applied*, la barra de estado por qué (con historial Off, lo que
+    escribes puede quedar en el servidor), y **Apply now** en la cabecera
+    envía esas líneas cuando lo pulsas – solo en un prompt vacío: la línea
+    del cursor acaba en `$`, `#` o `%`, no hay nada tras el cursor y no
+    has escrito nada desde tu último Enter, Ctrl+C o Ctrl+U (las teclas en
+    un programa a pantalla completa cuentan: pulsa antes Enter o Ctrl+U en
+    el prompt); en otro sitio (tu orden a medio escribir, una petición de
+    contraseña o de sudo, un menú, un programa) no
+    escribe nada y dice por qué. Un eco de la contraseña se tapa – en
+    trozos, tarde, tras códigos de color, caracteres de control, cambios
+    de juego de caracteres o cadenas de escape como un título de ventana,
+    o con un retroceso y el carácter redibujado; lo que cuenta como
+    dibujado lo decide el propio parser del terminal – durante todo el
+    inicio y unos segundos después. No cubierto: un eco en otras letras o
+    mayúsculas, uno enmascarado en parte (`hu*****`), uno redibujado con
+    movimientos del cursor en otro lugar de la pantalla, la contraseña que
+    tú vuelves a escribir pasado ese tiempo, y una secuencia mantenida
+    abierta más allá del límite (cuatro veces la contraseña más 4 KiB de
+    salida que no dibuja nada) – mostrada entonces, tapada si es al menos
+    la mitad de la contraseña.
+    Un terminal desde una conexión guardada
+    que no está abierta pide la contraseña una vez, como Quick Connect,
+    cuando no hay ninguna guardada. Un inicio de sesión rechazado, un
+    servidor que cierra la conexión o un corte se dicen en el terminal.
+    Cisco: solo un terminal en el equipo – `enable` es cosa tuya; allí
+    no se envían ni `cd` ni script de historial.
+  - **rlogin** en un pane rsh: rsh solo ejecuta órdenes sueltas; su
+    terminal es rlogin (puerto 513), como el programa `rlogin` del
+    sistema (Debian: `rsh-client`) en un terminal local – como rsh,
+    rlogin debe conectar desde un puerto privilegiado, y eso solo lo
+    puede el envoltorio setuid del programa del sistema. Corre con `-8`
+    (las diéresis y otros caracteres de 8 bits pasan) y `-E` (sin el
+    escape `~.` que corta la conexión o detiene rlogin), y con la versión
+    de IP del profile donde el programa la acepta (inetutils). Confianza
+    por host (`.rhosts`) como en rsh: si la salida de rlogin termina en un
+    prompt que acaba en `$`, `#` o `%`, las líneas de historial y carpeta
+    salen al instante (las teclas que escribes las esperan como mucho un
+    segundo; escritas antes de la propia petición de contraseña del
+    servidor, se descartan);
+    un servidor que pide contraseña la pide en el terminal, y
+    entonces no se escribe nada por ti (**Apply now**, como en Telnet). Sin el programa – o donde `rlogin` (o `rsh`) es
+    OpenSSH con ese nombre – la entrada está en gris y lo dice.
+  - **ADB**: una shell en el teléfono (`shell,v2,TERM=xterm-256color,pty:`)
+    sobre la conexión propia del pane con él – por el servidor adb, una
+    conexión propia con el teléfono o USB – con tamaños de ventana; un
+    teléfono sin shell v2 (antes de Android 7) recibe la shell antigua,
+    sin tamaños de ventana. El pane de archivos sigue funcionando al lado.
+    Un teléfono que envía un paquete mayor de lo que permite el protocolo
+    de shell (1 MiB) termina la shell con un mensaje.
+  - **WinRM** (una vista previa – aún no probada con un host Windows
+    real, como dice su tooltip): *PowerShell (WinRM, line mode)* – WinRM no tiene
+    terminal, así que es una consola en modo línea: lo que escribes se
+    edita y se muestra en axross y sale al pulsar **Enter** (Retroceso,
+    Ctrl+U y Ctrl+C borran, Ctrl+D en una línea vacía termina);
+    PowerShell ejecuta cada instrucción completa (una `{` abierta espera
+    más líneas, `>>`) y muestra `PS carpeta>`. Inicia sesión con el
+    método y la comprobación de certificado de la conexión (nunca más
+    débil), en una conexión propia, y empieza en la carpeta del pane
+    (`Set-Location -LiteralPath`). Las advertencias y los mensajes
+    verbose, debug e informativos se muestran como texto (`WARNING: …`),
+    las barras de progreso se omiten. Los programas a pantalla completa
+    no funcionan ahí, las preguntas (`Read-Host`, confirmaciones) fallan
+    enseguida, un programa que lee su entrada recibe las líneas que
+    escribes, Ctrl+C no detiene una orden en curso (cerrar el terminal
+    sí) y la shell no guarda historial. Una shell que queda al cerrar
+    axross la cierra Windows tras 10 minutos.
+
+  WMI no ejecuta ninguna orden (lee información de archivos): su pane no
+  tiene shell, y dice que una conexión WinRM da una.
 - El teclado: **Ctrl+F6** / **Ctrl+Shift+F6** pasan de un pane a otro,
   terminales incluidos; dentro de un terminal Tab y las flechas son de la
   shell. Arrastrar el título mueve el pane, como la cabecera de un pane
@@ -516,7 +831,7 @@ panel de origen y de destino.
   cerrar esa ventana, el workspace vuelve como tab.
 - **Enviar un panel a otro workspace:** clic derecho en el panel →
   **Send to Workspace** - en la lista de un panel de archivos (sobre un
-  archivo o sobre el área vacía, al final de *More ▸*), en la cabecera de un
+  archivo o sobre el área vacía, entre las cinco primeras entradas), en la cabecera de un
   panel o en un terminal - y elige un workspace o **New Workspace**. Los
   workspaces van numerados como están sus tabs (**1: Workspace 1**,
   **2: Logs**; uno separado lleva *(window)*), y del 1 al 9 la cifra
@@ -562,7 +877,14 @@ panel de origen y de destino.
   Siempre queda uno.
 - **Equalize Pane Sizes** (**Ctrl+Shift+E**) iguala el workspace en
   pantalla — también uno que solo tiene terminales o paneles de
-  extensiones.
+  extensiones. Cada cambio de un layout iguala su workspace por sí solo:
+  un panel o terminal añadido, cerrado, dividido o arrastrado, un panel
+  enviado a otro workspace (el que deja y al que llega), un layout
+  preset. Si has arrastrado un divisor en un workspace, un cambio allí
+  iguala solo la parte que cambió: un panel nuevo recibe su parte, los
+  demás mantienen los tamaños que les diste, hasta **Equalize Pane
+  Sizes**. Un workspace separado o devuelto mantiene sus proporciones, y
+  una sesión restaurada los tamaños guardados.
 - Un layout preset (**View → Layout Preset**) sustituye solo los
   paneles del workspace actual.
 - Todos los workspaces — nombres, orden, el actual, layouts con sus
@@ -708,6 +1030,16 @@ que se reemplazó mientras se copiaba, aunque tenga el mismo tamaño.
   ella abre el dock Transfers. La línea de estado del panel de destino
   muestra "Copy in progress: 1,210 of 10,000" con una barra fina, y la
   barra general del dock "12 % – 1,210 of 10,000 files".
+- **Al terminar.** Los ficheros fallidos, saltados y cancelados cuentan
+  como hechos en "x of y files", así que la barra llega al final pase lo
+  que pase; entonces queda llena y dice cómo terminó el lote - "Done –
+  10,000 copied, 0 failed, 0 skipped", o "98,312 copied, 1,688 failed, 0
+  skipped" en el color de error. Un clic en ella (o *All Errors…* en el
+  menú contextual de un job) abre las transferencias fallidas en una
+  lista propia - fichero, origen, destino, error - para leer, *Copy All*
+  o *Save As…* como fichero separado por tabuladores. Un job cuyo fallo
+  escapa a su propio manejo de errores termina igualmente como fallido
+  ("internal error: …"), y los demás jobs siguen.
 - **Muchos ficheros pequeños.** Hacia y desde SFTP los ficheros pequeños
   de una carpeta van por lotes (hasta 64 ficheros de 64 KiB como mucho,
   sus peticiones en vuelo a la vez): cada fichero se sigue escribiendo en
@@ -767,20 +1099,37 @@ que se reemplazó mientras se copiaba, aunque tenga el mismo tamaño.
   sobrescribe.
 - **Verify.** El flag `verify_checksum` por job re-hashea el
   destino tras el upload y rechaza en caso de mismatch.
-- **Parallel transfers.** *Edit → Settings… → Files & Panes →
-  Parallel transfers* (1–8, 1 por defecto) deja correr varios jobs a
-  la vez, iniciados en el orden de la cola; así se ocultan los round
-  trips de muchos ficheros pequeños en un enlace lento. Una conexión
-  que no puede llevar dos jobs a la vez (SCP y cualquier otro
-  protocolo salvo ficheros locales, workspaces en RAM, SFTP, SMB, FTP,
-  WebDAV y S3) sigue con sus jobs de uno en uno, y dos jobs nunca
-  escriben el mismo destino a la vez. Un cambio vale para los jobs que
-  empiezan después. Cada job SFTP usa un channel SSH propio, y los
-  servidores limitan los channels por conexión (OpenSSH `MaxSessions`,
-  10 por defecto). Cada transfer FTP usa una control connection propia;
-  los servidores suelen limitar las conexiones por usuario o dirección,
-  y una conexión FTP cuyo servidor rechaza un segundo login sigue con
-  sus jobs de uno en uno.
+- **Parallel transfers.** Los jobs se planifican por las conexiones
+  que usan, no uno tras otro. Cada job ocupa su conexión de origen y
+  la de destino (el disco de esta máquina cuenta como una, desde
+  cualquier panel); los jobs que no comparten conexión corren a la vez
+  - una descarga del servidor A junto a una subida al servidor B, o la
+  otra dirección en otro servidor. Los jobs que comparten una conexión
+  siguen su propio límite: SFTP 3 (channels SSH sobre una conexión; los
+  servidores permiten 10 por conexión, OpenSSH `MaxSessions`, que
+  comparten panels y terminales; si el servidor rechaza uno más, un job
+  espera hasta dos minutos un channel antes de empezar y luego vuelve a
+  su sitio en la cola - solo falla tras esperar 10 minutos en total sin
+  que se moviera un byte en ese servidor; una carpeta de un servidor así
+  se lista en cuanto queda un channel libre - el listado espera una vez
+  por selección, dos minutos como mucho -, si no su job lo dice), SMB, WebDAV y S3 4, FTP 2 mientras el
+  servidor acepte un segundo login por transfer (1 en cuanto rechace
+  uno), ADB 2 sobre una conexión multiplexada, ficheros locales y
+  workspaces en RAM sin límite propio, y 1 para MTP, SCP, los servicios
+  cloud y cualquier otro protocolo. Una copia solo entre ficheros
+  locales o workspaces en RAM (sin red en ningún lado) va de una en una:
+  no tiene esperas que ocultar, y varias a la vez eran más lentas; las
+  descargas y subidas siguen corriendo a su lado. A -> B y B -> A usan ambas
+  conexiones y siguen ambos límites. Por encima, *Edit → Settings… →
+  Files & Panes → Parallel transfers* (1–8, 4 por defecto) limita los
+  jobs que corren a la vez; el panel Transfers muestra "2 of 4 at once"
+  junto a la barra global. Los jobs entre las mismas dos conexiones
+  empiezan en el orden de la cola; un job nunca empieza antes de uno
+  anterior del que depende (un move tras una copia del mismo fichero,
+  dos copias a un mismo destino), y dos jobs nunca escriben el mismo
+  destino a la vez. Las preguntas de conflicto (sobrescribir / saltar)
+  se hacen antes de encolar los jobs, una copia tras otra. Un cambio
+  del límite vale para los jobs que empiezan después.
 
 ## Capa de funcionalidades del filesystem
 
@@ -808,7 +1157,25 @@ cuyo protocolo nativo no las soporta.
 
 ## Acciones del menú contextual
 
-El menú contextual es una sola columna; **F10**, **Shift+F10** y la tecla de menú lo abren desde el teclado, en la fila actual. **Open** va primero (una carpeta se abre en el pane, un archivo en su visor, como con `Enter`), luego *Open With ▸* (como texto, hex, root, View Selected Media…, Preview Archive) y, para un archivo comprimido, *Extract…*, luego *Open Terminal Here* (en un archivo, la carpeta que lo contiene; en una carpeta, esa carpeta; en gris y con el motivo donde la conexión no tiene shell); luego *Copy* (`Ctrl+C`), *Cut*, *Paste*, *Rename*; *Copy to Target Pane*, *Move to Target Pane*; *Move to Trash* (`Del`) y *Delete Permanently* (`Shift+Del`); *New ▸* (*New Folder* `F7`, *New File…*), *Properties…*, *Analyse ▸* (tipo de archivo, imagen de disco, checksum, versiones, tamaño, sift, Duplicate Finder, Find in This Folder), *Tags ▸* y *More ▸*: *Refresh*, modo de vista, View Media…, bookmark, Show Trash…, *Pack ▸*, *Copy Path*, *Links ▸* (destino del enlace, nuevo symlink / hardlink / XLink), *Metadata ▸*, Open External Terminal Here, FUSE, Permissions…, cifrar / descifrar, el agente y, al final, *Send to Workspace ▸* para el propio pane. El nivel superior sigue siendo una sola columna incluso en una pantalla de 1024x600. Más de tres entradas de extensiones van a *Extensions ▸*. La tabla nombra cada entrada por su etiqueta.
+El menú contextual es una sola columna; **F10**, **Shift+F10** y la tecla de menú lo abren desde el teclado, en la fila actual. Sus cinco primeras entradas son siempre, donde corresponden: **Open** (una carpeta se abre en el pane, un archivo en su visor, como con `Enter` y el doble clic), luego *Open With ▸* (como texto, hex, root, View Selected Media…, Preview Archive), *New Folder* (`F7`), *New File…* y *Send to Workspace ▸* para el propio pane; en espacio libre o con varios elementos seleccionados suben las que corresponden. Luego, para un archivo comprimido en el disco local, *Extract…* (en negrita) y *Open Terminal Here* (en un archivo, la carpeta que lo contiene; en una carpeta, esa carpeta; en gris y con el motivo donde la conexión no tiene shell); *Copy* (`Ctrl+C`), *Cut*, *Paste*, *Rename*, *Copy to Target Pane*, *Move to Target Pane*; *Move to Trash* (`Del`) y *Delete Permanently* (`Shift+Del`); *Analyse ▸* (tipo de archivo, imagen de disco, checksum, versiones, tamaño, sift, Duplicate Finder, Find in This Folder), *Tags ▸* y *More ▸*: *Refresh*, modo de vista, View Media…, bookmark, Show Trash…, *Pack ▸*, *Copy Path*, *Links ▸* (destino del enlace, nuevo symlink / hardlink / XLink), *Metadata ▸*, Open External Terminal Here, *Shell History ▸*, FUSE, Permissions…, cifrar / descifrar, el agente. Después vienen las entradas de extensiones - más de tres van a *Extensions ▸* - y *Properties…* es siempre la última entrada. El nivel superior sigue siendo una sola columna incluso en una pantalla de 1024x600. El mismo orden vale en el menú *Actions* de la barra de menús, en el clic derecho de la cabecera de un pane y de un terminal (*Send to Workspace ▸* arriba) y en la vista previa de archivos comprimidos (*Properties…* al final). La tabla nombra cada entrada por su etiqueta.
+
+Una carpeta vacía dice *This folder is empty.* y ofrece lo que encaja allí:
+*New Folder* (`F7`), *Paste* (`Ctrl+V`) mientras espera un Cut o un Copy, y
+que se pueden arrastrar archivos desde el otro pane: cada uno es el propio
+comando del menú contextual. *Connect to a server…* (`Ctrl+Shift+N`) solo
+aparece en un pane de este equipo mientras no hay ninguna conexión guardada
+(el primer inicio); el pane de una conexión cerrada muestra *Reconnect* en
+su lugar. Las teclas funcionan desde la lista de archivos (allí `Tab`
+cambia de pane); el tooltip del aviso las nombra. Una conexión que no crea
+nada (Gopher, POP3, SVN, LDAP, SLP, WMI, Cisco Telnet) no ofrece ninguna:
+*New Folder*, *New File…* y *Paste* aparecen en gris con el motivo, y `F7`, *New File…* y
+`Ctrl+V` dicen por qué. NNTP y TFTP publican y suben archivos pero no tienen
+carpetas: solo *New Folder* aparece en gris. Una carpeta de este equipo que
+parece de solo lectura para ti muestra *New Folder* y *Paste* en gris con el
+motivo, pero lo intentan igualmente: la comprobación puede estar desfasada
+(un `chmod` o un remontaje desde entonces) y la operación dice qué falló. Se
+comprueba de nuevo cuando el pane recibe el foco, con los avisos del
+vigilante de la carpeta y con `F5`.
 
 | Acción | Trigger | Qué hace |
 |---|---|---|
@@ -824,7 +1191,7 @@ El menú contextual es una sola columna; **F10**, **Shift+F10** y la tecla de me
 | Identify Files in This Folder… | Clic derecho (también en espacio libre); el botón de la ventana *Identify File Type* | Cada fichero directamente en la carpeta (una carpeta elegida, si no la mostrada; las subcarpetas se cuentan, no se recorren; ficheros ocultos incluidos) identificado por su contenido como en *Identify File Type…*, en segundo plano y a través de la conexión, así que también en paneles remotos. Acotado: como mucho 2000 ficheros, 64 KiB por fichero, 15 s de timeout por lectura, *Cancel*; no se pregunta a `file(1)`. Las columnas ordenan: nombre, tipo detectado, MIME type, el veredicto *mismatch*, tamaño, una nota — en una imagen de disco su contenedor, tabla de particiones y número de particiones (`Raw disk image, MBR, 2 partitions, 4.0 MiB`; como mucho 4 MiB leídos para ello) — y, para ficheros locales con el extra `sift` instalado, el tipo según sift. Una fila abre *Disk Image…* (imágenes de disco) o *Properties…*; un doble clic elige lo que corresponda. |
 | Analyse with sift / Analyse Folder with sift | Clic derecho (la entrada de carpeta también en espacio libre), el menú Actions, *Tools → Analyse with sift* | Abre el dock *Analysis (sift)* (el icono del tamiz de sift, `Ctrl+Shift+I`) y explica el fichero allí sin modelo. Varios ficheros seleccionados, o una carpeta (la seleccionada, si no la mostrada), se ofrecen como un batch para el perfil LLM activo; *Tools → Analyse with sift* toma la selección, o la carpeta mostrada si no hay selección. El resumen de directorio propio de sift (`sift --dir-summary`, desde sift 0.1.96) no forma parte del dock: una carpeta se analiza fichero por fichero. Sin sift (axross-slim, o una instalación desde el código sin el extra `sift`) cada entrada dice que sift viene con axross-full o con el extra `axross[sift]` y enlaza *Help → Features…*. |
 | Identify File Type… | Clic derecho (selección) | Una fila por entrada: el tipo real según el contenido (magic bytes vía la base MIME de Qt, puremagic, una tabla de firmas propia), el tipo MIME, lo que afirma la extensión y un *mismatch* resaltado cuando no coinciden, tamaño y, para texto, codificación y finales de línea. Lee como mucho 64 KiB por fichero a través del backend, fuera del hilo de la GUI, con 15 s de timeout por fichero — un remoto muerto da una fila «timed out». Los ficheros locales muestran también la descripción de `file(1)` si está instalado. Scripting: `axross.file_type(b, path)`. |
-| Open Terminal Here | Clic derecho (también en espacio vacío) | Abre una shell en un nuevo terminal pane junto al pane (o en el dock de terminal, si *Edit → Settings… → Terminal* lo dice) en la carpeta: una carpeta seleccionada, si no la que se muestra. Los paneles locales obtienen una shell local que arranca en esa carpeta; los paneles SFTP / SCP una shell en la misma conexión SSH seguida de `cd -- '<carpeta>'` (entrecomillado con `shlex.quote`). Desactivado, con el motivo como tooltip, en protocolos sin shell. |
+| Open Terminal Here | Clic derecho (también en espacio vacío) | Abre una shell en un nuevo terminal pane junto al pane (o en el dock de terminal, si *Edit → Settings… → Terminal* lo dice) en la carpeta: una carpeta seleccionada, si no la que se muestra. Los paneles locales obtienen una shell local que arranca en esa carpeta; los paneles SFTP / SCP una shell en la misma conexión SSH seguida de `cd -- '<carpeta>'` (entrecomillado con `shlex.quote`); los paneles Telnet, rsh (rlogin), ADB y WinRM una shell de su propio protocolo en la carpeta (WinRM: `Set-Location`; Cisco IOS: sin carpeta) – ver *Terminales entre los panes*. Desactivado, con el motivo como tooltip, en protocolos sin shell. |
 | Open External Terminal Here | Clic derecho (paneles locales) | Lanza `$TERMINAL`, si no el primero instalado de x-terminal-emulator, gnome-terminal, konsole, xfce4-terminal, alacritty, kitty, foot, wezterm, xterm — con la carpeta como directorio de trabajo, desacoplado, sin shell de por medio. |
 | Duplicate Finder | Menú View, `Ctrl+Shift+D` | Agrupa los archivos indexados por hash de contenido y mueve las copias sobrantes a la papelera — ver *Duplicate Finder* en *Herramientas*. |
 | View Media… / View Selected Media… | Click derecho, menú View | Imágenes, PDFs y vídeos de la carpeta (opcionalmente recursivo) o de la selección como grid overview, visor para ir pasando o slideshow — ver *Editores y visores*. |
@@ -835,7 +1202,7 @@ El menú contextual es una sola columna; **F10**, **Shift+F10** y la tecla de me
 | Show Trash… | Click derecho | Diálogo restaurar / borrar permanentemente. |
 | Show Versions… | Click derecho | Snapshot browser — Save Version As, Restore as Current. |
 | Show Checksum… | Click derecho | Checksum nativo (S3 ETag, Drive md5, ssh sha256sum…) con fallback a stream-hash; un fichero local se calcula con progreso y *Cancel*, y si el checksum del servidor falla se ofrece SHA-256 leyendo el fichero. |
-| Extract… | Click derecho sobre archivo soportado | Carpeta hermana del mismo nombre, cancelable, con los guards de `core.archive`. Solo backends locales. |
+| Extract… | Clic derecho sobre un archivo comprimido soportado en el disco local (la entrada tras *Send to Workspace ▸*) | Carpeta hermana del mismo nombre, cancelable, con los guards de `core.archive`. Solo backends locales. |
 | Abrir un miembro | `Enter` / doble clic en la vista del archivo | Un miembro cuyo contenido es un fichero Office / OpenDocument, PDF, e-book, imagen, sonido o vídeo se abre en la aplicación del sistema; cualquier otro en la vista hex. *Open with the System Application…* pregunta antes; lanzadores y scripts nunca se entregan. |
 | Extract Selected | Botón en la vista del archivo | Sobre una carpeta se lleva la carpeta con todo lo que contiene - también sus permisos guardados y sus subcarpetas vacías. |
 | Encrypt / Decrypt con passphrase | Click derecho | AES-256-GCM. Decrypt escribe un fichero nuevo en claro que solo tú puedes leer (0600). |
@@ -997,7 +1364,8 @@ propio Find Files de axross (`core.file_search`, `core.file_categories`,
   entradas que no se pueden leer se guardan en
   `bookmarks.json.unreadable-<hora>-<id>` antes del siguiente guardado.
 - **Marcadores de terminal** abren una shell en vez de una carpeta: una
-  shell local, una en un profile SSH (SFTP/SCP) o una en un host sin
+  shell local, una en un profile SSH (SFTP/SCP), Telnet, rsh (rlogin),
+  ADB o WinRM o una en un host sin
   profile — *SSH Host (no profile)*: host o dirección IP, puerto (22),
   usuario, un fichero de clave opcional —, opcionalmente entrando en una
   carpeta de trabajo. Se crean con el botón ☆ de un panel de terminal
@@ -1011,7 +1379,12 @@ propio Find Files de axross (`core.file_search`, `core.file_categories`,
   cifrada; nada de lo tecleado se guarda y se aplica el proxy de
   *Settings → Network & Proxy*. Un profile que falta o sin shell, o un
   host que no es un nombre de host, se notifica y no se abre nada. La
-  shell de un marcador de host no forma parte del layout guardado.
+  shell de un marcador de host no forma parte del layout guardado. Los
+  marcadores de terminal aparecen aparte de las carpetas, bajo **Shells**
+  en la barra lateral y en el menú Bookmarks (con sus grupos); un marcador
+  hecho desde una shell guarda su modo de historial y - si se marca - su
+  fuente, tamaño y esquema de colores. Se guarda en el mismo fichero que
+  antes: un fichero de marcadores antiguo muestra allí sus shells tal cual.
 
 ## Editores y visores
 
@@ -1084,7 +1457,12 @@ vídeos y bases de datos en los editores, en todas partes igual.
   forma atómica y pregunta si el fichero cambió desde que se abrió; el
   panel con la carpeta se refresca. Cerrar con cambios sin guardar
   pregunta Save / Discard / Cancel; cerrar la última pestaña cierra la
-  ventana, y la barra de menús lleva los botones maximize y [x]. Se abren ficheros hasta el límite de
+  ventana, y la barra de menús lleva los botones maximize y [x].
+  *File → Close Window* (Ctrl+Shift+W) cierra la ventana, *File → Quit*
+  (Ctrl+Q) sale de axross como el Quit de la ventana principal - antes
+  pregunta por las transferencias en curso y las pestañas sin guardar,
+  Cancel lo conserva todo; en axross-markdown cierra todas las ventanas
+  del programa. Se abren ficheros hasta el límite de
   apertura (32 MB por defecto, *Edit → Settings… → Files & Panes*).
   Una línea de más de 200 000 caracteres se abre con ajuste de línea;
   por encima de 1 000 000 el fichero se abre además de solo lectura, con
@@ -2180,7 +2558,7 @@ nuevo. La ventana conserva su tamaño.
   `ssh host`). Los dos valores predeterminados están en *Edit →
   Settings… → Terminal* (*Local shells*, *Remote shells*); una elección
   para ambas, en el menú *Shell History* de la flecha del botón
-  Open Terminal, de Open Terminal Here y del clic derecho de un
+  Open Terminal, del *More ▸* del clic derecho de un panel de archivos y del clic derecho de un
   terminal, o en la lista *History* del Terminal Panel; vale para las
   shells que se inician después, y el título del terminal (el estado del
   panel) dice cuál tiene una shell. El `shell_history` propio de una
@@ -3193,6 +3571,33 @@ durante esa ejecución y escribe en el terminal; `--verbose` sube cada área
 a INFO como mínimo, también con terminal. Las librerías third-party
 mantienen su nivel, y la página lo indica mientras rige un flag así.
 
+Un mensaje de más de 64 KiB se corta en el log, con una nota de su tamaño;
+el dock Log muestra como mucho 8 KiB de una línea y dice cuántos bytes
+más tiene el log file. Un fichero copiado es una línea DEBUG, uno fallido
+una línea ERROR.
+
+**Un cuelgue o un crash.** Junto al log, `crash.log` (solo tú lo puedes
+leer) recibe una línea por arranque - la versión y el id del proceso - y la
+pila de cada hilo:
+
+- en un crash (un segfault, un abort);
+- con `kill -USR1 <pid>` (Linux, macOS): el proceso sigue; la línea del
+  arranque da el comando con su pid;
+- por sí solo cuando la ventana no ha respondido en 10 s: un volcado por
+  cuelgue (bajo el `Timeout (0:00:10)!` de faulthandler) y debajo, cuando
+  la ventana vuelve a responder, `--- GUI stalled >= 10 s: … s in all ---`.
+  Como mucho tres por arranque, luego una línea dice que el vigilante se
+  detuvo; un diálogo que te espera no es un cuelgue, ni una máquina
+  dormida (se reconoce por lo que escribió el temporizador; un volcado
+  suyo lo dice). `AXROSS_GUI_WATCHDOG_SECONDS` fija el límite (0: apagado).
+
+Los programas independientes tienen los suyos: `axross-markdown` en
+`~/.local/state/axross-markdown/logs/` (`axross-markdown.log` y
+`crash.log`, la ventana vigilada como la de axross), `axross-headless-mcp`
+en la carpeta de logs de axross (sus líneas en `axross.log`, su propio
+`crash-mcp.log`). Una pila nombra módulos y
+funciones - nunca el contenido de un fichero.
+
 *Tools → Network & Proxy…, LLM Profiles…, Agent Settings…, MCP Servers…, Metadata
 Settings…* y *Extensions → Manage Extensions…* abren la ventana Settings en
 su página. *View → Show Hidden Files* (**Ctrl+H**), *View → Theme* y *View
@@ -3318,6 +3723,9 @@ security mode; *Check Now* sigue funcionando.
   área, tamaño y rotación del log file, terminal, agrupar mensajes repetidos (`0o600`).
 - `~/.local/state/axross/logs/axross.log` — log rotativo (5 MiB, 3 ficheros rotados
   salvo que *Edit → Settings… → Logging* diga otra cosa; `0o600`).
+- `~/.local/state/axross/logs/crash.log` — la pila de cada hilo en un crash, con
+  `kill -USR1 <pid>` y tras un cuelgue de la GUI de 10 s; una línea por arranque
+  (`0o600`, movido a `crash.log.1` pasado 1 MiB).
 
 ## A dónde ir después
 

@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import weakref
 from collections import deque
 
 from PyQt6 import sip
 from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
+from PyQt6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor, QTextOption
 from PyQt6.QtWidgets import (
     QComboBox,
     QDockWidget,
@@ -45,6 +46,31 @@ OTHER_AREA = "other"
 #: question) a DEBUG flood from worker threads grew Qt's event queue without
 #: a bound. The oldest records beyond this are dropped and counted.
 INBOX_MAX = 20_000
+#: Characters of one record the dock shows; the rest is cut, with a note
+#: (:func:`display_text`). Qt lays out a run without a break opportunity in
+#: quadratic time: one record of 1 MiB of escaped binary (``\x00\x01...``)
+#: held the GUI thread for 47 s, 2 MiB for 193 s, ~31 MiB for 12 hours
+#: (axross 0.15.188 - and every repaint, resize or filter change again).
+RECORD_DISPLAY_CHARS = 8 * 1024
+#: Characters one write to the view takes at most; the rest waits for the
+#: next write (WRITE_INTERVAL_MS later).
+WRITE_BUDGET_CHARS = 256 * 1024
+#: Characters waiting to be written at most; the oldest beyond are dropped
+#: and counted, as the count cap does.
+PENDING_MAX_CHARS = 2 * 1024 * 1024
+#: How often the view is written at most while records arrive (ms): a write
+#: a turn of the event loop cost a 100,000-file copy 135,000 writes, 29 s of
+#: the GUI thread. A record after a quiet spell is written at once.
+WRITE_INTERVAL_MS = 75
+
+
+def display_text(message: str, limit: int = RECORD_DISPLAY_CHARS) -> str:
+    """*message* as the dock shows it: at most *limit* characters, the rest
+    replaced by a note of how many bytes were cut (the log file has them)."""
+    if len(message) <= limit:
+        return message
+    cut = len(message[limit:].encode("utf-8", "replace"))
+    return message[:limit] + f" (\u2026 {cut} bytes cut, the log file has them)"
 
 
 class _LogSignalBridge(QObject):
@@ -112,7 +138,8 @@ class _QtLogHandler(logging.Handler):
             self._closed = True  # (its dock deleted without shutdown())
             return
         try:
-            msg = self.format(record)
+            # Cut on the logging thread: the GUI thread never holds the rest.
+            msg = display_text(self.format(record))
             bridge.push(msg, record.levelno, LA.area_of(record.name) or "")
         except RuntimeError as exc:
             if "has been deleted" in str(exc):
@@ -241,6 +268,10 @@ class LogDock(QDockWidget):
         self._log_view.setStyleSheet(
             "QPlainTextEdit { background-color: #1e1e1e; color: #d4d4d4; }"
         )
+        # Wrapped anywhere: the layout of a long line stays linear (at a word
+        # boundary Qt searched each line's break again: quadratic in a run
+        # without one - 16 s for 512 KiB at 300 px, 0.06 s this way).
+        self._log_view.setWordWrapMode(QTextOption.WrapMode.WrapAnywhere)
         layout.addWidget(self._log_view, stretch=1)
         # The scroll range also changes after a record: when the layout runs
         # late (a dock behind another tab), on a resize, when the line cap
@@ -257,10 +288,12 @@ class LogDock(QDockWidget):
         # written together (_write_pending): a burst is one edit per run of
         # lines of one level, not one edit, label and scroll per record.
         self._pending: list[tuple[str, int]] = []
+        self._pending_chars = 0
         self._formats: dict[int, QTextCharFormat] = {}
         self._write_timer = QTimer(self)
         self._write_timer.setSingleShot(True)
         self._write_timer.setInterval(0)
+        self._last_write = float("-inf")
         self._write_timer.timeout.connect(self._write_pending)
 
     def _install_handler(self) -> None:
@@ -307,6 +340,7 @@ class LogDock(QDockWidget):
             self._on_log_record(message, level, area)
 
     def _on_log_record(self, message: str, level: int, area: str = "") -> None:
+        message = display_text(message)  # (cut by the handler already; a direct call too)
         self._records.append((message, level, area))
         cap = self._log_view.maximumBlockCount()
         if cap > 0 and len(self._records) > cap + 50:
@@ -315,15 +349,27 @@ class LogDock(QDockWidget):
         if not self._passes(level, area):
             return
         self._pending.append((message, level))
+        self._pending_chars += len(message)
         if cap > 0 and len(self._pending) > 2 * cap:
             # Only the newest lines are shown; the GUI thread fell behind.
             # Counted all the same, as the cap's own drops are.
             cut = len(self._pending) - cap
+            self._pending_chars -= sum(len(m) for m, _lv in self._pending[:cut])
             del self._pending[:cut]
             self._msg_count += cut
+        while self._pending_chars > PENDING_MAX_CHARS and len(self._pending) > 1:
+            dropped, _lv = self._pending.pop(0)
+            self._pending_chars -= len(dropped)
+            self._msg_count += 1
         if not self._write_timer.isActive():
-            self._write_timer.start()
+            self._schedule_write()
             self.activity.emit()  # once per burst, as its first record arrives
+
+    def _schedule_write(self) -> None:
+        """The next write: at once after a quiet spell, else WRITE_INTERVAL_MS
+        after the last one."""
+        since = (time.monotonic() - self._last_write) * 1000
+        self._write_timer.start(int(max(0, WRITE_INTERVAL_MS - since)))
 
     def _format(self, level: int) -> QTextCharFormat:
         fmt = self._formats.get(level)
@@ -334,16 +380,28 @@ class LogDock(QDockWidget):
         return fmt
 
     def _write_pending(self) -> None:
-        """Write the records collected since the last turn of the event loop."""
-        pending, self._pending = self._pending, []
-        if not pending:
+        """Write the records collected since the last write: at most
+        WRITE_BUDGET_CHARS of them, the rest WRITE_INTERVAL_MS later."""
+        if not self._pending:
             return
-        self._msg_count += len(pending)
         # The view keeps its newest lines only: older records of the burst
         # would be written just to be dropped again.
         cap = self._log_view.maximumBlockCount()
-        if cap > 0:
-            pending = pending[-cap:]
+        if cap > 0 and len(self._pending) > cap:
+            skipped = len(self._pending) - cap
+            self._pending_chars -= sum(len(m) for m, _lv in self._pending[:skipped])
+            del self._pending[:skipped]
+            self._msg_count += skipped
+        taken, budget = 0, WRITE_BUDGET_CHARS
+        while taken < len(self._pending) and (taken == 0 or budget > 0):
+            budget -= len(self._pending[taken][0])
+            taken += 1
+        pending, self._pending = self._pending[:taken], self._pending[taken:]
+        self._pending_chars = sum(len(m) for m, _lv in self._pending)
+        self._last_write = time.monotonic()
+        if self._pending and not self._write_timer.isActive():
+            self._schedule_write()
+        self._msg_count += len(pending)
         # A cursor of its own: the view's cursor is where the user clicked
         # or marked text, and must stay there.
         document = self._log_view.document()
@@ -465,6 +523,7 @@ class LogDock(QDockWidget):
         if not hasattr(self, "_log_view"):
             return
         self._pending = [(m, lv) for m, lv, a in self._records if self._passes(lv, a)]
+        self._pending_chars = sum(len(m) for m, _lv in self._pending)
         self._log_view.clear()
         self._msg_count = 0
         self._write_pending()
@@ -472,6 +531,7 @@ class LogDock(QDockWidget):
 
     def _clear(self) -> None:
         self._pending.clear()  # arrived before the click: cleared with the rest
+        self._pending_chars = 0
         self._records.clear()
         self._log_view.clear()
         self._msg_count = 0

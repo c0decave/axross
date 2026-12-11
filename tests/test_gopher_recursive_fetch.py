@@ -56,9 +56,11 @@ class _GopherServer:
 
     def stop(self) -> None:
         self._stop.set()
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self._srv.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self._srv.close()
-
-
 class RecursiveFetchNamingTest(unittest.TestCase):
     def _session(self, responses: dict[str, bytes]) -> tuple[GopherSession, _GopherServer]:
         srv = _GopherServer(responses)

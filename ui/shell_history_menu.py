@@ -17,7 +17,7 @@ from core.i18n import tr
 log = logging.getLogger(__name__)
 
 #: The submenu's title as built (through tr()).
-TITLE = "Sh&ell History"
+TITLE = "Shell &History"
 #: Each mode's entry, with its mnemonic; "" is the entry that clears the choice.
 ENTRY_LABELS = {"": "&Default", SH.OFF: "&Off", SH.SESSION: "&Session Only", SH.FULL: "&Full"}
 DEFAULT_TIP = "Local and remote shells follow their defaults in Settings ▸ Terminal"

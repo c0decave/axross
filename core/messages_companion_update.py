@@ -217,6 +217,16 @@ def release_keys() -> tuple[str, ...]:
     return tuple(MC.COMPANION_RELEASE_KEYS)
 
 
+def has_usable_key() -> bool:
+    """Whether a pinned companion release key can verify anything: a pin
+    that is no Ed25519 key, or a weak one (core.ed25519_pure.weak_key), is
+    none - with only such pins nothing is asked of GitHub or trusted from
+    the cache, as with no pin at all."""
+    from core import self_update as SU
+
+    return bool(SU._public_keys(release_keys()))
+
+
 def verify_sums(sums: bytes, signature: bytes, keys=None) -> tuple[str, dict[str, str]]:
     """:func:`parse_sums` of *sums*, after *signature* verified it with one
     of *keys* (default: the pinned ones) - nothing of it is read before."""
@@ -396,7 +406,7 @@ def load_cached(folder: Path) -> Verified:
 def cached_releases() -> list[Verified]:
     """Every verified release in the cache, oldest first - each checked
     again (see the module); one that fails is left out (and logged)."""
-    if not release_keys():
+    if not has_usable_key():
         return []
     folder = releases_dir()
     try:
@@ -543,7 +553,7 @@ def check(*, opener=None, cancel=None, progress=None, installed: str = "") -> Ch
     the release fails."""
     from core import self_update as SU
 
-    if not release_keys():
+    if not has_usable_key():
         raise CompanionUpdateError(tr("This axross pins no companion release key: companion "
                                       "updates cannot be checked."))
     try:
@@ -612,8 +622,8 @@ def auto_check_allowed(now: float | None = None, environ=None) -> tuple[bool, st
     allowed, why = SU.start_check_allowed(environ)
     if not allowed:
         return False, why
-    if not release_keys():
-        return False, "no companion release key is pinned"
+    if not has_usable_key():
+        return False, "no usable companion release key is pinned"
     when, _text = last_check()
     now = time.time() if now is None else now
     if when is not None and 0 <= now - when < CHECK_INTERVAL_S:

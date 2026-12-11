@@ -408,19 +408,32 @@ class WinRMSession(SessionLifecycle):
             proxy_username,
             proxy_password,
         )
-        try:
-            self._session = winrm.Session(  # type: ignore[union-attr]
-                self._endpoint,
+        endpoint = self._endpoint
+
+        def build(timeout_sec: int):
+            """A pywinrm session to this endpoint, with this session's
+            authentication, certificate check and proxy - its own HTTP
+            connection (a terminal's: core.remote_shell). The credentials
+            stay where they are, in this closure and pywinrm's objects."""
+            built = winrm.Session(  # type: ignore[union-attr]
+                endpoint,
                 auth=(username, password),
                 transport=transport,
                 server_cert_validation=("validate" if verify_ssl else "ignore"),
-                operation_timeout_sec=operation_timeout_sec,
-                read_timeout_sec=int(operation_timeout_sec) + _READ_TIMEOUT_MARGIN_SEC,
+                operation_timeout_sec=timeout_sec,
+                read_timeout_sec=int(timeout_sec) + _READ_TIMEOUT_MARGIN_SEC,
                 # pywinrm's own proxy setting covers the requests it sends
                 # while building its session (the encryption setup);
                 # None: no proxy from the environment either.
                 proxy=proxies.get(scheme) or None,
             )
+            WinRMSession._pin_endpoint(built, endpoint)
+            WinRMSession._apply_session_overrides(built, proxies)
+            return built
+
+        self._build_session = build
+        try:
+            self._session = build(operation_timeout_sec)
         except (
             InvalidCredentialsError,
             WinRMTransportError,
@@ -429,8 +442,6 @@ class WinRMSession(SessionLifecycle):
             OSError,
         ) as exc:
             raise OSError(f"WinRM connect to {host}: {exc}") from exc
-        self._pin_endpoint(self._session, self._endpoint)
-        self._apply_session_overrides(self._session, proxies)
         # Endpoint goes to INFO (operational); the username is PII —
         # keep it at DEBUG so it doesn't ship to centralised logs by
         # default. Anyone debugging an auth issue can flip the level.
@@ -503,6 +514,29 @@ class WinRMSession(SessionLifecycle):
                     "pywinrm's requests session; refusing direct traffic."
                 ) from exc
             raise
+
+    #: close() was called: no terminal is opened from it any more.
+    _closed = False
+
+    def close(self) -> None:
+        """Nothing to end on the server (every script ran in a shell of its
+        own); marks the session closed."""
+        self._closed = True
+
+    def terminal_protocol(self, operation_timeout_sec: int = 2):
+        """A pywinrm Protocol of its own for an interactive shell
+        (core.remote_shell's WinRM terminal): the same endpoint, sign-in,
+        certificate check, proxy and User-Agent as this session, another
+        HTTP connection - a shell's receive waits on the server, and
+        pywinrm takes one call at a time (this session's lock). A short
+        *operation_timeout_sec* keeps a typed line from waiting long."""
+        build = self.__dict__.get("_build_session")
+        if build is None or self._closed:
+            raise OSError(errno.ENOTCONN, "WinRM: this session cannot open a terminal")
+        try:
+            return build(int(operation_timeout_sec)).protocol
+        except (InvalidCredentialsError, WinRMTransportError, WinRMError, ValueError) as exc:
+            raise OSError(f"WinRM terminal to {getattr(self, '_host', '?')}: {exc}") from exc
 
     # ------------------------------------------------------------------
     # FileBackend protocol — required surface

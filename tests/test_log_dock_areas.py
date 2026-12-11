@@ -29,7 +29,7 @@ UI = logging.getLogger("ui.main_window")
 OTHER = logging.getLogger("test.log_dock_areas")
 
 
-def pump(seconds: float = 0.05) -> None:
+def pump(seconds: float = 0.15) -> None:  # (the dock writes at most every 75 ms: ui.log_dock)
     end = time.time() + seconds
     while time.time() < end:
         APP.processEvents()

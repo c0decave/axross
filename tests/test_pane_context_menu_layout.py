@@ -232,26 +232,28 @@ def test_happy_entries_are_grouped_in_a_fixed_order(window) -> None:
         return next(i for i, g in enumerate(groups) if command in g)
 
     order = [
-        "open", "rename", "copy-to-target", "trash", "new-menu",
+        "open", "rename", "analyse-menu",
     ]
     positions = [group_of(c) for c in order]
     assert positions == sorted(positions) and len(set(positions)) == len(positions), groups
-    assert group_of("copy") == group_of("rename") == group_of("cut")
-    assert group_of("move-to-target") == group_of("copy-to-target")
-    assert group_of("delete") == group_of("trash")
-    # Open Terminal Here in the first group (the user: an important feature);
-    # New ▸ (New Folder, New File…), then Properties, Analyse, Tags and More
-    # in one group; Pack ▸ under More (its toolbar button and the Actions
-    # menu keep it at hand). So the first level, with Tags ▸ and the
-    # terminal on it, still fits 1024x600 in one column.
-    assert group_of("terminal") == group_of("open")
+    # Open, Open With ▸, New Folder, New File… and Send to Workspace ▸ first
+    # (the user; ui.menu_order), Extract… (an archive) and Open Terminal Here
+    # in their group (the user: an important feature); copy, cut, rename,
+    # copy / move to the target pane, trash and delete in one group (three
+    # did not fit 1024x600 any more); Analyse, Tags, More and Properties -
+    # the last entry - in one group. Pack ▸ under More (its toolbar button
+    # and the Actions menu keep it at hand).
     top = _top(_menu(pane, "notes.txt"))
-    assert list(top).index("properties") < list(top).index("tags-menu") \
-        < list(top).index("more-menu")
-    assert group_of("new-menu") == group_of("properties") == group_of("analyse-menu") \
-        == group_of("tags-menu") == group_of("more-menu")
-    new = _top(top["new-menu"].menu())
-    assert list(new) == ["new-folder", "new-file"]
+    assert list(top)[:6] == ["open", "open-with", "new-folder", "new-file",
+                             "send-to-workspace", "terminal"], list(top)
+    assert group_of("terminal") == group_of("open") == group_of("new-file")
+    assert group_of("copy") == group_of("rename") == group_of("cut") \
+        == group_of("copy-to-target") == group_of("move-to-target") \
+        == group_of("trash") == group_of("delete")
+    assert list(top).index("tags-menu") < list(top).index("more-menu")
+    assert group_of("analyse-menu") == group_of("tags-menu") == group_of("more-menu") \
+        == group_of("properties")
+    assert groups[-1][-1] == "properties", groups
     # Round 6: Refresh, Copy Path, Links and Metadata live under More;
     # Refresh comes first there.
     more = top["more-menu"].menu()

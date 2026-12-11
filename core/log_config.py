@@ -400,21 +400,47 @@ def escape_log_text(text: str, *, lines: bool = False) -> str:
     return (_TRACE_ESCAPED if lines else _LOG_ESCAPED).sub(_escape, text)
 
 
+#: Characters of one record's message in every log (file, terminal, the
+#: Log dock), escaped; the rest is cut, with a note. A multi-MB line (binary
+#: data in a message, escaped four times its size) froze the Log dock for
+#: hours and made a log file of one line (axross 0.15.188).
+MESSAGE_MAX_CHARS = 64 * 1024
+#: The same for a traceback or a stack (line breaks kept: no layout trap,
+#: only size).
+TRACE_MAX_CHARS = 256 * 1024
+
+
+def cap_text(text: str, limit: int) -> str:
+    """*text* cut to *limit* characters, with a note of how many were cut."""
+    if len(text) <= limit:
+        return text
+    return text[:limit] + f" (\u2026 {len(text) - limit} characters cut)"
+
+
 class EscapingFormatter(logging.Formatter):
     """A formatter whose message holds no control character: what a server
     names (a file, an error text) cannot write escape sequences or extra
     lines into the log file or the terminal. A traceback keeps its line
-    breaks and loses the rest."""
+    breaks and loses the rest. Neither is longer than MESSAGE_MAX_CHARS /
+    TRACE_MAX_CHARS: the rest is cut, with a note."""
 
     def formatMessage(self, record: logging.LogRecord) -> str:  # noqa: N802 - logging's name
-        record.message = escape_log_text(record.message)
+        message = record.message
+        # (cut before the escapes as well: a 50 MB message is not escaped whole)
+        escaped = escape_log_text(message[:MESSAGE_MAX_CHARS])
+        if len(message) > MESSAGE_MAX_CHARS or len(escaped) > MESSAGE_MAX_CHARS:
+            escaped = (escaped[:MESSAGE_MAX_CHARS]
+                       + f" (\u2026 cut: the message had {len(message)} characters)")
+        record.message = escaped
         return super().formatMessage(record)
 
     def formatException(self, ei) -> str:  # noqa: N802 - logging's name
-        return escape_log_text(super().formatException(ei), lines=True)
+        return cap_text(escape_log_text(super().formatException(ei), lines=True),
+                        TRACE_MAX_CHARS)
 
     def formatStack(self, stack_info: str) -> str:  # noqa: N802 - logging's name
-        return escape_log_text(super().formatStack(stack_info), lines=True)
+        return cap_text(escape_log_text(super().formatStack(stack_info), lines=True),
+                        TRACE_MAX_CHARS)
 
 
 def _make_file_handler(path: Path, settings: LogSettings) -> logging.Handler:
@@ -506,9 +532,9 @@ def _known_names() -> set[str]:
     try:
         import pkgutil
 
-        import core
+        import core as core_package
 
-        names.update(f"core.{m.name}" for m in pkgutil.iter_modules(core.__path__))
+        names.update(f"core.{m.name}" for m in pkgutil.iter_modules(core_package.__path__))
     except Exception as exc:  # noqa: BLE001 - a frozen build may not list modules
         log.debug("Listing the core modules for logging failed: %s", exc)
     return names

@@ -182,6 +182,10 @@ class TaggedFilesDialog(QDialog):
         self.files.verticalHeader().setVisible(False)
         self.files.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.files.horizontalHeader().setStretchLastSection(True)
+        # Narrower than its columns: scrolls sideways, Shift+wheel too.
+        from ui.column_fit import enable_horizontal_scroll
+
+        enable_horizontal_scroll(self.files)
         self.files.setSortingEnabled(True)
         self.files.doubleClicked.connect(lambda _i: self.go_to_selected())
         split.addWidget(self.tags)

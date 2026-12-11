@@ -94,9 +94,11 @@ class _FakeRedis:
             conn.close()
 
     def close(self) -> None:
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self._listener.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self._listener.close()
-
-
 class RedisProxyTest(_ProxyCase):
     def setUp(self) -> None:
         super().setUp()
@@ -654,9 +656,11 @@ class _FakeTftpServer:
                 transfer.close()
 
     def close(self) -> None:
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self._sock.close()
-
-
 class TftpProxyTest(_ProxyCase):
     def test_read_goes_through_socks5_udp(self) -> None:
         from core.tftp_client import TftpSession

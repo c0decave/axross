@@ -657,16 +657,22 @@ def check(current: str | None = None, fetcher=None) -> CheckResult:
 # -- the signature and the checksums --------------------------------------------------------------
 
 def _keys(keys) -> list[bytes]:
+    """The usable keys among *keys* (base64 of the raw 32 bytes): one that is none, or a weak one
+    (core.ed25519_pure.weak_key: small order or non-canonical - anyone forges its signature), is skipped."""
+    from core.ed25519_pure import weak_key
+
     usable = []
     for key in keys:
         try:
             raw = b64decode(key, validate=True) if isinstance(key, str) else b""
         except (Base64Error, ValueError):
             raw = b""
-        if len(raw) == 32:
-            usable.append(raw)
-        else:
+        if len(raw) != 32:
             log.error("update: a pinned key is not 32 bytes of base64 - skipped")
+        elif weak_key(raw):
+            log.error("update: a pinned key is a weak Ed25519 key (small order or non-canonical) - skipped")
+        else:
+            usable.append(raw)
     return usable
 
 

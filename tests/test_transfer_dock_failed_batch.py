@@ -93,7 +93,8 @@ class FailedBatchBarTest(unittest.TestCase):
     def test_sad_a_batch_that_failed_entirely_says_so(self) -> None:
         for job in self.add(3):
             self.end(job, self.Status.ERROR)
-        self.assertEqual(self.bar().format(), "3 failed")
+        self.assertEqual(self.bar().format(), "0 copied, 3 failed, 0 skipped")
+        self.assertEqual(self.bar().value(), 100)  # every job ended: a full bar
         self.assertTrue(self.bar().property("endedBadly"))
         self.assertIn("color", self.bar().styleSheet())
         self.assertIn("Retry Failed", self.bar().toolTip())
@@ -101,11 +102,11 @@ class FailedBatchBarTest(unittest.TestCase):
     def test_happy_a_retry_that_succeeds_ends_on_done(self) -> None:
         [job] = self.add(1)
         self.end(job, self.Status.ERROR)
-        self.assertEqual(self.bar().format(), "1 failed")
+        self.assertEqual(self.bar().format(), "0 copied, 1 failed, 0 skipped")
         job.retried = True
         [again] = self.add(1)
         self.end(again, self.Status.DONE)
-        self.assertEqual(self.bar().format(), "Done")
+        self.assertEqual(self.bar().format(), "Done – 1 copied, 0 failed, 0 skipped")
         self.assertFalse(self.bar().property("endedBadly"))
         self.assertEqual(self.bar().styleSheet(), "")
 
@@ -114,10 +115,10 @@ class FailedBatchBarTest(unittest.TestCase):
         self.end(a, self.Status.ERROR)
         self.end(b, self.Status.CANCELLED)
         self.end(c, self.Status.DONE)
-        self.assertEqual(self.bar().format(), "1 failed, 1 cancelled")
+        self.assertEqual(self.bar().format(), "1 copied, 1 failed, 0 skipped, 1 cancelled")
         self.mgr.job_updated.emit(c.job_id)  # a late signal recomputes the bar
         self.settle()
-        self.assertEqual(self.bar().format(), "1 failed, 1 cancelled")
+        self.assertEqual(self.bar().format(), "1 copied, 1 failed, 0 skipped, 1 cancelled")
         self.dock._clear_finished()
         self.assertFalse(self.bar().property("endedBadly"))
 

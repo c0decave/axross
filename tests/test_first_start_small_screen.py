@@ -5,8 +5,9 @@ Reported: with both panes and the Bookmarks sidebar, the Name column was
 60 px of a 445 px pane ("p...") while Size, Modified, Permissions and
 Owner kept their full widths; an empty Transfers dock took ~290 px of
 the height and the empty sidebar ~330 px of the width, leaving 3-5 file
-rows. Name now gets its width first (the other columns shrink, then the
-rightmost step aside), and the docks start small on a first start only.
+rows. Name now gets its width first (the other columns shrink; past
+that the pane scrolls sideways - no column is hidden), and the docks
+start small on a first start only.
 """
 
 from __future__ import annotations
@@ -103,10 +104,14 @@ def test_happy_a_20_character_name_is_whole_in_each_default_pane(home, windows, 
         need = table.sizeHintForIndex(pane._proxy.index(_name_row(pane), 0)).width()
         width = table.horizontalHeader().sectionSize(0)
         assert width >= need, (size, width, need)
-        # the columns still fill the pane exactly
+        # every column is there: they fill the pane, or the pane scrolls
+        # sideways to the ones beyond its edge
         header = table.horizontalHeader()
-        shown = [c for c in range(header.count()) if not header.isSectionHidden(c)]
-        assert sum(header.sectionSize(c) for c in shown) == table.viewport().width()
+        assert not any(header.isSectionHidden(c) for c in range(header.count()))
+        total = sum(header.sectionSize(c) for c in range(header.count()))
+        assert total >= table.viewport().width()
+        bar = table.horizontalScrollBar()
+        assert bar.maximum() == total - table.viewport().width(), (size, total)
 
 
 @pytest.mark.parametrize("size", [(1280, 800), (1366, 768)])

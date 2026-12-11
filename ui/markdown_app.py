@@ -21,6 +21,14 @@ and Help > Updates: the one-file programs update themselves from the signed
 releases (core.markdown_update, ui.markdown_update_ui); ``--check-update``,
 ``--update`` and ``--update-mode`` do it without a window, ``--self-test`` is
 what the updater runs a new program with before it replaces this one.
+
+Started from a terminal, the window gives the terminal back as axross's
+does (core.startup_guard.should_detach / detach_from_terminal): the program
+starts itself again in a session of its own, stdio on /dev/null, and the
+prompt returns once the window is shown (window_detaches). ``--foreground``
+(``-F``), ``--debug`` and ``--verbose`` keep it in the terminal; every mode
+without a window (``--term``, ``--html``, ``--help``, ``--version``, the
+updates, the workers) never goes.
 """
 
 from __future__ import annotations
@@ -35,6 +43,14 @@ NAME = "axross-markdown"
 TITLE = "Markdown Viewer"
 #: What Open… offers first.
 FILTER = "Markdown (*.md *.markdown *.mdown *.mkd);;All files (*)"
+#: Variables that keep a window start in the terminal: a build's start tests.
+STAY_ENV = ("AXROSS_SMOKE_MS", "AXROSS_SMOKE_GUI_MS", "AXROSS_BUNDLE_SMOKE")
+#: How long a detached start watches its child when the startup watchdog's
+#: bound is switched off (AXROSS_STARTUP_WATCHDOG_SECONDS=0), as axross.
+DETACH_CHECK_SECONDS = 1.0
+#: The pipe to the parent of a detached start (core.startup_guard), taken
+#: from the environment in main(); told once the first window is shown.
+_NOTIFY_FD: list = [None]
 
 
 class MarkdownApp:
@@ -60,7 +76,20 @@ class MarkdownApp:
                                           editor=self.edit, view_menu=self.view_menu, help_menu=self.help_menu)
             self.viewers.append(viewer)
             opened.append(viewer)
+            self._quit_key(viewer)
         return opened
+
+    def _quit_key(self, viewer) -> None:
+        """Ctrl+Q in a viewer quits the program, as File > Quit of its editor
+        does (a viewer has no menu bar: its [x] and Esc close the one window)."""
+        from PyQt6.QtGui import QKeySequence, QShortcut
+
+        QShortcut(QKeySequence("Ctrl+Q"), viewer).activated.connect(self.quit)
+
+    def quit(self):
+        """Quit (quit_program): the editor window asks about its unsaved tabs
+        first - a Cancel keeps it and the viewers - then every window closes."""
+        return quit_program()
 
     def ask_open(self, viewer) -> list:
         """Open…: the files chosen, each in a viewer; a viewer that showed no
@@ -179,6 +208,21 @@ class MarkdownApp:
         return window
 
 
+def quit_program():
+    """The program's one Quit (ui.editor_window.quit_windows): File > Quit of
+    the editor, Ctrl+Q in a viewer and every QEvent.Quit - on macOS the
+    application menu's Quit in front of a viewer and Dock > Quit, and the
+    last window closed (ui.standalone_app.routed_quit_application).
+
+    Not a session's end: Wayland and systemd end the program with SIGTERM,
+    Windows ends it after WM_ENDSESSION, nothing asked - as before. Qt's
+    commitDataRequest is not used: on X11 it also comes for a session's
+    checkpoint, which must not quit the program, and Qt says not which."""
+    from ui.editor_window import quit_windows
+
+    return quit_windows()
+
+
 def build(app, args: list[str]):
     """The windows for *args* (files; none: a viewer without one)."""
     from core.markdown_settings import window_state_path
@@ -195,6 +239,13 @@ def build(app, args: list[str]):
 
     if smoke_ms_from_env() is None:  # (a build's start test asks no network)
         controller().start()  # (the checks at the start and every 24 hours, on a thread of their own)
+    fd, _NOTIFY_FD[0] = _NOTIFY_FD[0], None
+    if fd is not None:  # (a detached start: its parent gives the terminal back once the window is up)
+        from PyQt6.QtCore import QTimer
+
+        from core.startup_guard import tell_shown
+
+        QTimer.singleShot(0, lambda: tell_shown(fd))
     return None
 
 
@@ -363,8 +414,39 @@ def _parser():
                         help="install a newer release - the one-file programs (pip: says the command) - and exit")
     parser.add_argument("--update-mode", choices=("off", "notify", "auto"),
                         help="the window's checks for updates: off, notify (the default) or auto (install), kept")
+    parser.add_argument("-F", "--foreground", action="store_true",
+                        help="keep the terminal: started from one, the window otherwise goes to the background and "
+                             "the prompt returns at once")
+    parser.add_argument("--debug", action="store_true",
+                        help="debug messages, in the log file and on the terminal (stays in the foreground)")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="the log on the terminal as well as in its file (stays in the foreground)")
     parser.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
     return parser
+
+
+def window_detaches(options, environ, streams, platform: str = os.name, system: str = sys.platform) -> bool:
+    """Whether the window's start gives the terminal back (*options* parsed
+    by _parser; every mode without a window has returned before):
+    core.startup_guard.should_detach, kept in the terminal by --foreground,
+    --debug and --verbose and by a build's start tests (STAY_ENV)."""
+    from core.startup_guard import should_detach
+
+    stay = bool(options.foreground or options.debug or options.verbose)
+    return should_detach(stay, environ, streams, platform, system, stay_env=STAY_ENV)
+
+
+def _detach() -> bool:
+    """The window started again in the background (core.startup_guard): True
+    once it is up, or still starting after the watchdog's bound (said); False
+    when it could not start or ended at once with an error - then it runs
+    here, where the error reaches the terminal."""
+    from core import startup_guard as SG
+
+    bound = SG.watchdog_seconds(os.environ)
+    if bound > 0:
+        return SG.detach_from_terminal(SG.child_command(), bound, program=NAME)
+    return SG.detach_from_terminal(SG.child_command(), DETACH_CHECK_SECONDS, program=NAME, report_timeout=False)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -394,7 +476,8 @@ def main(argv: list[str] | None = None) -> int:
 
         return terminal([a for a in rest if a not in TERMINAL], prog=NAME)
     if rest[:1] == ["--script"]:  # (a build's check: ui.standalone_app.bundle_check)
-        return run(NAME, TITLE, "markdown", build, argv, smoke_ms=smoke_ms_from_env())
+        return run(NAME, TITLE, "markdown", build, argv, smoke_ms=smoke_ms_from_env(),
+                   quit_handler=quit_program)
     for at in range(len(rest) - 2):  # ("--html -- -x.md": a file whose name begins with a dash)
         if rest[at] == "--html" and rest[at + 1] == "--":
             rest[at:at + 3] = ["--html=" + rest[at + 2]]
@@ -418,9 +501,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{NAME}: --html takes one file (- for standard input)", file=sys.stderr)
             return 2
         return export_html_main([options.html])
+    # From a terminal: to the background, as axross's window (only for the command line itself - main(argv)
+    # called with a list of its own, a test's, never starts the process again)
+    from core import startup_guard as SG
+
+    detach = argv is None and window_detaches(options, os.environ, (sys.stdout, sys.stderr))
+    SG.consume_detached_marker(os.environ)  # (the child: its own starts of the program detach as any)
+    _NOTIFY_FD[0] = SG.take_notify_fd(os.environ)
+    if detach and _detach():
+        return 0
     try:
+        from core.markdown_cli import program_version
+
         return run(NAME, TITLE, "markdown", build, [args[0] if args else NAME, *options.files],
-                   smoke_ms=smoke_ms_from_env())
+                   smoke_ms=smoke_ms_from_env(), quit_handler=quit_program,
+                   version=program_version(), debug=options.debug, verbose=options.verbose)
     except ImportError as exc:  # (a system library Qt needs is missing: said, not a traceback)
         said = missing_library(exc)
         if said is None:

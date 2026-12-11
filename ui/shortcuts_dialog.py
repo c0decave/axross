@@ -84,7 +84,7 @@ SHORTCUTS: list[tuple[str, tuple[str, ...], str]] = [
     ("Bookmarks", ("F12",), "Show / hide the bookmark sidebar"),
     ("Pane management", ("Ctrl+Shift+H",), "Split horizontally"),
     ("Pane management", ("Ctrl+Shift+V",), "Split vertically"),
-    ("Pane management", ("Ctrl+W",), "Close the active pane"),
+    ("Pane management", ("Ctrl+W",), "Close the pane with the keyboard focus"),
     ("Pane management", ("Ctrl+Shift+L",), "Toggle the layout (H / V)"),
     ("Pane management", ("Ctrl+Shift+E",), "Equalize pane sizes"),
     ("Pane management", ("Ctrl+Shift+Left", "Ctrl+Shift+Right"), "Move the pane left / right"),

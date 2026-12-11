@@ -28,6 +28,7 @@ include docs/releases/RELEASE-NOTES-0.15.185.md
 include docs/releases/RELEASE-NOTES-0.15.186.md
 include docs/releases/RELEASE-NOTES-0.15.187.md
 include docs/releases/RELEASE-NOTES-0.15.188.md
+include docs/releases/RELEASE-NOTES-0.15.189.md
 include docs/mcp-tools.json docs/scripting-api.json
 include llms.txt
 # Belt and braces should a glob come back above.
@@ -55,7 +56,7 @@ include Dockerfile.agent Dockerfile.build Dockerfile.gui Dockerfile.mcp .dockeri
 include .github/workflows/*.yml
 # These tests are internal-only (the public mirror drops them too).
 exclude tests/test_scrub_rules.py tests/test_export_mirror.py tests/test_public_export.py
-exclude tests/test_docs_public_refs.py
+exclude tests/test_docs_public_refs.py tests/test_private_release_spec_copy.py
 exclude tests/test_peer_*
 exclude tests/test_hardening_regressions.py tests/test_defense_in_depth_layers.py
 exclude tests/test_sidecar_overlay_safety.py tests/test_scan_exclude_paths.py

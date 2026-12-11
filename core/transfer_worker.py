@@ -7,6 +7,7 @@ import contextvars
 import errno
 import hashlib
 import io
+import itertools
 import logging
 import os
 import re
@@ -37,6 +38,9 @@ log = logging.getLogger(__name__)
 
 PROGRESS_INTERVAL = 0.1  # Minimum seconds between progress signals
 SPEED_WINDOW = 3.0  # Seconds for rolling speed average
+#: A job given back to the queue (no channel came free on its server): the
+#: worker pauses this long before it takes the next one (s).
+REQUEUE_PAUSE_S = 0.5
 # 1 MiB per read/write: protocols that do one synchronous request per call
 # (SMB via smbclient, ...) paid a round trip per 64 KiB before.
 CHUNK_SIZE = 1024 * 1024
@@ -90,6 +94,21 @@ def _random_hex(nbytes: int) -> str:
     from core.operation_journal import random_hex
 
     return random_hex(nbytes)
+
+
+#: The job ids of this process: a random start, then one up per job (modulo
+#: 2**32, still JOB_ID_LEN hex digits) - never the same id twice in one run
+#: of axross, unlike 32 random bits each (a job the panel counted as an
+#: earlier one); the random start keeps two processes' partials apart.
+_job_numbers = itertools.count(int.from_bytes(os.urandom(JOB_ID_LEN // 2), "big"))
+_job_number_lock = threading.Lock()
+
+
+def new_job_id() -> str:
+    """A job id unique within this process (see :data:`_job_numbers`)."""
+    with _job_number_lock:
+        number = next(_job_numbers)
+    return f"{number % (1 << (4 * JOB_ID_LEN)):0{JOB_ID_LEN}x}"
 
 
 def source_fingerprint(item) -> str:
@@ -484,7 +503,7 @@ class _DestinationKept(Exception):
 class TransferJob:
     """Represents a single file transfer."""
 
-    job_id: str = field(default_factory=lambda: _random_hex(JOB_ID_LEN // 2))
+    job_id: str = field(default_factory=lambda: new_job_id())
     source_path: str = ""
     dest_path: str = ""
     direction: TransferDirection = TransferDirection.DOWNLOAD
@@ -571,6 +590,13 @@ class TransferJob:
     # queued after it (TransferWorker._prefetch_small_files); the copy takes
     # them instead of opening the source. None: the copy reads the source.
     prefetched: bytes | None = field(default=None, repr=False, compare=False)
+    # How long the job has waited for a resource of a server (an SFTP
+    # channel: core.ssh_client), kept while it goes back to the queue and
+    # cleared when it ends (core.transfer_hooks.set_job_wait_state).
+    channel_wait: dict = field(default_factory=dict, repr=False, compare=False)
+    # Queued as a file because the server allowed no channel to ask what
+    # the source is (core.transfer_manager): a folder says so when it runs.
+    source_kind_unknown: bool = field(default=False, repr=False, compare=False)
 
     @property
     def eta_seconds(self) -> float:
@@ -786,6 +812,18 @@ def _was_cancelled(job: "TransferJob", exc: BaseException) -> bool:
     return False
 
 
+def _note_progress(job: TransferJob) -> None:
+    """Bytes of *job* moved: its servers' channel waits are no stall
+    (core.ssh_client.CHANNEL_STALL_FAIL_S)."""
+    for backend in (job.source_backend, job.dest_backend):
+        note = getattr(backend, "note_progress", None)
+        if callable(note):
+            try:
+                note()
+            except Exception:  # noqa: BLE001 - a note only
+                log.debug("note_progress failed", exc_info=True)
+
+
 def _without_traceback(exc: BaseException) -> BaseException:
     """*exc* (and the exceptions it was raised from) without their
     tracebacks: a failed job keeps its exception for the Transfers panel,
@@ -916,6 +954,7 @@ class TransferWorker(QObject):
     def run(self) -> None:
         """Main loop — processes jobs from the queue."""
         log.info("Transfer worker started")
+        transfer_hooks.mark_worker_thread()
         if self._scheduler is not None:
             self._run_shared()
         else:
@@ -929,21 +968,132 @@ class TransferWorker(QObject):
     def _run_shared(self) -> None:
         """Take jobs from the shared scheduler until :meth:`stop`."""
         scheduler = self._scheduler
+        used: dict[int, object] = {}  # the backends of the jobs since the last idle
+
+        def idle() -> None:
+            # Nothing to run now: what this worker holds on a server goes
+            # (an SFTP channel - OpenSSH counts it against MaxSessions, and
+            # a channel kept for good starved new shells and panes).
+            for backend in used.values():
+                release = getattr(backend, "release_thread_channel", None)
+                if callable(release):
+                    release()
+            used.clear()
+
         while self._running:
-            taken = scheduler.take(self._index, lambda: not self._running)
+            taken = scheduler.take(self._index, lambda: not self._running, idle)
             if taken is None:
                 break
             job, claimed = taken
+            # Going on to a job on other servers: the channels of the ones it
+            # does not use go now, not only when the worker idles - a worker
+            # busy elsewhere kept its channel on a server at its limit, where
+            # another worker waited for one and failed its job after
+            # CHANNEL_WAIT_S (release review 3 of 0.15.189, M3).
+            keep = {id(b) for b in (job.source_backend, job.dest_backend) if b is not None}
+            for key in [k for k in used if k not in keep]:
+                release = getattr(used.pop(key), "release_thread_channel", None)
+                if callable(release):
+                    try:
+                        release()
+                    except Exception:  # noqa: BLE001 - a backend's release must not stop the worker
+                        log.debug("Letting go of a channel failed", exc_info=True)
+            for backend in (job.source_backend, job.dest_backend):
+                if backend is not None:
+                    used[id(backend)] = backend
+            requeue = False
             try:
                 if claimed:
-                    self._prefetch_small_files(job)
-                    if not self._upload_small_files(job):
-                        self._process_job(job)
+                    # The whole job under its Cancel (inner hooks still take
+                    # over): its first calls - the source's stat, a move's
+                    # size - may wait for a channel the server refused, and
+                    # Cancel must end that wait at once (review 3, L1).
+                    transfer_hooks.set_job_wait_state(job.channel_wait)
+                    with transfer_hooks.active(transfer_hooks.TransferHooks(job.cancel_event)):
+                        requeue = self._channels_or_requeue(job)
+                        if not requeue:
+                            self._prefetch_small_files(job)
+                            if not self._upload_small_files(job):
+                                self._process_job(job)
                 else:
                     self._report_cancelled(job)
+            except Exception as exc:  # noqa: BLE001 - the worker goes on with the next job
+                # Escaped the job's own handling (a bug, an exception whose
+                # str() fails): the job ended without a final state, and
+                # the worker loop with it - the queue then waited for good
+                # and the bar stood still at "x of x".
+                log.exception("Transfer worker: %s ended without a final state", job.filename)
+                self._fail_unended(job, exc)
             finally:
                 job.prefetched = None
-                scheduler.done(job)
+                transfer_hooks.set_job_wait_state(None)
+                if not requeue:
+                    job.channel_wait.clear()  # (a retry later waits afresh)
+                if job.status is TransferStatus.DONE:
+                    _note_progress(job)
+                if requeue:
+                    # (what it held goes first: a worker on the other server
+                    # waits for it - then the job, back in its old place)
+                    idle()
+                    scheduler.requeue(job)
+                    self._requeue_pause()
+                else:
+                    scheduler.done(job, taking_next=self._running)
+
+    def _channels_or_requeue(self, job: TransferJob) -> bool:
+        """The job's channels, opened before it starts (a server at its
+        channel limit: core.ssh_client's wait). True: no channel came free
+        in time - the job goes back to the queue, still pending, and the
+        worker lets go of what it holds. Any other failure is the job's own
+        to meet (and report) as it runs."""
+        for backend in (job.source_backend, job.dest_backend):
+            acquire = getattr(backend, "acquire_thread_channel", None)
+            if not callable(acquire):
+                continue
+            try:
+                acquire()
+            except transfer_hooks.RequeueJob as exc:
+                log.info("Transfer %s goes back to the queue: %s", job.filename, exc)
+                return True
+            except Exception:  # noqa: BLE001 - the job meets it again and says so
+                log.debug("Opening a channel before %s failed", job.filename, exc_info=True)
+                return False
+        return False
+
+    def _requeue_pause(self) -> None:
+        """A short pause after giving a job back (the other server's worker
+        gets the channel let go first), cut short by stop()."""
+        end = time.monotonic() + REQUEUE_PAUSE_S
+        while self._running and time.monotonic() < end:
+            time.sleep(0.05)
+
+    def _fail_unended(self, job: TransferJob, exc: BaseException) -> None:
+        """Give *job* a final state (failed) when it has none yet, with the
+        signals the manager and the views count on: ``job_started`` first
+        for a job that never started, then ``job_error``. Nothing raises
+        out of here."""
+        try:
+            if job.status not in (TransferStatus.PENDING, TransferStatus.ACTIVE):
+                return
+            if job.status is TransferStatus.PENDING:
+                job.status = TransferStatus.ACTIVE
+                self.job_started.emit(job.job_id)
+            try:
+                message = str(exc) or type(exc).__name__
+            except Exception:  # noqa: BLE001 - an exception that cannot say itself
+                message = type(exc).__name__
+            message = f"internal error: {message}"
+            job.error_message = message
+            try:
+                job.error = _without_traceback(exc)
+            except Exception:  # noqa: BLE001
+                job.error = None
+            self._finish_journal(job, status="error", error=message)
+            job.status = TransferStatus.ERROR
+            self.job_error.emit(job.job_id, message)
+        except Exception:  # noqa: BLE001 - last resort: the status at least
+            log.exception("Could not end %s", getattr(job, "job_id", "?"))
+            job.status = TransferStatus.ERROR
 
     @staticmethod
     def _prefetchable(job: TransferJob, backend=None) -> bool:
@@ -996,10 +1146,18 @@ class TransferWorker(QObject):
         except Exception as exc:  # noqa: BLE001 - each job then reads its own file
             log.debug("Reading %d small files ahead failed: %s", len(chosen), exc)
             return
+        live = (TransferStatus.PENDING, TransferStatus.ACTIVE)
         for item in chosen:
             data = contents.get(item.source_path)
-            if data is not None and not item.cancel_event.is_set():
-                item.prefetched = data
+            if data is None or item.cancel_event.is_set() or item.status not in live:
+                continue
+            item.prefetched = data
+            if item.status not in live:
+                # (another worker took it and ended it while the batch was
+                # read: its end dropped its read-ahead before this one came -
+                # never kept on a job that has ended; a job ending after
+                # this drops it itself)
+                item.prefetched = None
 
     @staticmethod
     def _uploadable(job: TransferJob, dest=None) -> bool:
@@ -1064,22 +1222,34 @@ class TransferWorker(QObject):
             batch += self._scheduler.take_these(chosen)
         alone: list[TransferJob] = []
         try:
-            self._upload_batch(batch, alone)
-        finally:
-            for other in batch[1:]:
-                if other not in alone:
-                    other.prefetched = None
-        for other in alone:
             try:
-                if other.cancel_event.is_set():
-                    self._report_cancelled(other)
-                else:
-                    self._process_job(other)
+                self._upload_batch(batch, alone)
             finally:
-                if other is not job:
-                    other.prefetched = None
-        for other in batch[1:]:
-            self._scheduler.done(other)
+                for other in batch[1:]:
+                    if other not in alone:
+                        other.prefetched = None
+            for other in alone:
+                try:
+                    if other.cancel_event.is_set():
+                        self._report_cancelled(other)
+                    else:
+                        self._process_job(other)
+                except Exception as exc:  # noqa: BLE001 - the rest of the batch goes on
+                    log.exception("Transfer worker: %s ended without a final state",
+                                  other.filename)
+                    self._fail_unended(other, exc)
+                finally:
+                    if other is not job:
+                        other.prefetched = None
+        except Exception as exc:  # noqa: BLE001 - every job of the batch still ends
+            log.exception("Transfer worker: a batch of %d small files failed", len(batch))
+            for other in batch:
+                self._fail_unended(other, exc)
+        finally:
+            # The jobs taken along hold their paths until done(): released
+            # whatever happened, or a later job on those paths waited for good.
+            for other in batch[1:]:
+                self._scheduler.done(other, taking_next=True)
         return True
 
     def _upload_batch(self, batch: list[TransferJob], alone: list[TransferJob]) -> None:
@@ -1294,7 +1464,7 @@ class TransferWorker(QObject):
             job.status = TransferStatus.DONE
             self.progress.emit(job.job_id, job.total_bytes, job.total_bytes)
             self.job_finished.emit(job.job_id)
-            log.info("Transfer complete: %s", job.filename)
+            log.debug("Transfer complete: %s", job.filename)
         elif isinstance(outcome, _DestinationKept):
             job.skipped = True
             self._finish_journal(job, status="skipped", error=str(outcome))
@@ -1309,7 +1479,7 @@ class TransferWorker(QObject):
             self._finish_journal(job, status="error", error=str(outcome))
             job.status = TransferStatus.ERROR
             self.job_error.emit(job.job_id, str(outcome))
-            log.error("Transfer error for %s: %s", job.filename, outcome)
+            log.debug("Transfer error for %s: %s", job.filename, outcome)
 
     @staticmethod
     def _open_source(job: TransferJob, sequential: bool = False):
@@ -1430,6 +1600,8 @@ class TransferWorker(QObject):
 
             if job.cancel_event.is_set():
                 raise InterruptedError("Transfer cancelled")
+            if transferred:
+                _note_progress(job)  # (a wait for a channel there is no stall)
 
             job.transferred_bytes = transferred
             job.total_bytes = total
@@ -1461,6 +1633,11 @@ class TransferWorker(QObject):
         progress_callback = _JobProgress(job, report_progress)
 
         try:
+            if job.source_kind_unknown and job.source_backend.is_dir(job.source_path):
+                raise OSError(errno.EAGAIN, (
+                    "this is a folder: the server allowed no more channels when the copy "
+                    "was queued, so it could not be listed - copy it again once the server's "
+                    "shells or panes have closed"))
             # A source the backend will not let go out by a move (a Google
             # Doc: only its export would arrive) is refused before any copy.
             refuse_move_out = getattr(job.source_backend, "refuse_move_out", None)
@@ -1482,7 +1659,7 @@ class TransferWorker(QObject):
                 job.status = TransferStatus.DONE
                 send_progress(renamed, renamed)
                 self.job_finished.emit(job.job_id)
-                log.info("Transfer complete: %s (renamed)", job.filename)
+                log.debug("Transfer complete: %s (renamed)", job.filename)
                 return
             # A move compares the source's size after the copy with this, so
             # it never deletes data written to the source meanwhile.
@@ -1543,7 +1720,7 @@ class TransferWorker(QObject):
             # Final progress update
             send_progress(job.total_bytes, job.total_bytes)
             self.job_finished.emit(job.job_id)
-            log.info("Transfer complete: %s", job.filename)
+            log.debug("Transfer complete: %s", job.filename)
 
         except _DestinationKept as exc:
             job.skipped = True
@@ -1573,7 +1750,7 @@ class TransferWorker(QObject):
             self._finish_journal(job, status="error", error=str(e))
             job.status = TransferStatus.ERROR
             self.job_error.emit(job.job_id, str(e))
-            log.error("Transfer error for %s: %s", job.filename, e)
+            log.debug("Transfer error for %s: %s", job.filename, e)
 
     def _report_job_cancelled(self, job: TransferJob) -> None:
         job.error_message = "Cancelled"
@@ -1850,7 +2027,7 @@ class TransferWorker(QObject):
                         f"Integrity FAIL for {job.filename}: source {src_cs} != dest {dst_cs}"
                     )
                 job.integrity_compared = True
-                log.info(
+                log.debug(
                     "Integrity OK for %s (%s, native)",
                     job.filename,
                     src_algo,
@@ -1905,7 +2082,7 @@ class TransferWorker(QObject):
                 f"source sha256:{src_sha} != dest sha256:{dst_sha}"
             )
         job.integrity_compared = True
-        log.info(
+        log.debug(
             "Integrity OK for %s (sha256, stream)",
             job.filename,
         )
@@ -2762,7 +2939,7 @@ class TransferWorker(QObject):
         dest_backend = job.dest_backend
 
         def fresh(reason: str) -> str:
-            log.info("Not resuming %s (%s); starting afresh", temp_path, reason)
+            log.debug("Not resuming %s (%s); starting afresh", temp_path, reason)
             job.temp_path = ""
             job.resume = False
             return TransferWorker._temp_destination_path(job)

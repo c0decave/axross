@@ -46,6 +46,7 @@ gone keeps no place (only an extension that is switched off comes back).
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import weakref
 from dataclasses import dataclass
@@ -255,11 +256,13 @@ class ExtensionPanelTitleBar(DockTitleBar):
         """The right-click menu of the bar (a new one each time): Send to
         Workspace (laid out as a pane) and, in the dock area, Show Only on
         Workspace (stays a dock)."""
+        from ui import menu_order
+
         menu = QMenu(self)
-        menu.addMenu(self.move_menu)
+        menu.addMenu(self.move_menu).setProperty("axCommand", "send-to-workspace")
         if not self._pane_mode:
             self.add_binding_menu(menu)
-        return menu
+        return menu_order.install(menu, split_top=False)
 
     def show_context_menu(self, pos: QPoint) -> None:
         menu = self.context_menu()
@@ -447,9 +450,11 @@ class ExtensionPanelsMixin:
         dock.setVisible(visible)
 
     def _equalize_later(self, root: QSplitter) -> None:
-        # Once the layout has its size; a hidden root has none yet.
-        QTimer.singleShot(
-            0, lambda r=root: None if sip.isdeleted(r) else self._equalize_splitter(r))
+        # Once the layout has its size; a hidden root has none yet. (The one
+        # place every layout change is evened out: ui.layout_evener.)
+        evener = getattr(self, "_layout_evener", None)
+        if evener is not None:
+            evener.schedule(root)
 
     def reveal_extension_panel(self, dock) -> None:
         """The Extensions menu entry or the toolbar button showed *dock*: on
@@ -495,14 +500,19 @@ class ExtensionPanelsMixin:
         ws = home.ws
         holder = home.holder
         neighbour = home.neighbour
-        if _alive(holder) and self.workspace_of(holder) is ws:
-            holder.insertWidget(min(home.index, holder.count()), dock)
-        elif _alive(neighbour) and self.workspace_of(neighbour) is ws \
-                and isinstance(neighbour.parentWidget(), QSplitter):
-            holder = self._put_beside(dock, neighbour, home.orientation, home.before)
-        else:
-            holder = ws.root
-            holder.addWidget(dock)
+        # Back at the size it had (_give_size), not evened out (ui.layout_evener).
+        evener = getattr(self, "_layout_evener", None)
+        keep = evener.keep_sizes() if evener is not None and home.size > 0 \
+            else contextlib.nullcontext()
+        with keep:
+            if _alive(holder) and self.workspace_of(holder) is ws:
+                holder.insertWidget(min(home.index, holder.count()), dock)
+            elif _alive(neighbour) and self.workspace_of(neighbour) is ws \
+                    and isinstance(neighbour.parentWidget(), QSplitter):
+                holder = self._put_beside(dock, neighbour, home.orientation, home.before)
+            else:
+                holder = ws.root
+                holder.addWidget(dock)
         dock.show()
         if home.size > 0:
             size = home.size

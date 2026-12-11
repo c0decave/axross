@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -31,6 +32,8 @@ log = logging.getLogger(__name__)
 TABLE_FIT_ROWS = 100
 #: The overall bar is recomputed at most this often while jobs change.
 OVERALL_INTERVAL_MS = 250
+#: ... and at least this often, however long a pass takes.
+OVERALL_MAX_INTERVAL_MS = 2000
 
 
 def preparing_text(queued: int, total: int | None) -> str:
@@ -50,6 +53,44 @@ def files_text(percent: int, done: int, total: int) -> str:
     return tr_n(total, "{percent} – {done} of {count} file", "{percent} – {done} of {count} files",
                 percent=format_percent(percent), done=format_count(done),
                 count=format_count(total))
+
+
+#: The kinds of ended jobs a batch's summary counts.
+SUMMARY_KINDS = ("copied", "failed", "skipped", "cancelled")
+
+
+def ended_kind(job: TransferJob) -> str | None:
+    """How *job* ended, for the summary: "copied" (moved too), "skipped"
+    (the destination kept), "failed", "cancelled" - None while it runs."""
+    if job.status == TransferStatus.DONE:
+        return "skipped" if getattr(job, "skipped", False) else "copied"
+    if job.status == TransferStatus.ERROR:
+        return "failed"
+    if job.status == TransferStatus.CANCELLED:
+        return "cancelled"
+    return None
+
+
+def summary_text(counts: dict, verb: str = "copied") -> str:
+    """"98,312 copied, 1,688 failed, 0 skipped" (", 3 cancelled" when any
+    were): how a batch ended. *verb*: "copied", "moved" or "transferred"."""
+    done = counts.get("copied", 0)
+    if verb == "moved":
+        first = tr_n(done, "{count} moved", "{count} moved", count=format_count(done))
+    elif verb == "transferred":
+        first = tr_n(done, "{count} transferred", "{count} transferred",
+                     count=format_count(done))
+    else:
+        first = tr_n(done, "{count} copied", "{count} copied", count=format_count(done))
+    failed, skipped = counts.get("failed", 0), counts.get("skipped", 0)
+    parts = [first,
+             tr_n(failed, "{count} failed", "{count} failed", count=format_count(failed)),
+             tr_n(skipped, "{count} skipped", "{count} skipped", count=format_count(skipped))]
+    cancelled = counts.get("cancelled", 0)
+    if cancelled:
+        parts.append(tr_n(cancelled, "{count} cancelled", "{count} cancelled",
+                          count=format_count(cancelled)))
+    return ", ".join(parts)
 
 
 class _OverallBar(QProgressBar):
@@ -105,11 +146,18 @@ class TransferDock(QDockWidget):
         #: Bytes of this batch's done jobs the manager has dropped from its
         #: list (core.transfer_manager.MAX_DONE_KEPT): still part of the bar.
         self._batch_dropped = 0
-        #: How many of those dropped jobs there were (the file count).
-        self._batch_dropped_files = 0
         #: (failed, cancelled) of the last batch once it ended: the bar
         #: keeps saying so until the next batch or Clear Finished.
         self._ended_badly = (0, 0)
+        #: Jobs of this batch whose rows left the list (trimmed, Clear
+        #: Finished mid-batch) and whether all of its jobs were moves.
+        self._batch_dropped_ids: set[str] = set()
+        #: job id -> how it ended (SUMMARY_KINDS), for every ended job of
+        #: the batch - kept when its row leaves the list.
+        self._batch_ended: dict[str, str] = {}
+        self._batch_moves = [0, 0]  # moves, jobs
+        #: How the last batch ended: counts by kind and its verb, or None.
+        self._summary: tuple[dict, str] | None = None
         self._idle = False
         #: The window checks a copy for conflicts (note_preparing).
         self._preparing = False
@@ -197,11 +245,18 @@ class TransferDock(QDockWidget):
         # sideways for when it is narrower (the frame below), so it stays
         # short.
         self._overall_progress = _OverallBar()
-        self._overall_progress.clicked.connect(self.show_current)
+        self._overall_progress.clicked.connect(self._bar_clicked)
         self._overall_progress.setRange(0, 100)
         self._overall_progress.setValue(0)
         self._overall_progress.setTextVisible(True)
         bottom.addWidget(self._overall_progress, stretch=1)
+        # "2 of 4 at once": the jobs running now and the global cap (the
+        # Parallel transfers setting). Jobs on different connections run
+        # side by side; each connection carries as many as it can.
+        self._slots_label = QLabel()
+        self._slots_label.setObjectName("axTransferSlots")
+        self._slots_label.setProperty("role", "muted")
+        bottom.addWidget(self._slots_label)
         # With nothing queued the table and the bar ("0%") are hidden and
         # this line stands in their place: the file list gets the room.
         self._idle_label = QLabel(tr("No transfers yet. F5 copies the selection to the "
@@ -247,6 +302,7 @@ class TransferDock(QDockWidget):
         self._idle = idle
         self._table.setVisible(not idle)
         self._overall_progress.setVisible(not idle)
+        self._slots_label.setVisible(not idle)
         self._idle_label.setVisible(idle)
         self.fit_idle_minimum()
         self.idle_changed.emit(idle)
@@ -277,19 +333,21 @@ class TransferDock(QDockWidget):
         # the moment it shows.
         self._btn_cancel.setEnabled(True)
         self._batch.add(job.job_id)
+        self._batch_moves[0] += bool(getattr(job, "move", False))
+        self._batch_moves[1] += 1
         self._model.add_job(job)
         self._schedule_overall()
         self.activity.emit()
 
     def _on_jobs_trimmed(self, job_ids: list) -> None:
         for job_id in job_ids:
-            if job_id in self._batch:
-                self._batch.discard(job_id)
+            if job_id in self._batch and job_id not in self._batch_dropped_ids:
                 row = self._model._job_index.get(job_id)
                 job = self._model.get_job(row) if row is not None else None
                 if job is not None:
                     self._batch_dropped += job.total_bytes
-                    self._batch_dropped_files += 1
+                self._batch_dropped_ids.add(job_id)
+                self._note_ended(job_id, job)
         self._model.remove_jobs(job_ids)
         self._schedule_overall()
 
@@ -305,16 +363,36 @@ class TransferDock(QDockWidget):
         if updated:
             self.activity.emit()  # once per burst
 
+    def _note_ended(self, job_id: str, job: TransferJob | None = None) -> None:
+        """Count *job_id* as ended in this batch, once: the batch's "x of y
+        files" and its summary count the end signals, not the rows left in
+        the list (rows go - trimmed, cleared). How it ended is noted when
+        *job* is at hand (its row leaves the list), else read from its row
+        when the batch's summary is made - a lookup per signal cost the GUI
+        thread more than the rest of the job's signals."""
+        if job_id not in self._batch:
+            return
+        if job is not None:
+            kind = ended_kind(job)
+            if kind is not None:
+                self._batch_ended[job_id] = kind
+                return
+        if job_id not in self._batch_ended:
+            self._batch_ended[job_id] = None
+
     def _on_job_finished(self, job_id: str) -> None:
         self._btn_clear.setEnabled(True)  # at once; the overall pass refines
+        self._note_ended(job_id)
         self._on_job_updated(job_id)
 
     def _on_job_error(self, job_id: str, error: str) -> None:
+        self._note_ended(job_id)
         # A failed or cancelled job can be retried and cleared at once.
         self._btn_retry.setEnabled(True)
         self._btn_clear.setEnabled(True)
         self._on_job_updated(job_id)
-        log.warning("Transfer error: %s: %s", job_id, error)
+        # (the manager logs the failure: one line per failed file, not three)
+        log.debug("Transfer error: %s: %s", job_id, error)
         self.activity.emit()
 
     def _schedule_overall(self) -> None:
@@ -353,9 +431,42 @@ class TransferDock(QDockWidget):
             return ""
         return preparing_text(*state)
 
+    def slots_text(self) -> str:
+        """What the slots label says: "2 of 4 at once"."""
+        return self._slots_label.text()
+
+    def _update_slots(self, running: int) -> None:
+        """The jobs running now against the global cap (Settings → Files &
+        Panes → Parallel transfers)."""
+        limit = getattr(self._manager, "max_parallel", None)
+        if not isinstance(limit, int):
+            self._slots_label.setText("")
+            return
+        self._slots_label.setText(tr("{running} of {limit} at once").format(
+            running=format_count(running), limit=format_count(limit)))
+        self._slots_label.setToolTip(tr(
+            "Transfers running now, of at most {limit} at once (Settings → Files & "
+            "Panes → Parallel transfers). Jobs on different connections run side by "
+            "side; each connection carries as many as it can, jobs of one pair of "
+            "connections start in queue order.").format(limit=format_count(limit)))
+
     def _update_overall(self) -> None:
+        started = time.perf_counter()
+        try:
+            self._update_overall_now()
+        finally:
+            # One pass walks every job: with 100,000 queued it takes a tenth
+            # of a second. The next pass waits at least five times as long
+            # as this one took, so the passes never take more than a sixth
+            # of the GUI thread's time, however long the queue.
+            spent_ms = int((time.perf_counter() - started) * 1000)
+            self._overall_timer.setInterval(
+                min(OVERALL_MAX_INTERVAL_MS, max(OVERALL_INTERVAL_MS, 5 * spent_ms)))
+
+    def _update_overall_now(self) -> None:
         jobs = self._manager.all_jobs()
         self._sync_buttons(jobs)
+        self._update_slots(0)  # counted with the bytes below while jobs run
         preparing = self._preparing_text()
         if preparing:
             # Asked again while the walk runs: it sends no signal meanwhile.
@@ -370,9 +481,8 @@ class TransferDock(QDockWidget):
                 "follow once all are queued"))
             return
         if not jobs:
-            self._batch.clear()
-            self._batch_dropped = 0
-            self._batch_dropped_files = 0
+            self._new_batch()
+            self._summary = None
             self._ended_badly = (0, 0)
             self._show_ended_badly(False)
             self._overall_progress.setValue(0)
@@ -381,51 +491,61 @@ class TransferDock(QDockWidget):
             return
         running = (TransferStatus.ACTIVE, TransferStatus.PENDING)
         if not any(j.status in running for j in jobs):
-            # All jobs finished: "Done" - or, when some of the batch failed
-            # or were cancelled, how many (it said "Done" when all failed).
-            if self._batch:
-                ended = [j for j in jobs if j.job_id in self._batch and not j.retried]
-                self._ended_badly = (
-                    sum(1 for j in ended if j.status == TransferStatus.ERROR),
-                    sum(1 for j in ended if j.status == TransferStatus.CANCELLED),
-                )
-            self._batch.clear()
-            self._batch_dropped = 0
-            self._batch_dropped_files = 0
-            self._overall_progress.setValue(0)
+            # All jobs finished: how the batch ended, every job counted -
+            # "98,312 copied, 1,688 failed, 0 skipped" - with the bar full.
+            # It said only "1,688 failed" on an empty bar (0 %): after 100,000
+            # files the bar seemed to fall back, the copy not to end.
+            if self._batch or self._summary is None:
+                ended = self._batch_ended
+                for j in jobs:  # how each listed job ended (or its signal is on its way)
+                    if j.job_id in self._batch and ended.get(j.job_id) is None:
+                        kind = ended_kind(j)
+                        if kind is not None:
+                            ended[j.job_id] = kind
+                retried = {j.job_id for j in jobs if j.retried}
+                counts = dict.fromkeys(SUMMARY_KINDS, 0)
+                for job_id, kind in ended.items():
+                    if kind is not None and job_id not in retried:
+                        counts[kind] += 1
+                moves, total_jobs = self._batch_moves
+                verb = ("moved" if total_jobs and moves == total_jobs
+                        else "transferred" if moves else "copied")
+                self._summary = (counts, verb)
+                self._ended_badly = (counts["failed"], counts["cancelled"])
+            self._new_batch()
+            counts, verb = self._summary
+            self._overall_progress.setValue(100)
+            text = summary_text(counts, verb)
             failed, cancelled = self._ended_badly
             if failed or cancelled:
-                parts = []
-                if failed:
-                    parts.append(tr_n(failed, "{n} failed", "{n} failed"))
-                if cancelled:
-                    parts.append(tr_n(cancelled, "{n} cancelled", "{n} cancelled"))
-                text = ", ".join(parts)
                 self._overall_progress.setFormat(text)
                 tip = tr("{what} in the last batch; Retry Failed tries them again").format(
                     what=text)
+                if failed:
+                    tip += "\n" + tr("Click: the failed ones in a list, to read, copy or "
+                                     "save.")
                 if any(TransferManager.partial_kept(j) for j in jobs):
                     tip += "\n" + tr("Partly transferred files are kept for Retry Failed; "
                                      "Clear Finished deletes them.")
                 self._overall_progress.setToolTip(tip)
                 self._show_ended_badly(True)
             else:
-                self._overall_progress.setFormat(tr("Done"))
+                self._overall_progress.setFormat(tr("Done – {summary}").format(summary=text))
                 self._overall_progress.setToolTip("")
                 self._show_ended_badly(False)
             return
         self._ended_badly = (0, 0)
         self._show_ended_badly(False)
         total = done = self._batch_dropped
-        files = files_done = self._batch_dropped_files
         speed = 0.0
+        active = 0
         for job in jobs:
             if job.status in running:
-                files += 1
                 total += job.total_bytes
                 done += min(job.transferred_bytes, job.total_bytes)
                 if job.status == TransferStatus.ACTIVE:
                     speed += max(job.speed, 0.0)
+                    active += 1
             elif job.job_id in self._batch:
                 # Finished in this batch: all of it; failed or cancelled:
                 # what it moved (the rest will not come).
@@ -433,8 +553,10 @@ class TransferDock(QDockWidget):
                     job.transferred_bytes, job.total_bytes)
                 total += part
                 done += part
-                files += 1
-                files_done += 1
+        # Every job added to the batch, every one whose end was signalled:
+        # failed, cancelled and skipped ones are through as well.
+        files, files_done = len(self._batch), len(self._batch_ended)
+        self._update_slots(active)
         if total > 0:
             percent = int(done * 100 / total)
         else:
@@ -457,6 +579,30 @@ class TransferDock(QDockWidget):
             self._overall_progress.setFormat(text or "%p" + percent_sign())
             self._overall_progress.setToolTip("")
 
+    def _new_batch(self) -> None:
+        """The next job added starts a new batch (its bar and summary)."""
+        self._batch.clear()
+        self._batch_dropped = 0
+        self._batch_dropped_ids = set()
+        self._batch_ended = {}
+        self._batch_moves = [0, 0]
+
+    def failed_jobs(self) -> list[TransferJob]:
+        """The failed jobs in the list (not those retried since)."""
+        return [j for j in self._manager.all_jobs()
+                if j.status == TransferStatus.ERROR and not j.retried]
+
+    def show_errors(self):
+        """The failed transfers in a list of their own: path, destination,
+        error - to read, copy or save as a file. Returns the dialog."""
+        from ui.transfer_errors_dialog import TransferErrorsDialog
+
+        dialog = TransferErrorsDialog(self.failed_jobs(), self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.show()
+        dialog.raise_()
+        return dialog
+
     def _show_ended_badly(self, bad: bool) -> None:
         """The overall bar's text in the theme's error colour (``danger``)
         while it reports failed or cancelled jobs."""
@@ -471,6 +617,11 @@ class TransferDock(QDockWidget):
 
         dark = bar.palette().color(QPalette.ColorRole.Window).lightness() < 128
         bar.setStyleSheet(f"QProgressBar {{ color: {'#ff6b6b' if dark else '#c92a2a'}; }}")
+
+    def _bar_clicked(self) -> None:
+        """The running transfer - or, once all ended, the failed ones."""
+        if not self.show_current() and self.failed_jobs():
+            self.show_errors()
 
     def show_current(self) -> bool:
         """Scroll to and select the running transfer (the first one when
@@ -530,6 +681,12 @@ class TransferDock(QDockWidget):
         reveal.setObjectName("axTransferJobReveal")
         reveal.setEnabled(job is not None and bool(job.dest_path))
         reveal.triggered.connect(lambda _checked=False, j=job: self.open_destination(j))
+        errors = menu.addAction(tr("All Errors…"))
+        errors.setObjectName("axTransferJobErrors")
+        errors.setToolTip(tr("Every failed transfer with its error, to read, copy or save"))
+        errors.setEnabled(any(j.status == TransferStatus.ERROR and not j.retried
+                              for j in self._manager.all_jobs()))
+        errors.triggered.connect(lambda _checked=False: self.show_errors())
         return menu
 
     def _show_job_menu(self, pos) -> None:
@@ -575,13 +732,16 @@ class TransferDock(QDockWidget):
         return False
 
     def _retry_failed(self) -> None:
-        """Retry all failed/cancelled transfers with resume."""
-        jobs = self._manager.all_jobs()
-        retried = 0
-        for job in jobs:
+        """Retry all failed/cancelled transfers with resume - queued in
+        slices, the window answering meanwhile (TransferManager.retry_failed)."""
+        retry = getattr(self._manager, "retry_failed", None)
+        if callable(retry):
+            retry()
+            return
+        retried = 0  # (a manager without it: one by one)
+        for job in self._manager.all_jobs():
             if job.status in (TransferStatus.ERROR, TransferStatus.CANCELLED):
-                new_job = self._manager.retry_job(job.job_id)
-                if new_job:
+                if self._manager.retry_job(job.job_id):
                     retried += 1
         if retried:
             log.info("Retried %d failed transfers", retried)
@@ -595,10 +755,15 @@ class TransferDock(QDockWidget):
             for job in jobs:
                 if job.status in running or job.job_id not in self._batch:
                     continue
-                self._batch.discard(job.job_id)
+                if job.job_id in self._batch_dropped_ids:
+                    continue
+                # Still one of the batch's files ("x of y") and in its summary.
+                self._batch_dropped_ids.add(job.job_id)
                 self._batch_dropped += job.total_bytes if job.status == TransferStatus.DONE \
                     else min(job.transferred_bytes, job.total_bytes)
+                self._note_ended(job.job_id, job)
         self._ended_badly = (0, 0)
+        self._summary = None
         self._manager.clear_finished()
         self._model.clear_finished()
         self._update_overall()

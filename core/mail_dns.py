@@ -273,6 +273,13 @@ def dkim_verify(raw: bytes, signature: str, lookup=_lookup_default) -> tuple[str
             pub = serialization.load_der_public_key(public)
             pub.verify(signature_bytes, data.encode("utf-8", "surrogateescape"), padding.PKCS1v15(), hashes.SHA256())
         else:
+            from core.ed25519_pure import weak_key
+
+            if len(public) != 32:
+                return "permerror", domain, "the published key is an invalid Ed25519 key (not 32 bytes)"
+            if weak_key(public):
+                # (small order or non-canonical: anyone forges a signature OpenSSL accepts)
+                return "permerror", domain, "the published key is a weak Ed25519 key"
             ed25519.Ed25519PublicKey.from_public_bytes(public).verify(
                 signature_bytes, hashlib.sha256(data.encode("utf-8", "surrogateescape")).digest())
     except InvalidSignature:

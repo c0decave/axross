@@ -4,6 +4,29 @@ What changed in each release of axross-headless-mcp. The code is axross's MCP
 server (https://github.com/c0decave/axross), written out by axross's
 `scripts/export_standalone.py mcp`; its version is axross's.
 
+## 0.15.189 - 2026-12-10
+
+The MCP server's part of axross 0.15.189: no change of its tools; the
+version follows axross's. What it shares with axross: a Telnet (and Cisco
+IOS) profile logs in under the rules axross's new Telnet terminals use - a
+user or password prompt counts only at the end of the server's last line
+once the server is quiet, also in German, Spanish, French, Dutch and
+Portuguese, so a banner never gets the password, and a user name or
+password with a line break in it is refused; the bookmarks file keeps
+a terminal bookmark's history mode and display, and older files load and
+save as they are; the Ed25519 signature check it carries
+(`core/self_update.py`) skips a weak key (`core/ed25519_pure.py` comes
+along). An SSH, SFTP or SCP profile whose host key changed is still
+refused - the MCP server asks nothing and never replaces a key in
+`known_hosts`; axross's new *Host Key Changed* question is the desktop
+program's (`core/host_key_change.py` comes along for the shared SSH code).
+The server writes a `crash-mcp.log` beside its log
+(`~/.local/state/axross/logs/`; never axross's own `crash.log`, which a
+running window writes): a line per start and every thread's stack at a
+crash or on `kill -USR1 <pid>`; several servers at once (one per
+conversation) share it, and a start moves it aside past 1 MiB only when
+no running server writes it. No log message is longer than 64 KiB.
+
 ## 0.15.188 - 2026-12-05
 
 The MCP server's part of axross 0.15.188: no change of its tools; the

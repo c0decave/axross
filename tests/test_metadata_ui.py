@@ -203,6 +203,25 @@ def test_happy_double_click_opens_the_properties_of_that_file(tree):
     assert details.close_corner is not None
 
 
+def test_happy_properties_is_the_last_right_click_entry_and_double_click_still_opens_it(tree):
+    """The user: Properties always at the very bottom of a right-click menu
+    (ui.menu_order) - here too, though the double-click opens it."""
+    from ui import menu_order
+
+    dlg = _dialog(LocalFS(), [(str(tree), True)])
+    row = _row_of(dlg, "a.jpg")
+    dlg.table.selectRow(row)
+    menu = dlg.build_context_menu()
+    texts = [a.text() for a in menu_order.entries(menu)]
+    assert texts[-1] == "Properties…" and menu_order.check(menu) == [], texts
+    assert texts[0] == "Copy"
+    rect = dlg.table.visualRect(dlg.table.model().index(row, 1))
+    QTest.mouseClick(dlg.table.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+    QTest.mouseDClick(dlg.table.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+    assert wait_until(lambda: dlg.details_dialogs)
+    assert dlg.details_dialogs[-1].path == str(tree / "a.jpg")
+
+
 def test_happy_right_click_properties_and_remove_for_the_selection(tree):
     dlg = _dialog(LocalFS(), [(str(tree), True)])
     dlg.table.selectRow(_row_of(dlg, "a.jpg"))

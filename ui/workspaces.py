@@ -128,7 +128,9 @@ def add_send_to_workspace_menu(pane, menu: QMenu) -> QMenu | None:
     can_send = getattr(owner, "can_send_to_workspace", None)
     if can_send is None or not can_send(pane):
         return None
-    sub = menu.addMenu(tr("&Send to Workspace"))
+    sub = menu.addMenu(tr("S&end to Workspace"))
+    # Its command: ui.menu_order keeps it among a menu's first entries.
+    sub.menuAction().setProperty("axCommand", "send-to-workspace")
     owner.fill_move_menu_for(pane, sub)
     return sub
 
@@ -392,6 +394,10 @@ class WorkspaceMixin:
             bar.customContextMenuRequested.connect(self._show_workspace_tab_menu)
             self._tab_drag_switcher = TabDragSwitcher(tabs)
             self._workspace_tabs = tabs
+            from ui.layout_evener import LayoutEvener
+
+            # Every layout change evens its workspace out (ui.layout_evener).
+            self._layout_evener = LayoutEvener(self)
             self._workspaces: list[Workspace] = []
             self._current_ws: Workspace | None = None
             self.setCentralWidget(tabs)
@@ -401,6 +407,7 @@ class WorkspaceMixin:
     def _add_workspace(self, name: str) -> Workspace:
         root = QSplitter(Qt.Orientation.Horizontal)
         ws = Workspace(name, root)
+        self._layout_evener.watch(root)
         self._workspaces.append(ws)
         tabs = self._workspace_tabs
         tabs.blockSignals(True)
@@ -476,6 +483,9 @@ class WorkspaceMixin:
         if old is not root:
             old.setParent(None)
             old.deleteLater()
+        # A layout preset: its panes share the room evenly.
+        self._layout_evener.watch(root)
+        self._layout_evener.schedule(root, force=True)
 
     # -- switching -------------------------------------------------------------------
 
@@ -523,8 +533,10 @@ class WorkspaceMixin:
         if ws is not None:
             self.switch_workspace(ws)
 
-    def _note_active_workspace(self, pane) -> None:
-        """A pane became active: its workspace is the current one."""
+    def _note_active_workspace(self, pane, *, previous_target=None) -> None:
+        """A pane became active: its workspace is the current one. The
+        workspace left keeps its pair: *previous_target* is the target it
+        had before _set_active_pane made the old source the target."""
         ws = self.workspace_of(pane)
         if ws is not None and ws is not self._current_ws:
             old = self._current_ws
@@ -532,6 +544,13 @@ class WorkspaceMixin:
             # pane the old workspace had active.
             if old is not None and self.workspace_of(self._target_pane) is old:
                 old.last_active = self._target_pane
+            # And its target: a pane of a detached workspace clicked (or
+            # hovered) left the old one's remembered target stale, and the
+            # main window, active again, brought back an older target.
+            if (old is not None and previous_target is not None
+                    and previous_target is not old.last_active
+                    and self.workspace_of(previous_target) is old):
+                old.last_target = previous_target
             self._current_ws = ws
             if ws.window is None and self._workspace_tabs.currentWidget() is not ws.root:
                 self._workspace_tabs.blockSignals(True)
@@ -610,11 +629,14 @@ class WorkspaceMixin:
         horizontal = root.orientation() == Qt.Orientation.Horizontal
         if not (horizontal and self._stack_terminal(root, term, 0, root.count())):
             if self._add_terminal_to_row(root, term):
-                return term  # (in a workspace of its own)
-        term.show()
-        # Once the layout has its size; a hidden root has none yet.
-        QTimer.singleShot(
-            0, lambda r=root: None if sip.isdeleted(r) else self._equalize_splitter(r))
+                # (in a workspace of its own) A pinned terminal would take
+                # what is typed into this one.
+                self._unpin_terminals_of(term.window(), keep=term)
+                return term
+        term.show()  # (its workspace evens out: ui.layout_evener)
+        # A pinned terminal would take what is typed into this one: every
+        # Add Terminal Pane and New Workspace With Terminal comes here.
+        self._unpin_terminals_of(term.window(), keep=term)
         term.setFocus()
         return term
 
@@ -692,9 +714,13 @@ class WorkspaceMixin:
             self._target_pane = None
         if self._active_pane is None and self._panes:
             mine = self._widgets_of(self._current_ws)[0] if self._current_ws else []
-            self._set_active_pane((mine or self._panes)[0])
+            # One of another workspace when this one has no file pane (shells
+            # only): it does not come to the front - the tab Qt showed stays.
+            self._set_active_pane((mine or self._panes)[0], follow=bool(mine))
         if self._target_pane is None and len(self._panes) > 1:
-            self._target_pane = next(p for p in self._panes if p is not self._active_pane)
+            # Of the source's workspace (_fallback_target): the first other
+            # pane of all could be one of a hidden tab, and F5 copied there.
+            self._target_pane = self._fallback_target(self._active_pane)
         self._refresh_pane_styles()
 
     def _prune_empty_workspaces(self) -> None:
@@ -744,7 +770,7 @@ class WorkspaceMixin:
         ws.root.show()
         for child in ws.root.findChildren(QSplitter):
             child.show()
-        window.show()
+        window.show()  # (Qt scales its splitters: the proportions stay - ui.layout_evener)
         if activate:
             self.switch_workspace(ws)
         return window
@@ -1047,5 +1073,9 @@ class WorkspaceMixin:
                 entry["geometry"] = bytes(ws.window.saveGeometry().toBase64()).decode("ascii")
             if ws is self._current_ws:
                 entry["current"] = True
+            if self._layout_evener.user_sized(ws.root):
+                # Dividers dragged by hand: after a restart too, a change
+                # evens out only the splitter that changed (ui.layout_evener).
+                entry["sized_by_hand"] = True
             entries.append(entry)
         return entries

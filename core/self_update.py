@@ -1005,8 +1005,12 @@ def _remove_stale(folder: Path, name: str) -> None:
 
 def _public_keys(keys) -> list:
     """The usable Ed25519 keys among *keys* (base64 of the raw 32 bytes);
-    an entry that is none is skipped, never trusted."""
+    an entry that is none is skipped, never trusted - and so is a weak key
+    (core.ed25519_pure.weak_key: a point of small order or a non-canonical
+    encoding), with which anyone forges a signature that OpenSSL accepts."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    from core.ed25519_pure import weak_key
 
     usable = []
     for key in keys:
@@ -1016,6 +1020,10 @@ def _public_keys(keys) -> list:
             raw = b""
         if len(raw) != 32:
             log.error("update: a pinned release key is not 32 bytes of base64 - skipped")
+            continue
+        if weak_key(raw):
+            log.error("update: a pinned release key is a weak Ed25519 key (small order or "
+                      "non-canonical) - skipped")
             continue
         try:
             usable.append(Ed25519PublicKey.from_public_bytes(raw))

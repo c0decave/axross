@@ -9,14 +9,15 @@ SMB connection. Every QApplication of axross is now started through
 core.qt_start, which switches that lookup off.
 
 The end-to-end case runs a child under the review's LD_PRELOAD shim
-(/work/tmp-revux2/repro/statshim), which reports every stat, access and
-open of a matching path with its thread; it is skipped where the shim is
-not there.
+(libstatshim.so, named by AXROSS_STAT_SHIM), which reports every stat,
+access and open of a matching path with its thread; it is skipped where
+the shim is not there.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -24,7 +25,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SHIM = Path("/work/tmp-revux2/repro/statshim/libstatshim.so")
+SHIM = Path(os.environ.get("AXROSS_STAT_SHIM") or "/nonexistent/libstatshim.so")
 
 _CHILD = r"""
 import os, sys, time
@@ -65,7 +66,8 @@ def test_happy_every_qapplication_is_started_without_the_2x_lookup(monkeypatch):
     qt_start.prepare_qt_environment(env)
     assert env == {"QT_HIGHDPI_DISABLE_2X_IMAGE_LOADING": "1"}
     source = (ROOT / "ui" / "standalone_app.py").read_text()
-    assert "QApplication(qt_argv(" in source
+    # (the application class: QApplication, or the one routing its Quit - ui.standalone_app.run)
+    assert re.search(r"\b(QApplication|app_class)\(qt_argv\(", source)
 
 
 @pytest.mark.skipif(not SHIM.exists(), reason="the review's stat shim is not here")

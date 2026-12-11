@@ -612,9 +612,12 @@ class MetadataDialog(QDialog):
                 details.set_report(report)
 
     def build_context_menu(self) -> QMenu:
+        from ui import menu_order
+
         menu = QMenu(self)
         selected = self.selected_reports()
         props = menu.addAction(tr("Properties…"))
+        props.setProperty("axCommand", "properties")  # the last entry (ui.menu_order)
         props.setEnabled(len(selected) >= 1)
         props.triggered.connect(lambda: self.open_details(self.table.currentRow()))
         copy = menu.addAction(tr("Copy"))
@@ -624,7 +627,7 @@ class MetadataDialog(QDialog):
         paths = [r.path for r in selected]
         remove.setEnabled(bool(paths) and not self.job.running)
         remove.triggered.connect(lambda: self.remove(paths))
-        return menu
+        return menu_order.install(menu)
 
     def _show_context_menu(self, pos) -> None:
         row = self.table.rowAt(pos.y())

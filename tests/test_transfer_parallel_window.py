@@ -55,18 +55,18 @@ def _type_into(spin, text: str) -> None:
 def test_e2e_the_files_page_sets_parallel_transfers_on_the_running_manager(stores, win) -> None:
     from core import transfer_pool as TP
 
-    assert win._transfer_manager.max_parallel == 1
+    assert win._transfer_manager.max_parallel == TP.DEFAULT_PARALLEL == 4
     dialog = stores.settings_dialog(win, "files")
     dialog.show()
     spin = dialog.page("files").parallel_transfers_spin
-    assert (spin.minimum(), spin.maximum(), spin.value()) == (1, TP.MAX_PARALLEL, 1)
+    assert (spin.minimum(), spin.maximum(), spin.value()) == (1, TP.MAX_PARALLEL, 4)
     _type_into(spin, "3")
     assert spin.value() == 3
     dialog.buttons.button(QDialogButtonBox.StandardButton.Apply).click()
     assert dialog.error_text() == ""
     assert TP.parallel_transfers() == 3
     assert win._transfer_manager.max_parallel == 3  # jobs starting from now
-    assert len(win._transfer_manager._pool) == 3
+    assert len(win._transfer_manager._pool) == 4  # workers are only ever added; one idles
     # The next start reads it as well.
     assert stores.make_window()._transfer_manager.max_parallel == 3
 
@@ -87,8 +87,8 @@ def test_sad_cancel_changes_neither_the_store_nor_the_manager(stores, win) -> No
     dialog = stores.settings_dialog(win, "files")
     dialog.page("files").parallel_transfers_spin.setValue(5)
     dialog.reject()
-    assert TP.parallel_transfers() == 1
-    assert win._transfer_manager.max_parallel == 1
+    assert TP.parallel_transfers() == TP.DEFAULT_PARALLEL
+    assert win._transfer_manager.max_parallel == TP.DEFAULT_PARALLEL
 
 
 def test_happy_the_setting_is_found_by_the_filter(stores, win) -> None:

@@ -107,9 +107,11 @@ class _ScriptedPop3:
         conn.close()
 
     def stop(self) -> None:
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self._srv.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self._srv.close()
-
-
 @pytest.fixture
 def srv():
     server = _ScriptedPop3()

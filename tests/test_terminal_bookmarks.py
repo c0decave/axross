@@ -279,7 +279,10 @@ def test_happy_e2e_clicking_a_local_terminal_bookmark_opens_a_shell_in_its_folde
 
 def test_happy_e2e_the_bookmarks_menu_entry_opens_the_terminal_too(win, tmp_path) -> None:
     _add(win, Bookmark("Menu shell", str(tmp_path), profile_name="local", kind=KIND_TERMINAL))
-    action = next(a for a in win._bookmarks_menu.actions() if a.text().startswith("Menu shell"))
+    # (under Bookmarks > Shells: the shell bookmarks apart from the folders)
+    shells = next(a.menu() for a in win._bookmarks_menu.actions()
+                  if a.menu() is not None and a.text().replace("&", "") == "Shells")
+    action = next(a for a in shells.actions() if a.text().startswith("Menu shell"))
     assert action.text() == "Menu shell  [Terminal: Local Shell]"
     before = len(win._terminal_panes)
     action.trigger()

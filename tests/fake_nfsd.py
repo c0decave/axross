@@ -79,14 +79,21 @@ class FakeNfsd:
 
     def close(self) -> None:
         self._stop = True
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self._sock.close()
-
     def drop(self) -> None:
         """Go away: stop listening and cut every open connection. (A plain
         close() of the listening socket leaves the blocked accept() taking
         new clients on Linux; shutdown() ends it.)"""
         self._stop = True
         try:
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
             self._sock.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass

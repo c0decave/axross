@@ -312,8 +312,11 @@ class _KeepAliveBasicProxy:
         threading.Thread(target=self._serve, daemon=True).start()
 
     def close(self) -> None:
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self._sock.close()
-
     def _serve(self) -> None:
         while True:
             try:
@@ -547,8 +550,11 @@ class _ReplyAfterEof:
         threading.Thread(target=self._serve, daemon=True).start()
 
     def close(self) -> None:
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self._sock.close()
-
     def _serve(self) -> None:
         while True:
             try:

@@ -22,6 +22,12 @@ thread hangs in native code) and faulthandler's own C timer
 :data:`BACKSTOP_SECONDS` later, for a main thread that holds the GIL. The
 Python thread cancels the backstop once it has written them.
 
+The detached start itself is here too, shared by axross's main window and
+axross-markdown's (ui.markdown_app): :func:`should_detach` (a window start
+from a terminal gives it back), :func:`detach_from_terminal` (the re-exec
+in a session of its own, marked with :data:`DETACHED_ENV`) and
+:func:`tell_shown` (the child's word for a program without the watchdog).
+
 Qt-free: main.py uses it before Qt is imported.
 """
 
@@ -60,6 +66,10 @@ NOTIFY_FD_ENV = "AXROSS_DETACHED_NOTIFY_FD"
 DETACH_GRACE_SECONDS = 10.0
 #: The header of the watchdog's block in crash.log.
 CRASH_HEADER = "startup watchdog: the main window"
+#: Set in the environment of the re-executed child of a detached start.
+DETACHED_ENV = "AXROSS_DETACHED"
+#: The variables that tell a window start where Qt's window goes.
+_DISPLAY_ENV = ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM")
 
 
 def watchdog_seconds(environ=os.environ) -> float:
@@ -103,6 +113,140 @@ def take_notify_fd(environ=os.environ) -> int | None:
     except (ValueError, OSError):
         return None
     return fd
+
+
+def should_detach(
+    stay: bool,
+    environ,
+    streams,
+    platform: str = os.name,
+    system: str = sys.platform,
+    *,
+    stay_env: tuple[str, ...] = (),
+) -> bool:
+    """Whether a window start gives the terminal back by re-executing itself
+    in the background (axross's main window, axross-markdown's): the part
+    every program shares. *stay* is the program's own verdict - a flag that
+    keeps the terminal (--foreground, --debug, --verbose) or a mode that
+    prints or talks over stdio; *stay_env* names variables whose presence
+    keeps it too (a build's start test).
+
+    Only on POSIX, with stdout or stderr a terminal. Output to a pipe or a
+    file on both streams means a caller reads it or waits for the exit
+    status (a launcher, a smoke test, systemd) - nothing to give back there,
+    and detaching would break it. On Linux and the BSDs a start without
+    DISPLAY, WAYLAND_DISPLAY or QT_QPA_PLATFORM (an SSH login without X
+    forwarding) stays: the "no screen" message must reach the terminal, not
+    /dev/null. The detached child itself (:data:`DETACHED_ENV`) never goes
+    again. Windows: the frozen GUI builds are windowed programs the console
+    does not wait for; a source start stays as it is.
+    """
+    if platform != "posix":
+        return False
+    if system != "darwin" and not any(environ.get(name) for name in _DISPLAY_ENV):
+        return False
+    if stay:
+        return False
+    if any(name in environ for name in stay_env) or environ.get(DETACHED_ENV):
+        return False
+    return any(_is_tty(stream) for stream in streams)
+
+
+def _is_tty(stream) -> bool:
+    try:
+        return bool(stream is not None and stream.isatty())
+    except (AttributeError, ValueError, OSError):  # closed or replaced stream
+        return False
+
+
+def consume_detached_marker(environ=os.environ) -> bool:
+    """True in the re-executed child of a detached start. The marker is
+    removed, so a terminal or a program started from inside this one
+    detaches normally."""
+    return environ.pop(DETACHED_ENV, None) is not None
+
+
+def child_command() -> list[str]:
+    """This start's command line: the frozen binary with its arguments, or
+    the interpreter with its own options, ``-m PACKAGE`` / the script path
+    (a console script's too), and the arguments (``sys.orig_argv``)."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, *sys.argv[1:]]
+    return [sys.executable, *sys.orig_argv[1:]]
+
+
+def detach_from_terminal(
+    command: list[str],
+    wait: float,
+    *,
+    program: str = "axross",
+    crash_path=None,
+    report_timeout: bool = True,
+    environ=os.environ,
+    stderr=None,
+) -> bool:
+    """Start *command* (:func:`child_command`) again in a new session (no
+    controlling terminal, so closing the terminal does not take it down)
+    with stdin, stdout and stderr on /dev/null, marked with
+    :data:`DETACHED_ENV`. A re-exec and not a bare fork: a forked copy of a
+    process with threads is not safe to continue. A frozen one-file child
+    extracts itself again (core.subprocess_env.relaunch_env): this process's
+    folder is deleted when it exits.
+
+    The child gets a pipe (:data:`NOTIFY_FD_ENV`); this process gives the
+    terminal back once the child reports its window shown, or a stall, or
+    after *wait* seconds (:func:`await_detached_child`). False when the
+    child cannot be started or ends with an error at once - its output went
+    nowhere, so the caller then runs in the foreground, where the error
+    reaches the terminal."""
+    import subprocess
+
+    from core.subprocess_env import relaunch_env
+
+    stderr = stderr if stderr is not None else sys.stderr
+    env = relaunch_env(environ, frozen=bool(getattr(sys, "frozen", False)))
+    env[DETACHED_ENV] = "1"
+    read_fd, write_fd = os.pipe()
+    env[NOTIFY_FD_ENV] = str(write_fd)
+    try:
+        child = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+            pass_fds=(write_fd,),
+            env=env,
+        )
+    except OSError:
+        os.close(read_fd)
+        return False
+    finally:
+        os.close(write_fd)  # the child holds its own copy
+    try:
+        return await_detached_child(
+            child, read_fd, wait, stderr, crash_path=crash_path,
+            report_timeout=report_timeout, program=program,
+        )
+    except KeyboardInterrupt:
+        return True  # the child runs on in its own session; the prompt is back
+    finally:
+        os.close(read_fd)
+
+
+def tell_shown(fd: int | None) -> None:
+    """The detached child's window is up: the parent waiting in the
+    terminal (:func:`detach_from_terminal`) may go; its pipe closed. For a
+    program without a :class:`StartupWatchdog` (whose ``window_shown`` says
+    the same)."""
+    if fd is None:
+        return
+    _send(fd, {"event": "shown"})
+    try:
+        os.close(fd)
+    except OSError:
+        pass
 
 
 def _current_activation():
@@ -348,9 +492,16 @@ def _exit_code(child, seconds: float) -> int | None:
         return None
 
 
-def no_word_message(seconds: float, pid: int, crash_path) -> str:
+def no_word_message(seconds: float, pid: int, crash_path, program: str = "axross") -> str:
     """The detached parent's message when the child said nothing in time
     (its watchdog could not run, or it is switched off)."""
+    if program != "axross":
+        return (
+            f"{program}: the window has not appeared after {seconds:g} s; the background "
+            f"start (pid {pid}) keeps running.\n"
+            f"If no window comes: {_how_to_end(pid)} and start \"{program} --foreground\" "
+            "to see its messages here."
+        )
     where = f" to {crash_path}" if crash_path else ""
     return (
         f"axross: the main window has not appeared after {seconds:g} s; the background "
@@ -362,7 +513,8 @@ def no_word_message(seconds: float, pid: int, crash_path) -> str:
 
 
 def await_detached_child(
-    child, read_fd: int, seconds: float, stderr, *, crash_path, report_timeout: bool = True
+    child, read_fd: int, seconds: float, stderr, *, crash_path, report_timeout: bool = True,
+    program: str = "axross",
 ) -> bool:
     """The parent of a detached start: wait until *child* reports its window
     shown (True), reports a stall (its message goes to *stderr*, True: it
@@ -379,20 +531,20 @@ def await_detached_child(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             if report_timeout:
-                print(no_word_message(seconds, child.pid, crash_path), file=stderr)
+                print(no_word_message(seconds, child.pid, crash_path, program), file=stderr)
             return True
         ready, _, _ = select.select([read_fd], [], [], min(remaining, 0.25))
         if not ready:
             code = child.poll()
             if code is None:
                 continue
-            return _ended(code, stderr)
+            return _ended(code, stderr, program)
         try:
             chunk = os.read(read_fd, 65536)
         except OSError:
             chunk = b""
         if not chunk:  # EOF: the child ended (or closed the pipe)
-            return _ended(_exit_code(child, 2.0), stderr)
+            return _ended(_exit_code(child, 2.0), stderr, program)
         buffer += chunk
         *lines, buffer = buffer.split(b"\n")
         for line in lines:
@@ -409,11 +561,11 @@ def await_detached_child(
                 return True
 
 
-def _ended(code: int | None, stderr) -> bool:
+def _ended(code: int | None, stderr, program: str = "axross") -> bool:
     if code is None or code == 0:
         return True
     print(
-        f"axross: the background start ended with status {code}; "
+        f"{program}: the background start ended with status {code}; "
         "starting in the foreground instead (--foreground does this directly).",
         file=stderr,
     )
@@ -423,15 +575,21 @@ def _ended(code: int | None, stderr) -> bool:
 __all__ = [
     "BACKSTOP_SECONDS",
     "CRASH_HEADER",
+    "DETACHED_ENV",
     "DETACH_GRACE_SECONDS",
     "NOTIFY_FD_ENV",
     "StartupWatchdog",
     "WATCHDOG_ENV",
     "WATCHDOG_SECONDS",
     "await_detached_child",
+    "child_command",
+    "consume_detached_marker",
+    "detach_from_terminal",
     "no_word_message",
+    "should_detach",
     "stall_message",
     "take_notify_fd",
+    "tell_shown",
     "wait_for",
     "watchdog_seconds",
 ]

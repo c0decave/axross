@@ -1203,13 +1203,50 @@ class UnknownHostKeyError(HostKeyVerificationError):
 
 
 class HostKeyMismatchError(HostKeyVerificationError):
-    """Raised when a server host key does not match known_hosts."""
+    """Raised when a server host key does not match known_hosts.
 
-    def __init__(self, host: str, key_type: str, fingerprint_sha256: str):
+    Raised by a connect it also carries what a "replace the old key"
+    question shows (core.host_key_change): the host name and port as
+    typed, the route there (``via``: a ProxyCommand / jump host or a
+    proxy, "" when direct), the keys known_hosts holds that the new one
+    would replace (``old_keys``, with file and line) and the new key."""
+
+    #: core.host_key_change.is_changed_host_key: the question is about a
+    #: changed key, not an unknown one.
+    changed_host_key = True
+
+    def __init__(self, host: str, key_type: str, fingerprint_sha256: str, *,
+                 hostname: str = "", port: int = 22, via: str = "",
+                 old_keys: tuple = (), new_key: paramiko.PKey | None = None,
+                 known_hosts_path: str = ""):
         super().__init__(f"Host key mismatch for {host} ({key_type}, SHA256:{fingerprint_sha256})")
         self.host = host
         self.key_type = key_type
         self.fingerprint_sha256 = fingerprint_sha256
+        self.hostname = hostname or host
+        self.port = port
+        self.via = via
+        self.old_keys = tuple(old_keys)
+        self.new_key = new_key
+        self.known_hosts_path = known_hosts_path
+
+
+class HostKeyChangedAgainError(HostKeyMismatchError):
+    """The connect again after the old key was replaced met yet another
+    key than the one the user confirmed: refused, never asked about."""
+
+    def __init__(self, host: str, key_type: str, fingerprint_sha256: str, **kw):
+        super().__init__(host, key_type, fingerprint_sha256, **kw)
+        self.args = (f"Host key of {host} changed again after the replacement "
+                     f"({key_type}, SHA256:{fingerprint_sha256})",)
+
+
+class _RetryWithPinnedHostKey(Exception):
+    """The old key was replaced: connect again, accepting only *key*."""
+
+    def __init__(self, key: paramiko.PKey) -> None:
+        super().__init__("host key replaced; connecting again")
+        self.key = key
 
 
 class RevokedHostKeyError(HostKeyMismatchError):
@@ -1281,8 +1318,9 @@ class KnownHosts(paramiko.HostKeys):
 
     def save(self, filename) -> None:
         # Rewriting would drop comments, marker lines and key types
-        # paramiko does not know; append_known_host adds a line instead.
-        raise NotImplementedError("known_hosts is only appended to")
+        # paramiko does not know; append_known_host adds a line instead,
+        # and core.host_key_change rewrites only the lines of a replaced key.
+        raise NotImplementedError("known_hosts is never saved whole")
 
 
 def load_known_hosts(path: Path) -> KnownHosts:
@@ -1372,6 +1410,96 @@ def host_key_aliases(host: str, port: int) -> list[str]:
     return names
 
 
+def _route_of(profile) -> str:
+    """How the connection reaches the host, for the changed-key question:
+    the ProxyCommand (a jump host: ``ssh -J bastion -W %h:%p``) or the
+    proxy; "" when direct."""
+    command = getattr(profile, "proxy_command", "") or ""
+    if command:
+        return redact_text(command)
+    kind = (getattr(profile, "proxy_type", "") or "none").lower()
+    if kind != "none" and getattr(profile, "proxy_host", ""):
+        return f"{kind} {profile.proxy_host}:{profile.proxy_port}"
+    return ""
+
+
+def verify_server_host_key(
+    session,
+    remote_key: paramiko.PKey,
+    host_keys: KnownHosts,
+    on_unknown_host: Callable[[UnknownHostKeyError], bool] | None,
+    *,
+    protocol: str = "SSH",
+) -> None:
+    """Check *remote_key* against *host_keys* for *session*'s host and
+    port (SFTP's SSHSession, SCP's SCPSession: the same rules for both).
+
+    A revoked key is refused. A known host with another key is
+    HostKeyMismatchError; a question marked for changed keys
+    (core.host_key_change) is asked first, and its REPLACE_HOST_KEY
+    takes the old keys out of known_hosts, adds this one and raises
+    _RetryWithPinnedHostKey: the connect starts again and accepts only
+    this very key (``session._pinned_host_key``), never asking again.
+    An unknown key is offered to *on_unknown_host* and stored when it
+    says yes.
+    """
+    from core import host_key_change
+
+    aliases = session._host_key_aliases()
+    key_type = remote_key.get_name()
+    fingerprint = host_key_change.fingerprint_sha256(remote_key)
+    if host_keys.is_revoked(remote_key):
+        raise RevokedHostKeyError(aliases[0], key_type, fingerprint)
+
+    pinned = getattr(session, "_pinned_host_key", None)
+    if pinned is not None:
+        if remote_key.asbytes() != pinned.asbytes():
+            log.warning(
+                "Host key of %s changed again after the replacement (%s, SHA256:%s): refused",
+                aliases[0], key_type, fingerprint)
+            raise HostKeyChangedAgainError(aliases[0], key_type, fingerprint)
+        on_unknown_host = None  # what known_hosts says now decides, nobody is asked
+
+    for alias in aliases:
+        if host_keys.lookup(alias) is None:
+            continue
+        if host_keys.check(alias, remote_key):
+            log.info("Verified host key for %s", alias)
+            return
+        profile = session._profile
+        path = session._known_hosts_path
+        error = HostKeyMismatchError(
+            alias, key_type, fingerprint, hostname=profile.host, port=profile.port,
+            via=_route_of(profile),
+            old_keys=host_key_change.old_host_keys(
+                host_key_change.stored_host_keys(path, aliases), remote_key),
+            new_key=remote_key, known_hosts_path=str(path))
+        if error.old_keys and host_key_change.asks_about_changed(on_unknown_host):
+            answer = on_unknown_host(error)
+            if answer == host_key_change.REPLACE_HOST_KEY:
+                host_key_change.replace_known_host_key(path, aliases, remote_key, error.old_keys)
+                log.info(
+                    "Replaced the changed host key of %s (%s): old %s, new %s SHA256:%s",
+                    alias, protocol,
+                    ", ".join(f"{k.key_type} SHA256:{k.fingerprint}" for k in error.old_keys),
+                    key_type, fingerprint)
+                raise _RetryWithPinnedHostKey(remote_key)
+            error.declined = True
+        raise error
+
+    error = UnknownHostKeyError(aliases[0], key_type, fingerprint)
+    if on_unknown_host and on_unknown_host(error):
+        session.trust_current_host_key()
+        # Log type + full SHA256 fingerprint so future forensics can
+        # detect a MITM flip that the user may have blindly accepted.
+        log.info(
+            "Trusted new host key for %s (%s, %s, SHA256:%s)",
+            error.host, protocol, key_type, fingerprint,
+        )
+        return
+    raise error
+
+
 def _private_key_classes() -> list[type[paramiko.PKey]]:
     classes = [paramiko.Ed25519Key, paramiko.ECDSAKey, paramiko.RSAKey]
     # DSSKey was removed in paramiko 4.x
@@ -1419,6 +1547,51 @@ def load_private_key(path: str, passphrase: str) -> paramiko.PKey:
     raise paramiko.SSHException(f"Cannot load key from {path}")
 
 
+#: SFTP channels (transfer jobs) one SSHSession carries at once - fewer once
+#: the server refused one (SSHSession.transfer_concurrency).
+TRANSFER_CHANNELS = 3
+#: How long a transfer worker waits for a channel the server refused (s),
+#: and how often it asks again meanwhile (it is woken when one is let go):
+#: then its job goes back to the queue (ChannelWaitRequeue), never failed
+#: for the limit alone.
+CHANNEL_WAIT_S = 120.0
+CHANNEL_RETRY_S = 1.0
+#: Every other worker holding a channel of the session waits for a channel
+#: itself (copies both ways between two servers at their limit: a cycle,
+#: none comes free): the job goes back to the queue after this long (s).
+CHANNEL_CYCLE_S = 2.0
+#: A transfer that waits for a channel fails only when no transfer of the
+#: session moved a byte for this long (s): the server's every slot is a
+#: shell's or a pane's, for good.
+CHANNEL_STALL_FAIL_S = 600.0
+#: How often the wait looks at Cancel and at the connection (s).
+CHANNEL_POLL_S = 0.2
+
+
+def _clock() -> float:
+    """The channel limit's clock (time.monotonic; a test speeds it up)."""
+    return time.monotonic()
+#: A lowered channel limit is tried one higher again this long after the
+#: last refusal (SSHSession.transfer_concurrency): the server's other
+#: channels (shells, panes) may have closed meanwhile (s).
+CHANNEL_RECOVER_S = 60.0
+
+
+class ChannelRefused(transfer_hooks.ChannelsExhausted):
+    """The SSH server refused to open one more channel (OpenSSH MaxSessions)."""
+
+
+class ChannelWaitRequeue(ChannelRefused, transfer_hooks.RequeueJob):
+    """A transfer worker waited for a channel in vain (CHANNEL_WAIT_S, or a
+    cycle - CHANNEL_CYCLE_S): its job goes back to the queue, the worker
+    lets go of its channels (core.transfer_worker)."""
+
+
+#: Transfer worker threads waiting for a channel now, on any session: a
+#: holder that waits itself is no channel that comes free.
+_WAITING: set[int] = set()
+
+
 class SSHSession(SessionLifecycle):
     """SFTP file backend over SSH, implementing the FileBackend protocol."""
 
@@ -1429,12 +1602,26 @@ class SSHSession(SessionLifecycle):
         self._thread_local = threading.local()
         self._thread_sftp: dict[int, paramiko.SFTPClient] = {}
         self._sftp_lock = threading.Lock()
+        #: Notified when a channel of this session is let go (a worker
+        #: idle, a dead one replaced): a worker waiting for one tries again.
+        self._channel_freed = threading.Condition(self._sftp_lock)
+        #: Threads whose channel a transfer worker opened (core.transfer_hooks).
+        self._worker_channels: set[int] = set()
+        #: Transfer jobs this session carries at once after the server
+        #: refused a channel (None: TRANSFER_CHANNELS).
+        self._channel_cap: int | None = None
+        self._refused_at = 0.0
+        #: When a transfer of this session last moved bytes (note_progress).
+        self._progress_at = float("-inf")
         #: Set by :meth:`bound_requests` (the MCP server): the longest one
         #: SFTP request may go unanswered, keepalives or not, and how often
         #: a waiting request looks at its call's cancel.
         self.sftp_request_deadline: float | None = None
         self.sftp_poll_seconds: float | None = None
         self._known_hosts_path = Path.home() / ".ssh" / "known_hosts"
+        #: The one host key a connect accepts after the user replaced a
+        #: changed one (verify_server_host_key); None otherwise.
+        self._pinned_host_key: paramiko.PKey | None = None
         #: Why checksum() cannot work on this session, once the server said
         #: so for good: the hash tool is not installed, or the server
         #: refuses to run commands. Every later call answers at once
@@ -1444,6 +1631,64 @@ class SSHSession(SessionLifecycle):
     @property
     def name(self) -> str:
         return f"{self._profile.username}@{self._profile.host}"
+
+    @property
+    def transfer_concurrency(self) -> int:
+        """Transfer jobs this session carries at once (core.transfer_pool,
+        asked again before every job): TRANSFER_CHANNELS SFTP channels on
+        the one transport - fewer once the server refused one more channel
+        (OpenSSH MaxSessions counts every pane, terminal and transfer): then
+        the most the workers have held at once. Raised as more open
+        (_learn_channels), and one higher on trial CHANNEL_RECOVER_S after
+        the last refusal - it never stays low for the session's life."""
+        cap = getattr(self, "_channel_cap", None)
+        if cap is None:
+            return TRANSFER_CHANNELS
+        if _clock() - getattr(self, "_refused_at", 0.0) >= CHANNEL_RECOVER_S:
+            cap += 1
+        return max(1, min(cap, TRANSFER_CHANNELS))
+
+    def _learn_channels(self) -> None:
+        """A transfer worker's channel opened (the caller holds _sftp_lock):
+        that many fit - a lowered limit rises to it; at TRANSFER_CHANNELS it
+        is no limit any more."""
+        cap = getattr(self, "_channel_cap", None)
+        if cap is None:
+            return
+        open_now = sum(1 for i in self._worker_channels
+                       if self._channel_open(self._thread_sftp.get(i)))
+        if open_now > cap:
+            self._channel_cap = None if open_now >= TRANSFER_CHANNELS else open_now
+            log.info("%s: %d channels fit again", self.name, open_now)
+
+    def note_progress(self) -> None:
+        """A transfer of this session moved bytes (core.transfer_worker):
+        a wait for a channel is no stall."""
+        self._progress_at = _clock()
+
+    def acquire_thread_channel(self) -> None:
+        """This worker thread's channel, opened now - before its job starts:
+        a wait for it ends in ChannelWaitRequeue (the job goes back to the
+        queue) instead of in the middle of the job."""
+        self._get_sftp_client()
+
+    def release_thread_channel(self) -> None:
+        """Let go of the calling thread's SFTP channel (a transfer worker
+        with nothing to run): an idle worker holds no channel the server
+        counts against its limit. The next call on this thread opens one."""
+        ident = threading.get_ident()
+        with self._sftp_lock:
+            client = self._thread_sftp.pop(ident, None)
+            self._thread_local.sftp = None
+            getattr(self, "_worker_channels", set()).discard(ident)
+            freed = getattr(self, "_channel_freed", None)
+            if freed is not None:
+                freed.notify_all()
+        if client is not None:
+            try:
+                client.close()
+            except Exception as exc:  # noqa: BLE001 - it goes either way
+                log.debug("Closing an idle SFTP channel raised: %s", exc)
 
     @property
     def connected(self) -> bool:
@@ -1483,7 +1728,21 @@ class SSHSession(SessionLifecycle):
         on_unknown_host: Callable[[UnknownHostKeyError], bool] | None = None,
         resolve_profile: object | None = None,
     ) -> None:
-        """Establish SSH connection and open SFTP channel."""
+        """Establish SSH connection and open SFTP channel.
+
+        A changed host key the user replaced (core.host_key_change) is
+        connected to once more, accepting only that key."""
+        self._pinned_host_key = None
+        try:
+            self._connect_once(password, key_passphrase, on_unknown_host, resolve_profile)
+        except _RetryWithPinnedHostKey as retry:
+            self._pinned_host_key = retry.key
+            try:
+                self._connect_once(password, key_passphrase, on_unknown_host, resolve_profile)
+            finally:
+                self._pinned_host_key = None
+
+    def _connect_once(self, password, key_passphrase, on_unknown_host, resolve_profile) -> None:
         profile = self._profile
         family = self._socket_family()
 
@@ -1608,35 +1867,9 @@ class SSHSession(SessionLifecycle):
         if not self._transport:
             raise ConnectionError("Transport not initialized")
 
-        remote_key = self._transport.get_remote_server_key()
-        key_type = remote_key.get_name()
-        fingerprint = self._fingerprint_sha256(remote_key)
-        host_keys = self._load_host_keys()
-        if host_keys.is_revoked(remote_key):
-            raise RevokedHostKeyError(self._host_key_aliases()[0], key_type, fingerprint)
-
-        for alias in self._host_key_aliases():
-            known = host_keys.lookup(alias)
-            if known is None:
-                continue
-            if host_keys.check(alias, remote_key):
-                log.info("Verified host key for %s", alias)
-                return
-            raise HostKeyMismatchError(alias, key_type, fingerprint)
-
-        error = UnknownHostKeyError(self._host_key_aliases()[0], key_type, fingerprint)
-        if on_unknown_host and on_unknown_host(error):
-            self.trust_current_host_key()
-            # Log type + full SHA256 fingerprint so future forensics can
-            # detect a MITM flip that the user may have blindly accepted.
-            log.info(
-                "Trusted new host key for %s (%s, SHA256:%s)",
-                error.host,
-                key_type,
-                fingerprint,
-            )
-            return
-        raise error
+        verify_server_host_key(
+            self, self._transport.get_remote_server_key(), self._load_host_keys(),
+            on_unknown_host, protocol="SFTP")
 
     def trust_current_host_key(self) -> None:
         """Persist the currently negotiated host key to known_hosts."""
@@ -1694,6 +1927,8 @@ class SSHSession(SessionLifecycle):
             channels = list({id(client): client for client in self._thread_sftp.values()}.values())
             self._thread_sftp.clear()
             self._thread_local = threading.local()
+            self._worker_channels = set()
+            self._channel_cap = None  # (a new connection: the server is asked again)
 
         for channel in channels:
             try:
@@ -1757,10 +1992,91 @@ class SSHSession(SessionLifecycle):
                     except Exception as exc:  # noqa: BLE001 - it is dead already
                         log.debug("Closing the dead SFTP client raised: %s", exc)
                 self._close_channels_of_ended_threads(thread_id)
-                existing = self._open_sftp_client()
+                existing = self._open_channel_waiting(thread_id)
                 self._thread_sftp[thread_id] = existing
+                if transfer_hooks.on_worker_thread() and hasattr(self, "_worker_channels"):
+                    self._worker_channels.add(thread_id)
+                    self._learn_channels()
             self._thread_local.sftp = existing
             return existing
+
+    def _open_channel_waiting(self, thread_id: int) -> paramiko.SFTPClient:
+        """A new SFTP channel (the caller holds _sftp_lock). A transfer
+        worker the server refuses one (OpenSSH MaxSessions) waits for one
+        of the other workers' channels to be let go and tries again - the
+        session carrying no more jobs than those (transfer_concurrency);
+        Cancel ends the wait. No wait is unbounded: after CHANNEL_WAIT_S -
+        or CHANNEL_CYCLE_S when every other worker holding a channel here
+        waits for one itself (two servers, copies both ways: none comes
+        free) - it raises ChannelWaitRequeue, and the job goes back to the
+        queue. Only when no transfer of the session moved a byte for
+        CHANNEL_STALL_FAIL_S does it fail (ChannelRefused). Any other thread
+        gets the refusal at once."""
+        try:
+            return self._open_sftp_client()
+        except ChannelRefused:
+            if not transfer_hooks.on_worker_thread() or not hasattr(self, "_channel_freed"):
+                raise
+            others = {i for i in self._worker_channels if i != thread_id
+                      and self._channel_open(self._thread_sftp.get(i))}
+            cap = max(1, len(others))
+            self._refused_at = now = _clock()
+            # The stall is the job's own: since its first refusal (kept on
+            # the job across its returns to the queue - a new job starts
+            # afresh), or the session's last bytes moved if later.
+            state = transfer_hooks.job_wait_state()
+            if state is None:
+                state = {}
+            since = state.setdefault("channel_since", now)
+            if self._channel_cap is None or cap < self._channel_cap:
+                self._channel_cap = cap
+                log.info("%s: the server refused another channel; %d transfer(s) at a "
+                         "time for now", self.name, cap)
+            if now - max(since, getattr(self, "_progress_at", float("-inf"))) >= CHANNEL_STALL_FAIL_S:
+                raise self._stalled()
+        hooks = transfer_hooks.current()
+        deadline = _clock() + CHANNEL_WAIT_S
+        retry_at = _clock() + CHANNEL_RETRY_S
+        cycle_since: float | None = None
+        _WAITING.add(thread_id)
+        try:
+            while True:
+                if hooks is not None:
+                    hooks.check()  # (Cancel: within CHANNEL_POLL_S)
+                freed = self._channel_freed.wait(timeout=CHANNEL_POLL_S)
+                if self._transport is None or not self._transport.is_active():
+                    raise OSError(errno.ENOTCONN, f"{self.name}: the connection was closed "
+                                  "while this transfer waited for the server to allow another "
+                                  "channel")
+                holders = [i for i in self._worker_channels if i != thread_id
+                           and self._channel_open(self._thread_sftp.get(i))]
+                if holders and all(i in _WAITING for i in holders):
+                    cycle_since = _clock() if cycle_since is None else cycle_since
+                else:
+                    cycle_since = None
+                if not freed and _clock() < retry_at:
+                    continue
+                retry_at = _clock() + CHANNEL_RETRY_S
+                try:
+                    return self._open_sftp_client()
+                except ChannelRefused:
+                    now = self._refused_at = _clock()  # (a trial refused: the limit stays)
+                    if now - max(since, getattr(self, "_progress_at", float("-inf"))) >= CHANNEL_STALL_FAIL_S:
+                        raise self._stalled() from None
+                    if now >= deadline or (cycle_since is not None
+                                           and now - cycle_since >= CHANNEL_CYCLE_S):
+                        raise ChannelWaitRequeue(
+                            errno.EAGAIN, f"{self.name}: no channel came free "
+                            f"({'a cycle' if cycle_since is not None else 'waited'}); "
+                            "the transfer goes back to the queue") from None
+        finally:
+            _WAITING.discard(thread_id)
+
+    def _stalled(self) -> ChannelRefused:
+        return ChannelRefused(
+            errno.EAGAIN, f"{self.name}: the server refused another channel; this transfer "
+            f"waited {int(CHANNEL_STALL_FAIL_S // 60)} minutes and no transfer on it moved a "
+            "byte meanwhile - close shells or panes on this server, then retry")
 
     def _close_channels_of_ended_threads(self, current: int) -> None:
         """Let go of the channels of threads that have ended (the caller
@@ -1778,6 +2094,7 @@ class SSHSession(SessionLifecycle):
         ended = [ident for ident in self._thread_sftp if ident not in alive]
         for ident in ended:
             del self._thread_sftp[ident]
+            getattr(self, "_worker_channels", set()).discard(ident)
         if ended:
             log.debug("%s: let go of %d SFTP channel(s) of ended threads", self.name, len(ended))
 
@@ -1825,7 +2142,7 @@ class SSHSession(SessionLifecycle):
             # The server would not open one more channel at all - not an
             # SFTP question (ChannelException is an SSHException, so it
             # must come first).
-            raise OSError(
+            raise ChannelRefused(
                 f"{self.name}: the server refused to open another channel"
                 f" ({exc.code}: {exc.text or 'no reason given'})."
                 " SSH servers limit the channels per connection (OpenSSH"

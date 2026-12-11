@@ -138,11 +138,22 @@ def test_happy_a_planned_event_logs_at_debug_an_error_at_warning(tmp_path, caplo
     path = tmp_path / "j.jsonl"
     with caplog.at_level(logging.DEBUG, logger="core.operation_journal"):
         OJ.append_event(_event(1, status="active"), journal_path=path)
-        OJ.append_event(_event(2, phase="finish", status="error", error="boom"),
-                        journal_path=path)
+        OJ.append_event(_event(2, phase="finish", status="error", error="boom",
+                               operation="delete"), journal_path=path)
     levels = [(r.levelno, "operation_id='op1'" in r.getMessage()) for r in caplog.records
               if r.name == "core.operation_journal"]
     assert levels == [(logging.DEBUG, True), (logging.WARNING, False)]
+
+
+@pytest.mark.parametrize("operation", ["transfer", "move"])
+def test_happy_a_failed_transfer_logs_at_debug_its_error_line_is_the_managers(
+        tmp_path, caplog, operation):
+    path = tmp_path / "j.jsonl"
+    with caplog.at_level(logging.DEBUG, logger="core.operation_journal"):
+        OJ.append_event(_event(2, phase="finish", status="error", error="boom",
+                               operation=operation), journal_path=path)
+    assert [r.levelno for r in caplog.records if r.name == "core.operation_journal"] == \
+        [logging.DEBUG]
 
 
 # -- sad -----------------------------------------------------------------------------------

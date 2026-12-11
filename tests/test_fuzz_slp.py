@@ -96,6 +96,10 @@ class SlpDaemon:
 
     def close(self) -> None:
         self._stop.set()
+        try:  # (wakes the recvfrom() blocked on it: close alone does not on Linux)
+            self.udp.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.udp.close()
         self.tcp.close()
 

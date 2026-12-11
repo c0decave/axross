@@ -28,6 +28,9 @@ from ui.terminal_widget import (
     LocalTerminalSession,
     SSHTerminalSession,
     TerminalEmulator,
+    _answer,
+    cursor_line,
+    cursor_rest,
     drain_output,
     feed_left,
 )
@@ -61,20 +64,29 @@ class _TerminalTitle(DraggableHeader):
     def __init__(self, pane: QWidget) -> None:
         super().__init__(pane)
         self._parts: tuple[str, str, str] = ("", "", "")
+        #: Said after the shell's name in every form ("unencrypted").
+        self._marker = ""
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         # A folder is the server's: shown as written, never as markup.
         self.setTextFormat(Qt.TextFormat.PlainText)
 
-    def set_parts(self, shell: str, folder: str, mode: str) -> None:
-        """Shell, folder and mode; a control or bidi character in a name
-        is shown as the file pane shows it, a line break as a space."""
+    def set_parts(self, shell: str, folder: str, mode: str, marker: str = "") -> None:
+        """Shell, folder and mode, and a *marker* that stays with the shell's
+        name however short it gets ("unencrypted"); a control or bidi
+        character in a name is shown as the file pane shows it, a line
+        break as a space."""
         from ui.plain_text import one_line
 
         self._parts = (one_line(shell), one_line(folder), mode)
+        self._marker = marker
         self._fit()
 
+    def _marked(self, shell: str) -> str:
+        return f"{shell} [{self._marker}]" if self._marker and shell else shell
+
     def full_text(self) -> str:
-        return self.SEP.join(p for p in self._parts if p)
+        shell, folder, mode = self._parts
+        return self.SEP.join(p for p in (self._marked(shell), folder, mode) if p)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
         return QSize(0, super().minimumSizeHint().height())
@@ -83,30 +95,82 @@ class _TerminalTitle(DraggableHeader):
         super().resizeEvent(event)
         self._fit()
 
+    @staticmethod
+    def shell_prefixes() -> tuple[str, ...]:
+        """What a remote shell's name starts with ("SSH: ", "Telnet: " ...)."""
+        return ("SSH: ", *(tr(t) + ": " for t in (
+            "Telnet", "Cisco (Telnet)", "rlogin", "ADB shell", "PowerShell (WinRM, line mode)")))
+
+    @classmethod
+    def shell_forms(cls, shell: str) -> list[str]:
+        """*shell*'s name, then shorter forms of it for a narrow pane: without
+        the block, without "SSH: " (or "Telnet: " ...), then only the
+        ``user@host`` in its brackets - the host stays readable at the
+        pane's minimum width."""
+        forms = [shell]
+        name = shell[2:] if shell.startswith("\u2588 ") else shell
+        forms.append(name)
+        prefix = next((p for p in cls.shell_prefixes() if name.startswith(p)), "")
+        if prefix:
+            name = name[len(prefix):]
+            forms.append(name)
+        if name.endswith(")") and " (" in name:
+            forms.append(name[name.rindex(" (") + 2:-1])
+        unique: list[str] = []
+        for form in forms:
+            if form and form not in unique:
+                unique.append(form)
+        return unique
+
     def _fit(self) -> None:
         full = self.full_text()
         width = self.width()
         text = full
         metrics = self.fontMetrics()
-        if width > 0 and metrics.horizontalAdvance(full) > width:
+        advance = metrics.horizontalAdvance
+        if width > 0 and advance(full) > width:
             # Narrow: the history mode goes first (the tooltip keeps it),
-            # then the folder is cut at its start, then the shell's name
-            # at its end.
+            # then the folder is cut at its start (it keeps at least half
+            # the room while the shell's name fits the other half), then
+            # the name gets shorter - "SSH: name (user@host)" down to
+            # "user@host" - before the folder is left out. The marker
+            # ("unencrypted") stays with every form of the name.
             shell, folder, _mode = self._parts
-            text = self.SEP.join(p for p in (shell, folder) if p)
-            if metrics.horizontalAdvance(text) > width and folder:
-                # The folder keeps at least half the room (its last
-                # folders), the shell's name what is left.
-                sep = metrics.horizontalAdvance(self.SEP)
-                room = max(width - metrics.horizontalAdvance(shell) - sep, (width - sep) // 2)
-                short = metrics.elidedText(folder, Qt.TextElideMode.ElideLeft, room)
-                name_room = width - sep - metrics.horizontalAdvance(short)
-                name = metrics.elidedText(shell, Qt.TextElideMode.ElideRight, name_room)
-                text = name + self.SEP + short
-            if metrics.horizontalAdvance(text) > width:
+            text = self.SEP.join(p for p in (self._marked(shell), folder) if p)
+            if advance(text) > width:
+                sep = advance(self.SEP)
+                half = (width - sep) // 2
+                least = min(advance(folder), advance("\u2026") + advance("xxxx")) if folder else 0
+                chosen = None
+                for index, name in enumerate(self._marked(f) for f in self.shell_forms(shell)):
+                    if not folder:
+                        if advance(name) <= width:
+                            chosen = name
+                            break
+                        continue
+                    need = (width - sep - half) if index == 0 else (width - sep - least)
+                    if advance(name) <= need:
+                        room = width - sep - advance(name)
+                        short = metrics.elidedText(folder, Qt.TextElideMode.ElideLeft, room)
+                        chosen = name + self.SEP + short
+                        break
+                text = chosen if chosen is not None else self._marked(self.shell_forms(shell)[-1])
+            if advance(text) > width:
                 text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, width)
         if text != self.text():
             self.setText(text)
+
+
+def _glyph_button(button: QPushButton) -> None:
+    """A header button showing one glyph (+▾, ☆, ⇄) in every theme: the
+    themes' "QPushButton { padding: 4px 8px }" left a 22 px button a
+    contents box 6 px wide - ☆ a sliver - and Qt's menu arrow then took
+    all of it, so ⇄ showed only the arrow (review F7). No padding, no
+    arrow of Qt's (the +▾ has its own in the text). Needs an objectName."""
+    name = button.objectName()
+    button.setStyleSheet(
+        f"QPushButton#{name} {{ padding: 0px; }}"
+        f"QPushButton#{name}::menu-indicator {{ image: none; width: 0px; }}")
 
 
 def _release_later(manager, profile) -> None:
@@ -124,11 +188,14 @@ def _release_later(manager, profile) -> None:
 
 
 def _send_to_workspace_hook(pane: QWidget):
-    """The terminal screen's context_menu_hook: a separator and Send to
-    Workspace ▸ for *pane*, held weakly (the terminal is the pane's child,
+    """The terminal screen's context_menu_hook: Open Shell (another shell
+    on the same host and connection), Bookmark this Shell…, Display ▸
+    (font, size, colour scheme: ui.terminal_display), then Send to
+    Workspace ▸ for *pane* - held weakly (the terminal is the pane's child,
     a strong reference would tie them in a cycle)."""
     import weakref
 
+    from ui.terminal_display import add_display_menu
     from ui.workspaces import add_send_to_workspace_menu
 
     ref = weakref.ref(pane)
@@ -137,6 +204,15 @@ def _send_to_workspace_hook(pane: QWidget):
         target = ref()
         if target is None or sip.isdeleted(target):
             return
+        menu.addSeparator()
+        shell = menu.addAction(tr("Open &Shell"))
+        shell.setObjectName("axTerminalOpenShell")
+        shell.setToolTip(tr("Another shell on the same host and connection, in a new pane"))
+        shell.triggered.connect(lambda _c=False: target.open_shell_requested.emit())
+        mark = menu.addAction(tr("Bookmark this Shell…"))
+        mark.triggered.connect(lambda _c=False: target.bookmark_requested.emit())
+        add_display_menu(menu, target._terminal)  # noqa: SLF001 - its own child
+        menu.setToolTipsVisible(True)
         menu.addSeparator()
         if add_send_to_workspace_menu(target, menu) is None:
             menu.removeAction(menu.actions()[-1])  # no lone separator at the end
@@ -177,6 +253,9 @@ class TerminalPaneWidget(QWidget):
     shell_started = pyqtSignal(bool)
     #: "Bookmark this Terminal": the main window makes a terminal bookmark.
     bookmark_requested = pyqtSignal()
+    #: "Open Shell" (the screen's right-click menu): another shell on the
+    #: same host and connection - the main window opens it.
+    open_shell_requested = pyqtSignal()
     #: A pane was dropped here: dragged pane id, this pane, zone
     #: ("left"/"right"/"top"/"bottom") - as FilePaneWidget.pane_drop_requested.
     pane_drop_requested = pyqtSignal(str, object, str)
@@ -189,8 +268,16 @@ class TerminalPaneWidget(QWidget):
         connection_manager: ConnectionManager | None = None,
         parent: QWidget | None = None,
         cwd: str | None = None,
+        *,
+        history: str | None = None,
+        display: dict | None = None,
     ):
         super().__init__(parent)
+        #: A history mode asked for (a terminal bookmark's): the profile's
+        #: own still wins (core.shell_history.mode_for).
+        self._history = history if history in SH.MODES else None
+        #: Font, size, colour scheme asked for (ui.terminal_display).
+        self._display = dict(display or {})
         self._transport = transport
         self._label_text = tr(label) if label == "Local Shell" else label
         self._profile = profile
@@ -221,6 +308,13 @@ class TerminalPaneWidget(QWidget):
         #: The application filter that brings the keys of the window's
         #: other widgets (made when first pinned).
         self._pin_app_filter: _PinKeyFilter | None = None
+        #: How the shell's connection is protected, when it is not SSH's:
+        #: "unencrypted" after its name, the summary in the tooltip.
+        self._marker = ""
+        self._security_tip = ""
+        #: The shell's history mode / start folder could not be applied
+        #: (no prompt recognised): said after its name and in the status bar.
+        self._start_warning = ""
 
         self._setup_ui()
         self._start_session()
@@ -251,9 +345,23 @@ class TerminalPaneWidget(QWidget):
 
     @property
     def transport(self):
-        """The SSH transport the shell runs on (None for a local shell, or
-        a profile terminal that has not connected yet)."""
+        """What the shell runs on: the SSH transport, or the
+        core.remote_shell.ShellOpener of a Telnet / rlogin / ADB / WinRM
+        connection (None for a local shell, or a profile terminal that has
+        not connected yet)."""
         return self._transport
+
+
+    @property
+    def requested_history(self) -> str | None:
+        """The history mode asked for this shell (a bookmark's, another
+        shell's it was opened like), None when none was."""
+        return self._history
+
+    @property
+    def history_mode(self) -> str:
+        """The history mode the shell runs with ("" before it started)."""
+        return self._mode
 
     @property
     def shown_folder(self) -> str:
@@ -333,15 +441,43 @@ class TerminalPaneWidget(QWidget):
 
         header.addStretch()
 
+        # Apply now: the history mode and the start folder of a remote shell
+        # whose prompt was not recognised (nothing is ever typed for the
+        # user later on its own) - sent when the user presses it, at a prompt.
+        self._btn_apply = QPushButton(tr("Apply now"))
+        self._btn_apply.setObjectName("axApplyStartLines")
+        self._btn_apply.setToolTip(tr(
+            "Send this shell its history mode and start folder now – only at an empty "
+            "prompt ending in $, # or %; nothing is typed for you otherwise."))
+        self._btn_apply.clicked.connect(self._apply_start_lines)
+        self._btn_apply.hide()
+        header.addWidget(self._btn_apply)
+
+        # New Shell ▾: a local shell, or one on a host open anywhere in
+        # this axross (an SFTP / SCP pane, an SSH shell) - filled by the
+        # window as it opens (fill_new_shell_menu), so it is always current.
+        self._btn_new_shell = QPushButton("+\u25be")  # +▾
+        self._btn_new_shell.setObjectName("axNewShell")
+        self._btn_new_shell.setFixedSize(24, 22)
+        _glyph_button(self._btn_new_shell)
+        self._btn_new_shell.setToolTip(tr("New Shell: a local one, or on a host open in axross"))
+        self._btn_new_shell.setAccessibleName(tr("New Shell"))
+        self._btn_new_shell.setMenu(self.new_shell_menu())
+        header.addWidget(self._btn_new_shell)
+
         self._btn_bookmark = QPushButton("\u2606")  # ☆, as the file pane's button
+        self._btn_bookmark.setObjectName("axTerminalBookmark")
         self._btn_bookmark.setFixedSize(22, 22)
+        _glyph_button(self._btn_bookmark)
         self._btn_bookmark.setToolTip(tr("Bookmark this Terminal"))
         self._btn_bookmark.clicked.connect(lambda _checked=False: self.bookmark_requested.emit())
         header.addWidget(self._btn_bookmark)
 
         # Send to Workspace ▸ (ui/workspaces.py): filled by the window.
         self._btn_workspace = QPushButton("\u21c4")  # ⇄
+        self._btn_workspace.setObjectName("axTerminalWorkspace")
         self._btn_workspace.setFixedSize(22, 22)
+        _glyph_button(self._btn_workspace)
         self._btn_workspace.setToolTip(tr("Send to Workspace"))
         self._btn_workspace.setMenu(self.workspace_menu())
         header.addWidget(self._btn_workspace)
@@ -387,7 +523,19 @@ class TerminalPaneWidget(QWidget):
         self._terminal = TerminalEmulator(
             theme=theme_name or DEFAULT_TERMINAL_THEME,
         )
+        # (the emulator starts with the stored default display; the
+        # profile's colour scheme and what this pane was asked for win)
+        from ui.terminal_display import apply_display
+
+        if theme_name:
+            self._terminal.set_theme(theme_name)
+        apply_display(self._terminal, self._display)
+        from ui.terminal_widget import program_in_front
+
+        self._terminal.program_in_front = lambda: program_in_front(self._session)
         self._terminal.data_ready.connect(self._on_input)
+        self._terminal.answers_apart = True
+        self._terminal.answer_ready.connect(self._on_answer)
         # The screen's right-click menu ends with Send to Workspace ▸; a
         # weak reference: the terminal is this pane's child.
         self._terminal.context_menu_hook = _send_to_workspace_hook(self)
@@ -398,10 +546,25 @@ class TerminalPaneWidget(QWidget):
         self._pane_drop = PaneDropZones(self)
         self._drop_overlay = self._pane_drop.overlay
 
+        # Hover activation (enterEvent): the pointer resting here.
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.timeout.connect(self._activate_by_hover)
+
         # Poll timer
         self._read_timer = QTimer(self)
         self._read_timer.setInterval(POLL_INTERVAL_MS)
         self._read_timer.timeout.connect(self._poll_output)
+
+    #: Below this width the header leaves out ⇄ (Send to Workspace stays in
+    #: the terminal's right-click menu): the title keeps room for the host.
+    COMPACT_HEADER_WIDTH = 260
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        wide = self.width() >= self.COMPACT_HEADER_WIDTH
+        if self._btn_workspace.isHidden() == wide:
+            self._btn_workspace.setVisible(wide)
 
     def _get_transport(self):
         """Get an active transport, reconnecting via ConnectionManager if needed."""
@@ -410,13 +573,23 @@ class TerminalPaneWidget(QWidget):
             return self._transport
 
         if self._profile and self._connection_manager:
+            from core import terminal_here as TH
+
+            if getattr(self._profile, "protocol", "") not in TH.SSH_SHELL_PROTOCOLS:
+                # Telnet, rsh, ADB, WinRM: whether their session is alive
+                # is a round trip (a Telnet "echo ok") - asked on the
+                # connect worker, never here (connect() reuses a live one).
+                self._release_refs(background=True)
+                self._connect_async()
+                return CONNECTING
             session = self._connection_manager.get_session(self._profile)
             if session is not None:
-                if not getattr(session, "transport", None):
+                transport = TH.shell_transport(session)
+                if transport is None:
                     # Live, but not a shell-capable backend: connecting
                     # again would only hand back the same session.
                     return None
-                self._transport = session.transport
+                self._transport = transport
                 self._hold_live_session()
                 return self._transport
 
@@ -458,13 +631,16 @@ class TerminalPaneWidget(QWidget):
                 _release_later(manager, profile)  # (not wanted any more)
                 return
             self._refs += 1
-            transport = getattr(session, "transport", None)
+            from core import terminal_here as TH
+
+            transport = TH.shell_transport(session)
             if not transport:
                 self._release_refs()
                 self._terminal.message("\n--- " + tr("No active connection. Connect to the "
                                                       "host first.") + " ---\n")
                 return
             self._transport = transport
+            self._terminal.reset_modes()  # (a reconnect: nothing of the old program's)
             self._start_session()
 
         def bad(exc) -> None:
@@ -489,16 +665,56 @@ class TerminalPaneWidget(QWidget):
             if not gone():
                 self._terminal.message("\n--- " + tr("Not connected: cancelled.") + " ---\n")
 
-        def read_password() -> str:
-            return (profile.get_password() or "") if getattr(profile, "store_password", False) \
-                else ""
+        def read_password() -> tuple[str, bool]:
+            # (the keyring worker: the stored password, and whether a session
+            # is registered - one that is needs no password for a terminal)
+            password = (profile.get_password() or "") \
+                if getattr(profile, "store_password", False) else ""
+            known = getattr(manager, "has_session", None)
+            return password, bool(known(profile)) if callable(known) else True
+
+        def read(result) -> None:
+            password, known = result if isinstance(result, tuple) else (result, True)
+            if not password and not known and self._asks_password(profile):
+                # Telnet or WinRM with no password saved and no session that
+                # holds one: asked once, as Quick Connect asks.
+                password = self._ask_password(profile)
+                if password is None:
+                    cancelled()
+                    return
+            connect_with(password)
 
         background_task.keyring_task(
-            self, read_password, connect_with, failed=lambda exc: connect_with(""),
+            self, read_password, read, failed=lambda exc: connect_with(""),
             on_cancel=cancelled,
             text=tr("Reading the saved connection {name} (the keyring may ask to be "
                     "unlocked)…").format(name=self._label_text),
             title=tr("Saved Connection"))
+
+    @staticmethod
+    def _asks_password(profile) -> bool:
+        """Whether a new login of *profile*'s terminal needs a password that
+        is asked (Telnet, WinRM): never for SSH - keys, the agent and its
+        own prompts - nor for ADB and rsh (no password)."""
+        from core import terminal_here as TH
+        from core.profiles import password_needed
+
+        protocol = getattr(profile, "protocol", "")
+        return protocol not in TH.SSH_SHELL_PROTOCOLS and protocol in TH.SHELL_PROTOCOLS \
+            and password_needed(profile)
+
+    def _ask_password(self, profile) -> str | None:
+        """The password for a new login, typed hidden; None when cancelled.
+        Kept nowhere: it goes to the connect, as Quick Connect's does."""
+        from PyQt6.QtWidgets import QInputDialog, QLineEdit
+
+        where = f"{getattr(profile, 'username', '')}@{getattr(profile, 'host', '')}"
+        text, ok = QInputDialog.getText(
+            self, tr("Password"), tr("Password for {where}:").format(where=where),
+            QLineEdit.EchoMode.Password)
+        if not ok or sip.isdeleted(self) or self._closed:
+            return None
+        return text
 
     def _hold_live_session(self) -> None:
         """Take one reference on the live session the profile holds, so
@@ -508,9 +724,15 @@ class TerminalPaneWidget(QWidget):
         if self._connection_manager.acquire(self._profile):
             self._refs = 1
 
-    def _release_refs(self) -> None:
+    def _release_refs(self, *, background: bool = False) -> None:
+        """Give back this pane's references. *background*: on a thread - the
+        last one disconnects, and a Telnet, ADB or WinRM session's goodbye
+        goes over the network (an SSH transport's close does not wait)."""
         while self._refs > 0:
             self._refs -= 1
+            if background:
+                _release_later(self._connection_manager, self._profile)
+                continue
             try:
                 self._connection_manager.release(self._profile)
             except Exception:  # noqa: BLE001 - a dead session must not block a close
@@ -535,16 +757,27 @@ class TerminalPaneWidget(QWidget):
                 # choice of the start menu, else Settings > Terminal's
                 # remote default (core.shell_history).
                 rows, cols = self._terminal.grid_size()
-                mode = SH.mode_for(self._profile, remote=True)
-                self._session = SSHTerminalSession(
-                    transport,
-                    suppress_history=mode != SH.FULL,
-                    initial_dir=self._cwd,
-                    rows=rows,
-                    cols=cols,
-                )
+                mode = SH.mode_for(self._profile, self._history, remote=True)
+                from core import remote_shell as RS
+
+                if RS.is_opener(transport):
+                    # Telnet, rlogin, ADB, WinRM: a session of the protocol's
+                    # own (core.remote_shell); where the shell itself decides
+                    # what it keeps (WinRM, IOS), that is what the title says.
+                    mode = transport.fixed_history or mode
+                    self._session = transport.session(
+                        rows=rows, cols=cols, initial_dir=self._cwd, history=mode)
+                    self._show_security(transport)
+                else:
+                    self._session = SSHTerminalSession(
+                        transport,
+                        suppress_history=mode != SH.FULL,
+                        initial_dir=self._cwd,
+                        rows=rows,
+                        cols=cols,
+                    )
             else:
-                mode = SH.mode_for(None, remote=False)
+                mode = SH.mode_for(None, self._history, remote=False)
                 self._session = LocalTerminalSession(cwd=self._cwd)
             # (an attribute, read as the shell starts: tests stand in their own sessions)
             self._session.history_mode = mode
@@ -559,6 +792,80 @@ class TerminalPaneWidget(QWidget):
             log.error("Failed to start terminal pane: %s", e)
             self._terminal.message("\n--- " + tr("Error: {error}").format(error=e) + " ---\n")
             self._tell_started(False)
+
+    def _show_security(self, opener) -> None:
+        """"unencrypted" after the shell's name for a cleartext connection
+        (Telnet, rlogin, ADB over TCP, WinRM over http without sealing),
+        the summary in the tooltip (core.conn_security, as the file pane's
+        badge says it)."""
+        try:
+            info = opener.security()
+        except Exception:  # noqa: BLE001 - a title must never break the pane
+            log.debug("terminal security info failed", exc_info=True)
+            return
+        from core import conn_security as CS
+
+        self._marker = tr("unencrypted") if info.level == CS.LEVEL_CLEARTEXT else ""
+        self._security_tip = tr(info.title) + " – " + tr(info.summary)
+        if getattr(opener, "preview", False):
+            self._security_tip += "\n" + tr(
+                "Preview: this terminal has not been tried against a real server yet.")
+        self._refresh_title()
+
+    def _warn_start_lines_dropped(self) -> None:
+        """The title and the window's status bar say that the history mode
+        and the start folder were not applied (history Off: what is typed
+        may land in the server's history)."""
+        self._start_warning = tr("history not applied")
+        self._btn_apply.show()
+        self._refresh_title()
+        status = getattr(self.window(), "statusBar", None)
+        if callable(status):
+            try:
+                status().showMessage(tr("{name}: the shell's history mode and start folder were not "
+                  "applied – see the terminal.").format(name=self._label_text), 15000)
+            except Exception:  # noqa: BLE001 - a title still says it
+                log.debug("status bar message failed", exc_info=True)
+
+    def _apply_start_lines(self) -> None:
+        """Apply now (the button): the history mode and the start folder go
+        to the shell - the user chose the moment."""
+        session = self._session
+        apply = getattr(session, "apply_start_lines", None)
+        if not callable(apply):
+            return
+        refused = apply(cursor_line(self._terminal), cursor_rest(self._terminal))
+        if refused:
+            self._status_message(refused)
+            return
+        self._start_warning = ""
+        self._btn_apply.hide()
+        self._refresh_title()
+        self._terminal.setFocus()
+
+    def _status_message(self, text: str) -> None:
+        """*text* beside the button and in the window's status bar."""
+        from PyQt6.QtCore import QPoint
+        from PyQt6.QtWidgets import QToolTip
+
+        button = self._btn_apply
+        QToolTip.showText(button.mapToGlobal(QPoint(0, button.height())), text, button)
+        status = getattr(self.window(), "statusBar", None)
+        if callable(status):
+            try:
+                status().showMessage(text, 15000)
+            except Exception:  # noqa: BLE001 - the tooltip still says it
+                log.debug("status bar message failed", exc_info=True)
+
+    @property
+    def start_warning(self) -> str:
+        """"history not applied" once the start lines could not be sent."""
+        return self._start_warning
+
+    @property
+    def security_marker(self) -> str:
+        """"unencrypted" for a cleartext remote shell, else ""."""
+        return self._marker
 
     def _show_history_mode(self, mode: str) -> None:
         """The title row says the shell's history mode (its tooltip, too)."""
@@ -577,8 +884,15 @@ class TerminalPaneWidget(QWidget):
             if home not in ("", "/") and (folder == home or folder.startswith(home + os.sep)):
                 folder = "~" + folder[len(home):]
         self._title.set_parts(f"\u2588 {self._label_text}",  # █ block char
-                              folder, mode)
+                              folder, mode,
+                              ", ".join(m for m in (self._marker, self._start_warning) if m))
         tip = [self._title.full_text()]
+        if self._security_tip:
+            tip.append(self._security_tip)
+        if self._start_warning:
+            tip.append(tr("The shell's prompt was not recognised: its history mode and start "
+                          "folder were not applied – what you type may be kept in the server's "
+                          "history."))
         if self._mode_label:
             tip.append(tr("Shell history: {mode} – {meaning}").format(
                 mode=self._mode_label,
@@ -615,7 +929,10 @@ class TerminalPaneWidget(QWidget):
         if self._session:
             self._session.close()
             self._session = None
-        self._terminal.clear()
+        self._start_warning = ""
+        self._btn_apply.hide()
+        self._refresh_title()
+        self._terminal.reset()  # (not only clear: the old program's modes go)
         self._start_session()
 
     def _pin_to(self, window) -> None:
@@ -693,6 +1010,15 @@ class TerminalPaneWidget(QWidget):
     def is_pinned(self) -> bool:
         return self._btn_pin.isChecked()
 
+    def pins_window(self, window) -> bool:
+        """Whether this pane's pin takes the keys of *window*."""
+        return self.is_pinned and window is not None and self._pin_window is window
+
+    def unpin(self) -> None:
+        """Let go of the pin (as its button or Ctrl+Shift+P does)."""
+        if self._btn_pin.isChecked():
+            self._btn_pin.setChecked(False)
+
     def eventFilter(self, obj, event: QEvent) -> bool:
         """When pinned, intercept key events and shortcut events from the whole window."""
         window = self.window()
@@ -752,6 +1078,28 @@ class TerminalPaneWidget(QWidget):
             self._workspace_menu = menu
         return menu
 
+    def new_shell_menu(self):
+        """The New Shell button's menu: Local Shell and the hosts open in
+        this axross, built by the window each time it opens."""
+        from PyQt6.QtWidgets import QMenu
+
+        menu = getattr(self, "_new_shell_menu", None)
+        if menu is None:
+            menu = QMenu(self)
+            menu.setToolTipsVisible(True)
+            menu.aboutToShow.connect(self._fill_new_shell_menu)
+            self._new_shell_menu = menu
+        return menu
+
+    def _fill_new_shell_menu(self) -> None:
+        menu = self._new_shell_menu
+        filler = getattr(self.window(), "fill_new_shell_menu", None)
+        menu.clear()
+        if filler is None:
+            menu.addAction(tr("Not in a window")).setEnabled(False)
+            return
+        filler(self, menu)
+
     def _fill_workspace_menu(self) -> None:
         filler = getattr(self.window(), "fill_move_menu_for", None)
         self._workspace_menu.clear()
@@ -778,6 +1126,11 @@ class TerminalPaneWidget(QWidget):
         if self._session and self._session.is_active:
             self._session.write(data)
 
+    def _on_answer(self, data: bytes) -> None:
+        """The terminal's own answer (a cursor report): not typing."""
+        if self._session and self._session.is_active:
+            _answer(self._session, data)
+
     def _on_grid_resized(self, rows: int, cols: int) -> None:
         if self._session and self._session.is_active:
             self._session.resize(rows, cols)
@@ -790,6 +1143,9 @@ class TerminalPaneWidget(QWidget):
             self._session.close()
             self._session = None
             self._read_timer.stop()
+            self._btn_apply.hide()  # (nothing left to apply it to)
+            # (no wheel into a dead shell as mouse reports or Up keys)
+            self._terminal.reset_modes()
             self._terminal.message("\n--- " + tr("Session ended") + " ---\n")
             self._tell_started(False)
             return
@@ -801,6 +1157,9 @@ class TerminalPaneWidget(QWidget):
             self._terminal.render()
         self._follow_local_folder(bool(taken))
         session = self._session
+        if session is not None and getattr(session, "start_lines_dropped", False) \
+                and not self._start_warning:
+            self._warn_start_lines_dropped()
         if session is not None and session.is_active and not getattr(session, "_starting", False) \
                 and getattr(session, "_start_error", None) is None:
             self._tell_started(True)
@@ -815,13 +1174,16 @@ class TerminalPaneWidget(QWidget):
 
     def shutdown(self) -> None:
         self._closed = True  # (a connect still running gives its connection back)
+        self._hover_timer.stop()
         if self._btn_pin.isChecked():
             self._btn_pin.setChecked(False)
         self._read_timer.stop()
         if self._session:
             self._session.close()
             self._session = None
-        self._release_refs()
+        from core import remote_shell as RS
+
+        self._release_refs(background=RS.is_opener(self._transport))
 
     # -- a dragged pane dropped here ------------------------------------------------
 
@@ -849,6 +1211,56 @@ class TerminalPaneWidget(QWidget):
     def mousePressEvent(self, event):
         self.pane_focused.emit()
         super().mousePressEvent(event)
+
+    # -- hover: the shell takes the keyboard, as a file pane does ---------------
+    # The rules of ui.pane_roles: the window the user works in, a pointer
+    # really moved into the pane, the idle rule; Edit > Settings > General >
+    # Activate a pane sets the delay (or click only).
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        from ui import pane_roles as PR
+
+        PR.watch(self)
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().enterEvent(event)
+        from ui import pane_roles as PR
+
+        if self._closed:
+            return
+        PR.watch(self)
+        state = PR.hover_may_start(self)  # (click only: start_hover_timer starts nothing)
+        if state == "start":
+            self.start_hover_timer()
+        elif state in ("wait", "idle", "inactive"):
+            PR.clock().wait_for_motion(self, at_work=state != "idle")
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().leaveEvent(event)
+        self._hover_timer.stop()
+        from ui import pane_roles as PR
+
+        PR.clock().forget(self)
+
+    def start_hover_timer(self) -> None:
+        from core import pane_activation as PA
+
+        delay = PA.activation_delay_ms()
+        if delay is not None and not self._closed:
+            self._hover_timer.start(delay)
+
+    def _activate_by_hover(self) -> None:
+        """The pointer rested here: the shell takes the keyboard - from
+        another pane's file list or another shell only, in the window the
+        user works in (ui.pane_roles.keyboard_may_follow)."""
+        from ui import pane_roles as PR
+
+        if self._closed or not PR.window_active(self):
+            return
+        self.pane_focused.emit()
+        if PR.keyboard_may_follow(self):
+            self.focus_terminal()
 
     def focusInEvent(self, event):
         self.pane_focused.emit()

@@ -94,8 +94,8 @@ choose what is kept (`core/shell_history.py`):
 
 | Mode | In memory (Up, Ctrl+R) | On disk | What is sent (POSIX form) |
 |---|---|---|---|
-| **Off** | nothing | nothing | `unset HISTFILE; export HISTFILE=/dev/null HISTSIZE=0 HISTFILESIZE=0 LESSHISTFILE=/dev/null; set +o history` |
-| **Session only** | this session's commands | nothing | `unset HISTFILE; export HISTFILE=/dev/null LESSHISTFILE=/dev/null; SAVEHIST=0;` a non-zero `HISTSIZE`; `set -o history; history -c` |
+| **Off** | nothing | nothing | `unset HISTFILE; export HISTFILE=/dev/null HISTSIZE=0 HISTFILESIZE=0 LESSHISTFILE=/dev/null; command set +o history` |
+| **Session only** | this session's commands | nothing | `unset HISTFILE; export HISTFILE=/dev/null LESSHISTFILE=/dev/null; SAVEHIST=0;` a non-zero `HISTSIZE`; `command set -o history; history -c` |
 | **Full** (default of local and remote shells) | the shell's own | the shell's own | nothing |
 
 Session only drops what the shell had loaded from earlier sessions
@@ -109,6 +109,19 @@ gets the POSIX form, which bash, zsh, ksh, dash and busybox sh accept (a
 knob a shell does not know is ignored); fish and csh print errors and keep
 their history. Telnet's automation shell, which axross uses for file
 operations and not as a terminal, keeps getting the Off set.
+
+A Telnet, rlogin or ADB terminal types the POSIX form only at a prompt
+ending in `$`, `#` or `%`, as two lines: the history script, then the
+`cd` to the start folder and a marker that the shell prints only once
+`HISTFILE` is `/dev/null`, so neither the folder nor the marker reaches
+a history file that is written line by line (zsh `INC_APPEND_HISTORY`,
+`SHARE_HISTORY`). Each line starts with a blank (`ignorespace`) and an
+expansion csh/tcsh refuses, so a csh runs none of it; the missing marker
+then says *history not applied*. The history line itself is read before
+it takes effect, so such a shell (and ksh93, which keeps the file it
+opened at start) records that one line - it holds no secret. With Full
+only the `cd` line is sent, without a marker; without `ignorespace` it
+is in the history like any command.
 
 The defaults are set in Settings ▸ Terminal, one for **Local shells**
 and one for **Remote shells**, both Full unless changed. The Shell History

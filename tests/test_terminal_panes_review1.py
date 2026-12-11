@@ -128,7 +128,7 @@ def test_happy_the_reasons_are_in_german(window):
     finally:
         I18N.install("en")
     assert "neu verbinden" in down
-    assert "keine Shell" in none and "RamFsSession" in none
+    assert "keine Shell" in none and "RamFsSession" not in none  # (a protocol, never a class)
 
 
 # -- many terminals ------------------------------------------------------------------------------------

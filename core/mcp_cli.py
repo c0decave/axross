@@ -20,6 +20,8 @@ import os
 import sys
 from pathlib import Path
 
+from core.crash_log import open_crash_log
+
 #: The bearer token of a plain-HTTP server, when the operator sets one.
 MCP_HTTP_TOKEN_ENV = "AXROSS_MCP_HTTP_TOKEN"
 #: What AXROSS_MCP / AXROSS_MCP_WRITE accept as "on".
@@ -415,6 +417,27 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+#: The headless server's crash file, beside axross's crash.log (each program
+#: rotates only its own).
+MCP_CRASH_FILE = "crash-mcp.log"
+#: Its handle, open for the life of the process (faulthandler writes to it).
+_crash_file = None
+
+
+def _own_version() -> str:
+    """The server's version: the exported package's, else axross's."""
+    import sys
+
+    own = getattr(sys.modules.get("axross_headless_mcp"), "__version__", "")
+    if isinstance(own, str) and own:
+        return own
+    try:
+        from axross._version import __version__
+    except ImportError:
+        return "?"
+    return __version__
+
+
 def boot(debug: bool = False, verbose: bool = False) -> None:
     """What ``axross`` sets up before its MCP start, without the GUI's parts:
     the CA bundle, logging (never to stdout: that is the protocol's), the
@@ -426,6 +449,12 @@ def boot(debug: bool = False, verbose: bool = False) -> None:
     from core import log_config
 
     log_config.configure(LOG_FILE, debug=debug, verbose=verbose)
+    # crash.log beside the log: every thread's stack at a fatal signal and
+    # on kill -USR1 <pid> (a server that stops answering), as axross's.
+    global _crash_file
+    # (a file of its own: axross's crash.log may belong to a running GUI)
+    _path, _crash_file = open_crash_log(LOG_FILE.parent, "axross-headless-mcp", _own_version(),
+                                        file_name=MCP_CRASH_FILE)
     from core.i18n import detect_language, install, stored_language
 
     install(detect_language(configured=stored_language()))

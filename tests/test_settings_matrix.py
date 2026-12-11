@@ -203,6 +203,17 @@ def _ramfs(attr):
 
 
 def _enter(pane) -> None:
+    """The pointer moved into *pane*, in the window the user works in: the
+    hover activation counts only such an enter (ui.pane_roles), not one
+    with the pointer resting or in a window behind another."""
+    from ui import pane_roles as PR
+
+    window = pane.window()
+    if not window.isActiveWindow():  # (a window not on screen is no window worked in)
+        window.show()
+        window.activateWindow()
+        APP.processEvents()
+    PR.clock().note_motion()
     p = QPointF(10, 10)
     APP.sendEvent(pane, QEnterEvent(p, p, p))
 
@@ -1340,7 +1351,8 @@ ROWS = [
         lambda c: _ramfs("tmpfs_enabled"),
         lambda c, v: _edit_ramfs(c, "tmpfs_enabled", v), ("yes", 1),
         effect_tmpfs),
-    Row("parallel_transfers", "files", "settings.json parallel_transfers", (3, 8), 1,
+    Row("parallel_transfers", "files", "settings.json parallel_transfers", (3, 8),
+        TP.DEFAULT_PARALLEL,
         _set_spin("files", "parallel_transfers_spin"),
         _page_attr("files", "parallel_transfers_spin", "value"),
         lambda c: TP.parallel_transfers(),

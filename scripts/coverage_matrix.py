@@ -141,13 +141,22 @@ FEATURES: tuple[Feature, ...] = (
         "Connections & backends",
         "backend-ssh",
         "SFTP / SCP",
-        ["core/ssh_client.py", "core/sftp_io.py", "core/scp_client.py"],
+        ["core/ssh_client.py", "core/sftp_io.py", "core/scp_client.py",
+         "core/host_key_change.py", "ui/host_key_dialog.py"],
         [
             (
                 "tests/test_scp_large_upload.py::ScpLargeUploadTest::test_happy_small_binary_upload",
                 "fake-server",
             ),
             ("tests/test_protocols.py::test_ssh_atomic_write", "lab"),
+            (
+                "tests/test_host_key_replace.py::test_e2e_replace_removes_the_old_key_and_connects",
+                "fake-server",
+            ),
+            (
+                "tests/test_host_key_changed_dialog.py::test_happy_tick_then_replace_answers_replace",
+                "ui",
+            ),
         ],
     ),
     _f(
@@ -487,6 +496,7 @@ FEATURES: tuple[Feature, ...] = (
             "ui/pane_drag.py",
             "ui/drag_autoscroll.py",
             "core/pane_activation.py",
+            "ui/pane_roles.py",
             "ui/disconnected_pane.py",
         ],
         [
@@ -504,6 +514,7 @@ FEATURES: tuple[Feature, ...] = (
         [
             "ui/layout_presets.py",
             "ui/workspaces.py",
+            "ui/layout_evener.py",
             "ui/dock_bindings.py",
             "ui/window_prefs.py",
             "ui/window_move.py",
@@ -555,6 +566,7 @@ FEATURES: tuple[Feature, ...] = (
             "core/read_spool.py",
             "core/server_ops.py",
             "ui/transfer_dock.py",
+            "ui/transfer_errors_dialog.py",
             "ui/transfer_conflict_dialog.py",
             "ui/transfer_progress.py",
         ],
@@ -1102,7 +1114,7 @@ FEATURES: tuple[Feature, ...] = (
         "Mount, serve, shell",
         "fuse-mount",
         "FUSE mount of any backend",
-        ["core/fuse_mount.py"],
+        ["core/fuse_mount.py", "core/fuse_probe.py"],
         [
             (
                 "tests/test_quit_unmounts_fuse.py::RealMountTest::test_happy_a_real_mount_is_gone_after_quit",
@@ -1136,7 +1148,10 @@ FEATURES: tuple[Feature, ...] = (
             "core/shell_history.py",
             "core/shell_start.py",
             "ui/shell_history_menu.py",
+            "ui/shell_hosts.py",
+            "ui/terminal_display.py",
             "core/terminal_here.py",
+            "core/remote_shell.py",
             "core/exec_util.py",
         ],
         [
@@ -1559,7 +1574,7 @@ FEATURES: tuple[Feature, ...] = (
         "Every feature easy to find: the command palette (Ctrl+K), menus in sections with "
         "tooltips, switched-off extensions offered, What's New",
         ["core/whats_new.py", "ui/command_palette.py", "ui/extension_offers.py",
-         "ui/menu_layout.py", "ui/menu_tips.py", "ui/pane_hints.py", "ui/whats_new.py"],
+         "ui/menu_layout.py", "ui/menu_order.py", "ui/menu_tips.py", "ui/pane_hints.py", "ui/whats_new.py"],
         [
             ("tests/test_findability.py::"
              "test_happy_ctrl_k_opens_the_palette_and_the_keyboard_runs_a_command", "ui"),
@@ -1611,6 +1626,8 @@ INFRASTRUCTURE: dict[str, str] = {
     "core/desktop_open.py": "hands files and links to the desktop",
     "core/launcher_names.py": "which files are never handed to the desktop's default application",
     "core/qt_start.py": "what every QApplication of axross is started with",
+    "core/crash_log.py": "the crash file: faulthandler's tracebacks, kill -USR1 dumps",
+    "core/gui_watchdog.py": "dumps the threads into the crash file when the GUI thread stalls",
     "ui/api_keys.py": "LLM API keys for the window, read on the keyring worker",
     "ui/background_task.py": "a read the window must not wait for, on a worker with a busy note",
     "core/child_slots.py": "a cap on the drawing children running at once (fonts, rich text)",

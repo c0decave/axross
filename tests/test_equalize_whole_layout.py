@@ -128,7 +128,7 @@ def test_sad_no_active_pane_and_a_single_pane_change_nothing(window) -> None:
 def test_edge_a_terminal_pane_counts_as_a_pane(window) -> None:
     window._split_pane(H)
     pump()
-    window._open_shell_pane()
+    _local_shell_on_host_menu(window)
     pump(0.5)
     _skew(window)
     window._equalize_action.trigger()
@@ -147,3 +147,10 @@ def test_edge_the_toolbar_button_is_the_same_action(window) -> None:
 
     bar = next(tb for tb in window.findChildren(QToolBar) if tb.objectName() == "axMainToolbar")
     assert window._equalize_action in bar.actions()
+
+
+def _local_shell_on_host_menu(window) -> None:
+    """Terminal Pane on Host ▸ Local Shell (the toolbar arrow, the Pane menu)."""
+    menu = window._terminal_on_host_menu
+    menu.aboutToShow.emit()
+    next(a for a in menu.actions() if a.text().replace("&", "") == "Local Shell").trigger()

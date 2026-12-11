@@ -32,8 +32,11 @@ class _Server:
         threading.Thread(target=self._serve, daemon=True).start()
 
     def close(self) -> None:
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self._srv.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self._srv.close()
-
     def _serve(self) -> None:
         while True:
             try:

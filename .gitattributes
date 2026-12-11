@@ -17,3 +17,6 @@
 *.mp3 binary
 *.ogg binary
 *.wav binary
+# the release spec's test vectors: byte-identical to their source, pinned by
+# SHA-256 (tests/test_weak_ed25519_keys.py) - never converted
+tests/data/release-spec/** -text

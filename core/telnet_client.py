@@ -68,15 +68,8 @@ SHELL_ENV = "LANG=C.UTF-8 LC_ALL=C.UTF-8 QUOTING_STYLE=literal"
 _CMD_START_PREFIX = "__AXX_CMD_START_"
 _CMD_EXIT_PREFIX = "__AXX_CMD_EXIT_"
 
-# Login prompt patterns (case-insensitive)
-_LOGIN_RE = re.compile(r"(login|username)\s*:", re.IGNORECASE)
+#: ``enable``'s password prompt (core.telnet_cisco).
 _PASSWORD_RE = re.compile(r"password\s*:", re.IGNORECASE)
-_SHELL_PROMPT_RE = re.compile(r"[$#%>]\s*$")
-#: A login prompt the server shows AGAIN after the password: the login was
-#: refused ("Login incorrect", then "login:"). Anchored at the end: "Last
-#: login: Mon ..." in a welcome message is no prompt.
-_RELOGIN_RE = re.compile(r"(login|username|password)\s*:\s*$", re.IGNORECASE)
-_REFUSAL_WORDS = ("incorrect", "denied", "failed", "invalid", "bad")
 
 
 class LoginFailure(PermissionError):
@@ -84,22 +77,399 @@ class LoginFailure(PermissionError):
     knows the class by name and says so in a sentence)."""
 
 
-def _login_verdict(text: str) -> bool | None:
-    """True: logged in (a shell prompt ends the answer); False: refused (a
-    new login or password prompt ends it, or refusal words without any
-    prompt); None: not decided yet.
-
-    Only what the answer ENDS with decides: RHEL greets a good login with
-    "Last failed login: ... 3 failed login attempts", which the old word
-    search refused as invalid credentials."""
-    if _RELOGIN_RE.search(text):
-        return False
-    if _SHELL_PROMPT_RE.search(text):
-        return True
-    return None
-
 # Strip ANSI escape sequences (colors, cursor movements, etc.)
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]|\x1b\([AB0-2]")
+
+
+# ---------------------------------------------------------------------------
+# The login dialogue - one set of rules for the file session, the Cisco
+# session and the terminals (core.remote_shell), so they cannot drift.
+# ---------------------------------------------------------------------------
+
+#: A prompt counts only once the server has been quiet this long (s): a
+#: banner arrives in segments, and a segment may end anywhere - after a
+#: "####" line, or after "Forgot your password:" with its line end and the
+#: real "login: " still to come. A real prompt waits for an answer.
+LOGIN_QUIET_S = 0.3
+#: A line longer than this is no prompt (a banner paragraph).
+_PROMPT_MAX_CHARS = 2048
+
+#: The user and password prompts - also as German, Spanish, French, Dutch
+#: and Portuguese systems (PAM, getty) ask - each only at the very end of
+#: the line.
+_USER_PROMPT_LINE = re.compile(
+    r"(?:login|username|user name|benutzername|benutzer|anmeldename|usuario"
+    r"|nom d'utilisateur|identifiant|gebruikersnaam)\s*:\s*$", re.IGNORECASE)
+_PASSWORD_PROMPT_LINE = re.compile(
+    r"(?:password|passwort|kennwort|contraseña|contrasena|mot de passe|wachtwoord|senha)"
+    r"(?: for [^\s:]{1,64})?\s*:\s*$", re.IGNORECASE)
+_SHELL_PROMPT_LINE = re.compile(r"[$#%>][ \t]*\Z")
+#: After the password a last line it does not know (an unknown prompt such
+#: as oh-my-zsh's ``➜  ~``, a question) is handed over after this much
+#: quiet (s) - an empty one (PAM still busy) is waited at.
+HAND_OVER_AFTER_PASSWORD_S = 1.0
+#: Keys typed before the password went out wait for it at most this long
+#: after the first of them (s); then the login is the user's.
+KEYS_WAIT_S = 1.0
+#: How much longer the keys wait while a user or password prompt is on the
+#: screen and not yet quiet (it is answered then, not handed over) (s).
+KEYS_PROMPT_GRACE_S = 1.0
+#: A banner line, not a prompt: one that begins and ends with the same of
+#: these (``####``, ``# Authorized access only #``, ``*** x ***``) or is
+#: made of nothing else. ``-bash-5.2$``, BusyBox's ``~ #`` and ``_svc@box$``
+#: begin with one and are prompts; so is a root prompt ``#``.
+_BANNER_LEAD = "#*=~-+_"
+#: IOS and other refusals said in words - judged only when the answer to
+#: the password ended in no prompt at all (a message of the day may say
+#: "access denied" too).
+_REFUSED_TEXT = re.compile(
+    r"% ?(?:Login invalid|Bad passwords?|Authentication failed|Access denied)"
+    r"|login incorrect|authentication failure|access denied",
+    re.IGNORECASE,
+)
+#: Output after the last answer without any prompt, at most, before the
+#: login gives up (a server that floods instead of asking).
+LOGIN_MAX_BYTES = 1024 * 1024
+
+USER, PASSWORD, SHELL = "user", "password", "shell"
+
+
+def last_line(text: str) -> str:
+    """The line a terminal shows last: after the last line break, and after
+    the last carriage return in it (zsh's PROMPT_SP filler, a progress
+    line); ANSI sequences removed."""
+    line = _ANSI_RE.sub("", text).rsplit("\n", 1)[-1]
+    if "\r" in line.rstrip("\r"):
+        line = line.rstrip("\r").rsplit("\r", 1)[-1]
+    return line.replace("\r", "")
+
+
+#: The last sign of a line that waits for input: a question, a code or a
+#: password asked for, a choice ("[y/n]"), a shell's prompt - also
+#: oh-my-zsh's ``~``, starship's and powerline's signs. A notice or a
+#: spinner ("Checking credentials...") ends in none of them.
+_INPUT_END = tuple(":?]>)$#%~") + ("\u00bb", "\u276f", "\u279c", "\u03bb", "\u2192")
+_YES_NO = re.compile(r"[\[(]\s*(?:y(?:es)?\s*/\s*no?|n(?:o)?\s*/\s*y(?:es)?)\s*[\])]", re.I)
+
+
+_QUESTION_WORD = re.compile(
+    r"\b(?:password|passwort|passcode|pass ?phrase|code|token|otp|pin|verification|"
+    r"one[- ]time|option|answer|choice|select|continue|login|user ?name)\b", re.I)
+
+
+#: A choice in brackets at a question's end: "(1-3)", "(y/n)", "(a/b/c)".
+_CHOICE_END = re.compile(r"\(\s*(?:\d+\s*-\s*\d+|\w{1,8}(?:\s*/\s*\w{1,8})+)\s*\)\Z")
+
+
+def asks_question(text: str) -> bool:
+    """Whether the end of *text* asks a question known for sure - for
+    core.remote_shell's key gate: a user or password prompt
+    (:func:`prompt_kind`), or a last line that ENDS in a prompt's mark -
+    ``:`` ``?`` ``]`` ``>``, or ``)`` closing a choice such as ``(1-3)`` or
+    ``(y/n)`` - followed only by blanks, and holds a question's word or a
+    [y/n] ("Verification code:", "Passcode or option (1-3):", "Continue?
+    [y/n]"). A word alone is no question: "Checking password (pam_sss)",
+    "Verifying login (pam_ldap)" are notices. How long it stood still is
+    the caller's to judge (ANSWER_QUIET_S)."""
+    if prompt_kind(text) in (USER, PASSWORD):
+        return True
+    line = last_line(text).rstrip(" \t")
+    if not line:
+        return False
+    marked = line[-1] in ":?]>" or bool(_CHOICE_END.search(line))
+    return marked and bool(_QUESTION_WORD.search(line) or _YES_NO.search(line))
+
+
+def input_prompt_shown(text: str) -> bool:
+    """Whether the end of *text* asks for input: its last line - after the
+    last line break - is a prompt :func:`prompt_kind` knows, a ``[y/n]``
+    question, or ends in one of :data:`_INPUT_END` (a second factor's
+    "Verification code:", "Passcode or option (1-1):", a shell's ``$``,
+    oh-my-zsh's ``➜  ~``). A notice ends its line, a spinner or a notice
+    still being written ("Checking credentials..") ends in none of them.
+    How long the line has stood still is the caller's to judge (a split
+    TCP segment of a notice can end anywhere): see core.remote_shell's
+    key gate (ANSWER_QUIET_S)."""
+    line = last_line(text).rstrip()
+    if not line:
+        return False
+    if prompt_kind(text) or _YES_NO.search(line):
+        return True
+    return line.endswith(_INPUT_END)
+
+
+def prompt_kind(text: str) -> str:
+    """What the END of *text* - the server's output, on its last line, after
+    the last line break - asks for: :data:`USER` (``login:`` /
+    ``Username:``), :data:`PASSWORD` (``Password:``), :data:`SHELL` (a line
+    ending in ``$ # % >`` and blanks, not a banner rule) or "" (nothing, or
+    not sure). A word anywhere else in a banner never counts."""
+    line = last_line(text)
+    if not line.strip() or len(line.strip()) > _PROMPT_MAX_CHARS:
+        return ""
+    if _USER_PROMPT_LINE.search(line):
+        return USER
+    if _PASSWORD_PROMPT_LINE.search(line):
+        return PASSWORD
+    stripped = line.strip()
+    if _SHELL_PROMPT_LINE.search(line) and not _banner_line(stripped):
+        return SHELL
+    return ""
+
+
+def _banner_line(stripped: str) -> bool:
+    """Whether a line ending in a prompt character is a banner rule: it
+    begins and ends with the same banner character, or is made of three or
+    more banner characters and nothing else but blanks (``#`` is root's
+    prompt, ``~ #`` BusyBox's in its home folder)."""
+    if len(stripped) < 2:
+        return False
+    if stripped[0] in _BANNER_LEAD and stripped[-1] == stripped[0]:
+        return True
+    marks = [c for c in stripped if not c.isspace()]
+    return len(marks) >= 3 and all(c in _BANNER_LEAD for c in marks)
+
+
+def posix_prompt(text: str) -> bool:
+    """Whether the end of *text* is the prompt of a POSIX shell - a shell
+    prompt (:func:`prompt_kind`) ending in ``$``, ``#`` or ``%``. One ending
+    in ``>`` is a menu, a network CLI, cmd.exe, PowerShell or fish: nothing
+    of a POSIX shell is ever typed there."""
+    return prompt_kind(text) == SHELL and last_line(text).rstrip()[-1:] in ("$", "#", "%")
+
+
+def _quiet_for(kind: str, line: str, stage: str, quiet: float) -> float:
+    """How long the server must have been quiet before *kind* is acted on:
+    *quiet* in general - always before a password goes out at the very
+    first prompt (a banner sentence ending in "password: " must have its
+    whole window), and for the shell prompt after the password (the start
+    lines may follow it); half of it for the prompt that is expected next,
+    ending in ": " (the user prompt first, the password prompt after the
+    user name)."""
+    if line.endswith(": ") and ((stage == "start" and kind == USER)
+                                or (stage == "user" and kind == PASSWORD)):
+        return quiet / 2
+    return quiet
+
+
+def login_dialogue(read, send, user: str, password: str, *, timeout: float,
+                   shell_after_user: bool, quiet: float | None = None,
+                   hand_over_after: float | None = None,
+                   verdict_timeout: float | None = None,
+                   max_bytes: float | None = None, first_key=None,
+                   state: dict | None = None, password_sent=None,
+                   last_key=None) -> bool:
+    """Answer a Telnet login dialogue: *read(wait)* gives the server's text
+    (CR kept or removed; "" for nothing within *wait*; raises once the
+    connection is closed), *send(line)* sends one line. Acted on only once
+    the server is quiet (:data:`LOGIN_QUIET_S`, shorter for a prompt that
+    clearly waits - :func:`_quiet_for`), and only on what the last line
+    asks (:func:`prompt_kind`):
+
+    * a user prompt first: the user name; then a password prompt: the
+      password - never the password at a user prompt;
+    * a password prompt as the very first prompt (a device with a line
+      password, Cisco): the password;
+    * after the password a shell prompt: logged in (True); a new login or
+      password prompt: :class:`LoginFailure`; refusal words only when the
+      answer ended in no prompt at all (*verdict_timeout*, the time PAM's
+      session modules may take - a message of the day may say "access
+      denied" too); the connection closed right after it: a refusal;
+    * a shell prompt before anything was sent: no login (True) - with
+      *hand_over_after*, only once quiet that long (a banner line that looks
+      like a prompt, the login prompt after it); right after
+      the user name: True only with *shell_after_user* (the file session,
+      which checks its shell itself) - the terminal does not guess;
+    * a user prompt with no user name to give, nothing it knows within
+      *timeout*, more than *max_bytes* without a prompt - or, with
+      *hand_over_after*, a last line it does not know that is not empty,
+      waited at that long (after the password at most
+      HAND_OVER_AFTER_PASSWORD_S: an unknown prompt such as ``➜  ~``):
+      False - not sure. The terminal then lets the user type; the file
+      session refuses. An empty last line after the password (PAM's session
+      modules, a message of the day under way) is waited at until
+      *verdict_timeout*;
+    * the user typed (*first_key()*: when, or None): before the password
+      the keys wait for it at most KEYS_WAIT_S - longer only while a user
+      or password prompt is on the screen and not yet quiet (it is answered,
+      not handed over) - then the login is the user's (False); after it, at
+      a shell prompt the login is done (True: the start lines go before the
+      keys), else one *quiet* more and it is the user's (False) - the
+      keyboard is never held longer;
+    * *state* (a dict), when given, gets where the dialogue stood at the end:
+      ``stage`` ("start", "user" - the user name sent, the password not yet -
+      or "verdict") and ``prompt`` (the kind of the last line), so a caller
+      handing over can tell keys that would answer a password prompt - and
+      ``typed_at_password``: keys were typed at the password prompt before
+      the password went out, or before the server asked for input again
+      (the server still checking it, notices or not - not a second factor's
+      prompt, a question or the shell's prompt). Such keys are most likely the password typed again:
+      sent, the shell would run it as a command and keep it in its history -
+      the caller drops them;
+    * *password_sent()*, when given, is called right after the password went
+      out (the terminal shows that it did, so it is not typed again);
+      *last_key()* (when the user typed last, or None; *first_key* without
+      it) tells which of these keys came when.
+    """
+    for label, value in (("user name", user), ("password", password)):
+        if "\r" in value or "\n" in value:
+            # (a hand-edited profile: the rest after the line break would
+            # answer the server's next prompt - as Cisco refuses it)
+            raise OSError(f"The Telnet {label} contains a line break (CR/LF): refused, it "
+                          "would answer the server's next prompt")
+    quiet = LOGIN_QUIET_S if quiet is None else quiet
+    budget = LOGIN_MAX_BYTES if max_bytes is None else max_bytes
+    stage = "start"
+    text = ""
+    received = 0
+    last_data = time.monotonic()
+    deadline = last_data + timeout
+
+    key_after: float | None = None
+    typed_at_password = False
+    #: Since when the last line has been a password prompt (None: it is not).
+    password_prompt_at: float | None = None
+    password_at = 0.0
+    #: When the server first asked for input after the password (a prompt on
+    #: the last line: the shell's, a second factor's, a question) - a notice
+    #: while it checks ("Checking credentials...") is no answer.
+    answered_at: float | None = None
+
+    def latest_key() -> float | None:
+        return (last_key if last_key is not None else first_key)() \
+            if first_key is not None else None
+
+    def give_password() -> None:
+        nonlocal stage, text, received, deadline
+        nonlocal typed_at_password, password_at, answered_at
+        key_at = latest_key()
+        if key_at is not None and password_prompt_at is not None \
+                and key_at >= password_prompt_at:
+            # (keys typed at the password prompt this then answered itself:
+            # the password, most likely - never for the shell)
+            typed_at_password = True
+        send(password)
+        password_at = time.monotonic()
+        answered_at = None
+        stage, text, received = "verdict", "", 0
+        deadline = time.monotonic() + (timeout if verdict_timeout is None
+                                       else verdict_timeout)
+        if password_sent is not None:
+            password_sent()
+
+    def typed_while_checked() -> bool:
+        """A key typed after the password went out and before the server
+        asked for input again (input_prompt_shown: notices in between do not
+        count; the first and the last key are known: either in that time)."""
+        if stage != "verdict" or first_key is None:
+            return False
+        end = answered_at if answered_at is not None else float("inf")
+        return any(k is not None and password_at <= k < end
+                   for k in (first_key(), latest_key()))
+
+    def finish(result: bool) -> bool:
+        """*result*, with where the dialogue stood noted in *state*."""
+        if state is not None:
+            state["stage"] = stage
+            state["prompt"] = prompt_kind(text)
+            state["typed_at_password"] = typed_at_password or typed_while_checked()
+        return result
+
+    while True:
+        now = time.monotonic()
+        if now >= deadline or received > budget:
+            if stage == "verdict" and _REFUSED_TEXT.search(text):
+                raise LoginFailure("Telnet login refused by the server")
+            log.info("Telnet login: no prompt this knows (%s)", stage)
+            return finish(False)
+        try:
+            chunk = read(min(0.1, max(0.0, deadline - now)))
+        except OSError as exc:
+            if stage == "verdict":
+                raise LoginFailure(
+                    "Telnet login refused (the server closed the connection)") from exc
+            raise
+        if chunk:
+            text = (text + chunk)[-16384:]
+            received += len(chunk)
+            last_data = time.monotonic()
+            if prompt_kind(text) != PASSWORD:
+                password_prompt_at = None
+            elif password_prompt_at is None:
+                password_prompt_at = last_data
+            if stage == "verdict" and answered_at is None and input_prompt_shown(text):
+                answered_at = last_data
+        # (asked on every round: a trickle of output - a spinner - never
+        # keeps the keyboard)
+        key_at = first_key() if first_key is not None else None
+        if key_at is not None:
+            now = time.monotonic()
+            if stage != "verdict":
+                limit = key_at + KEYS_WAIT_S
+                shown = prompt_kind(text)
+                if shown in (USER, PASSWORD):
+                    # A user or password prompt on the screen is answered once
+                    # quiet - not handed over with the keys going into it;
+                    # a server that never goes quiet there keeps the keys at
+                    # most KEYS_PROMPT_GRACE_S longer.
+                    limit = max(limit, min(
+                        last_data + _quiet_for(shown, last_line(text), stage, quiet) + 0.2,
+                        key_at + KEYS_WAIT_S + KEYS_PROMPT_GRACE_S))
+                if now >= limit:
+                    log.info("Telnet login: the user typed (%s); handed over", stage)
+                    return finish(False)
+            elif prompt_kind(text) == SHELL:
+                return finish(True)
+            else:
+                if key_after is None:
+                    key_after = now
+                if now - key_after >= quiet:
+                    log.info("Telnet login: the user typed after the password; handed over")
+                    return finish(False)
+        if chunk or not text:
+            continue
+        idle = time.monotonic() - last_data
+        kind = prompt_kind(text)
+        line = last_line(text)
+        if not kind:
+            wait = hand_over_after
+            if wait is not None and stage == "verdict":
+                wait = min(wait, HAND_OVER_AFTER_PASSWORD_S)
+            if wait is not None and idle >= wait and line.strip():
+                log.info("Telnet login: a dialogue this does not know (%s); handed over",
+                         stage)
+                return finish(False)
+            continue
+        if idle < _quiet_for(kind, line, stage, quiet):
+            continue
+        if stage == "start":
+            if kind == USER:
+                if not user:
+                    log.info("Telnet login: a user name is asked, none is set")
+                    return finish(False)
+                send(user)
+                stage, text, received = "user", "", 0
+            elif kind == PASSWORD:
+                give_password()  # (a line password: no user name is asked)
+            else:
+                if hand_over_after is not None and idle < hand_over_after:
+                    # (a banner whose last line looks like a prompt, the
+                    # login prompt still to come: the terminal's start lines
+                    # would answer it - failed logins, counted)
+                    continue
+                log.info("Telnet login: a shell without a login")
+                return finish(True)
+        elif stage == "user":
+            if kind == PASSWORD:
+                give_password()
+            elif kind == USER:
+                raise LoginFailure("Telnet login refused by the server (the user name)")
+            else:
+                return finish(shell_after_user)
+        else:  # after the password
+            if kind == SHELL:
+                return finish(True)
+            raise LoginFailure("Telnet login refused by the server")
 
 # ls -la line parser
 _LS_LINE_RE = re.compile(
@@ -604,72 +974,25 @@ class _ShellSession:
         self._setup_prompt()
 
     def _login(self, timeout: float) -> None:
-        """Perform username/password authentication."""
-        deadline = time.monotonic() + timeout
-        text = ""
+        """Answer the login dialogue (:func:`login_dialogue`, the rules the
+        terminal follows too); LoginFailure when it ends anywhere but at a
+        shell prompt."""
+        transport = self._transport
 
-        # Read until we see a login prompt or shell prompt (no-auth systems)
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError(f"Timeout waiting for login prompt (got: {text[-200:]!r})")
-            chunk = self._transport.read_some(min(remaining, 2.0))
-            text += chunk
-            if _LOGIN_RE.search(text):
-                break
-            if _PASSWORD_RE.search(text):
-                # Some systems skip username, go straight to password
-                self._transport.send(self._password)
-                self._await_login_verdict("password-only")
-                return
-            if _SHELL_PROMPT_RE.search(text):
-                log.info("Telnet: no-auth shell detected")
-                return
+        def read(wait: float) -> str:
+            chunk = transport.read_some(wait)
+            if not chunk and transport.closed:
+                transport._raise_closed("")
+            return chunk
 
-        # Send username
-        self._transport.send(self._username)
-
-        # Wait for password prompt
-        try:
-            text2 = self._transport.read_until_re(_PASSWORD_RE, timeout=10.0)[0]
-        except TimeoutError:
-            # Maybe no password required
-            text2 = self._transport.read_some(timeout=2.0)
-            if _SHELL_PROMPT_RE.search(text2):
-                log.info("Telnet login successful (no password)")
-                return
+        # (no byte budget: a message of the day of any size logs in, as on
+        # main - the deadline still ends a server that never asks)
+        if not login_dialogue(read, transport.send, self._username, self._password,
+                              timeout=timeout + 15.0, shell_after_user=True,
+                              max_bytes=float("inf")):
             raise LoginFailure(
-                "Telnet login failed: no password prompt after the user name "
-                f"{self._username!r}"
-            )
-
-        # Send password
-        self._transport.send(self._password)
-        self._await_login_verdict("")
-
-    def _await_login_verdict(self, how: str) -> None:
-        """Read the answer to the password until it ends in a shell prompt
-        (logged in) or a new login prompt (refused); LoginFailure for a
-        refusal or an answer that never ends in a prompt."""
-        result = ""
-        deadline = time.monotonic() + 15.0
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            # A welcome message may arrive in parts: wait for the end.
-            result += self._transport.read_some(timeout=min(remaining, 5.0))
-            verdict = _login_verdict(result)
-            if verdict is True:
-                log.info("Telnet login successful%s", f" ({how})" if how else "")
-                return
-            if verdict is False:
-                raise LoginFailure(f"Telnet login refused by the server: {result[-200:]!r}")
-            if self._transport.closed:
-                break
-        if any(word in result.lower() for word in _REFUSAL_WORDS):
-            raise LoginFailure(f"Telnet login refused by the server: {result[-200:]!r}")
-        raise LoginFailure(f"Telnet login failed: unexpected response: {result[-200:]!r}")
+                "Telnet login failed: the server's answer ended in no prompt axross knows")
+        log.info("Telnet login successful")
 
     _SHELL_PROBE_MARKER = "__AXROSS_SHELL_PROBE__"
 

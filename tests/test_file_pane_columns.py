@@ -419,21 +419,24 @@ class NameFitsBeforeOtherColumnsTest(_PaneTestBase):
 
     def test_sad_a_narrow_pane_gives_name_room_before_the_other_columns(self) -> None:
         # 445 px was the reported pane: Name got 60 px, the rest full width.
+        # The rightmost columns then stepped aside (hidden); now every
+        # column stays and the pane scrolls sideways to it.
         pane, path = self._pane()
         self._items(pane, ["quarterly-report.pdf", "a.txt"])
         self._show(pane, 460)
         w = self._widths(pane)
         h = pane._table.horizontalHeader()
         self.assertGreaterEqual(w[0], self._name_need(pane), w)
-        self.assertTrue(h.isSectionHidden(4), w)  # Owner, the rightmost, stepped aside
-        self.assertEqual(sum(w), pane._table.viewport().width())
-        # not a user choice: the prefs stay untouched, the menu still ticks it
+        self.assertFalse(any(h.isSectionHidden(c) for c in range(5)), w)
+        self.assertGreater(sum(w), pane._table.viewport().width())
+        self.assertGreater(pane._table.horizontalScrollBar().maximum(), 0)
+        # not a user choice: the prefs stay untouched
         self.assertFalse(path.exists())
         self.assertNotIn(4, pane._column_prefs.hidden)
-        # wide again, the column is back
+        # wide again, the defaults are back and nothing scrolls
         self._show(pane, 1600)
-        self.assertFalse(h.isSectionHidden(4))
         self.assertEqual(self._widths(pane)[1:], self._defaults(pane))
+        self.assertEqual(sum(self._widths(pane)), pane._table.viewport().width())
 
     def test_edge_a_column_the_user_hid_stays_hidden_when_room_returns(self) -> None:
         pane, _ = self._pane()

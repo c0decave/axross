@@ -108,6 +108,9 @@ def window(tmp_path, monkeypatch, language):
     other = tmp_path / "other"
     other.mkdir()
     (other / "notes.txt").write_text("older\n")
+    # Windows an earlier test of this worker left on screen are none of
+    # this test's: a pane's ✕ of a leftover main window was flagged once.
+    _close_strays()
     with mock.patch("pathlib.Path.home", return_value=home):
         win = MW.MainWindow()
     win._reconnect_timer.stop()
@@ -128,6 +131,13 @@ def window(tmp_path, monkeypatch, language):
         win.close()
         win.deleteLater()
         pump()
+
+
+def _close_strays() -> None:
+    for widget in APP.topLevelWidgets():
+        if not sip.isdeleted(widget) and widget.isVisible():
+            widget.close()
+    pump()
 
 
 def _select(pane, *names) -> None:
@@ -200,10 +210,15 @@ class Watcher:
         self._timer.timeout.connect(self.check)
 
     def check(self) -> None:
+        from ui.main_window import MainWindow
+        from ui.workspaces import WorkspaceWindow
+
         for widget in APP.topLevelWidgets():
             if (sip.isdeleted(widget) or widget is self.main or isinstance(widget, QMenu)
                     or not widget.isVisible() or widget.property("axSeen")):
                 continue
+            if id(widget) in self._known or isinstance(widget, (MainWindow, WorkspaceWindow)):
+                continue  # (on screen before the call, or a window of panes: not a dialog)
             widget.setProperty("axSeen", True)
             problems = []
             for what, size in (("size", widget.size()), ("minimum", widget.minimumSize()),
@@ -215,7 +230,9 @@ class Watcher:
                 problems.append(f"off the screen at {frame.x()},{frame.y()} "
                                 f"{frame.width()}x{frame.height()}")
             problems += _cut_texts(widget)
-            self.seen.append((widget.windowTitle(), problems))
+            # Which window it was: a title alone did not tell a leftover window.
+            kind = type(widget).__name__
+            self.seen.append((widget.windowTitle(), [f"[{kind}] {p}" for p in problems]))
             if isinstance(widget, QDialog):
                 widget.reject()
             widget.close()

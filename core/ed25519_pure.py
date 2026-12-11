@@ -6,6 +6,10 @@ signature of a release's SHA256SUMS without a crypto package
 canonical encoding of a curve point (y >= p, an x that does not exist) and an
 S that is not below the group order L are refused before any arithmetic;
 the equation is the cofactorless one, [S]B == R + [k]A, compared as points.
+A weak public key (:func:`weak_key`: a point of small order, whatever its
+sign bit, or a non-canonical encoding) is refused before anything else:
+with one, anyone forges a signature without the private key (R a
+small-order point, S = 0).
 :func:`sign` and :func:`public_key` are here for the tests and for
 scripts/sign_release.py's own check - a release is signed with the
 ``cryptography`` package on the maintainer's machine.
@@ -27,6 +31,31 @@ _SQRT_M1 = pow(2, (_P - 1) // 4, _P)
 #: The sizes of a public key and of a signature.
 KEY_BYTES = 32
 SIGNATURE_BYTES = 64
+
+#: The points of small order (1, 2, 4 and 8) encoded with the sign bit
+#: cleared - libsodium's list, the release spec's rule R6. A key
+#: whose encoding, its sign bit masked, is one of these is weak.
+SMALL_ORDER = frozenset(bytes.fromhex(h) for h in (
+    "0000000000000000000000000000000000000000000000000000000000000000",  # order 4
+    "0100000000000000000000000000000000000000000000000000000000000000",  # order 1 (the identity)
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",  # order 8
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",  # order 8
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",  # order 2
+))
+
+
+def weak_key(public) -> bool:
+    """Whether the raw public key *public* must never verify anything
+    (the release spec, R6): not 32 bytes, a non-canonical encoding
+    (y >= p), or a point of small order with either sign bit. That covers
+    the fourteen weak encodings - the eight small-order points and the six
+    non-canonical encodings of small-order points - and the all-zero key."""
+    if not isinstance(public, (bytes, bytearray)) or len(public) != KEY_BYTES:
+        return True
+    public = bytes(public)
+    if int.from_bytes(public, "little") & ((1 << 255) - 1) >= _P:
+        return True
+    return public[:31] + bytes([public[31] & 0x7F]) in SMALL_ORDER
 
 
 def _recover_x(y: int, sign: int) -> int | None:
@@ -103,7 +132,7 @@ def verify(public: bytes, message: bytes, signature: bytes) -> bool:
             or not isinstance(message, (bytes, bytearray)):
         return False
     public, signature, message = bytes(public), bytes(signature), bytes(message)
-    if len(public) != KEY_BYTES or len(signature) != SIGNATURE_BYTES:
+    if len(public) != KEY_BYTES or len(signature) != SIGNATURE_BYTES or weak_key(public):
         return False
     a = _decompress(public)
     if a is None:
@@ -145,4 +174,4 @@ def sign(secret: bytes, message: bytes) -> bytes:
     return r_bytes + int.to_bytes((r + k * a) % L, 32, "little")
 
 
-__all__ = ["KEY_BYTES", "L", "SIGNATURE_BYTES", "public_key", "sign", "verify"]
+__all__ = ["KEY_BYTES", "L", "SIGNATURE_BYTES", "SMALL_ORDER", "public_key", "sign", "verify", "weak_key"]

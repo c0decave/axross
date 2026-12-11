@@ -1208,7 +1208,8 @@ def companion_key_problem() -> str:
                 "in axross-android-companion, python3 scripts/sign_release.py pubkey --key KEY "
                 "prints the line")
     if len(SU._public_keys(keys)) != len(keys):
-        return f"{where} holds an entry that is no Ed25519 public key (32 bytes, base64)"
+        return (f"{where} holds an entry that is no usable Ed25519 public key (32 bytes, base64, "
+                "not a weak key of small order or non-canonical)")
     return ""
 
 

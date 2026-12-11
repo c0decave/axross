@@ -147,7 +147,9 @@ class DisconnectedPanePlaceholder(QWidget):
         """The session entry of the pane this placeholder stands for, so a
         layout saved before reconnecting still holds it."""
         if self.kind == KIND_TERMINAL:
-            entry = {"type": "terminal", "profile": self.profile_name}
+            # (its shell's history mode and display, when the session kept them)
+            entry = {"type": "terminal", "profile": self.profile_name,
+                     **getattr(self, "keeps", {})}
             if self.path:
                 entry["cwd"] = self.path  # the folder its shell is sent to
             return entry

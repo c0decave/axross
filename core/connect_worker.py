@@ -50,6 +50,12 @@ from typing import Any
 
 from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal, pyqtSlot
 
+from core.host_key_change import (
+    REPLACE_HOST_KEY,
+    asks_about_changed,
+    asks_about_changed_host_keys,
+    is_changed_host_key,
+)
 from core.thread_lifetime import detach_running_thread
 from core.thread_relay import GuiCall
 
@@ -88,7 +94,7 @@ class HostKeyPrompt(QObject):
     ) -> None:
         super().__init__(parent)
         self._event = threading.Event()
-        self._answer: bool = False
+        self._answer: bool | str = False
         self._reply_timeout_s = max(0.0, float(reply_timeout_s))
         self._prompt: Callable[[Any], bool] | None = None
         self._abandoned = False
@@ -105,13 +111,18 @@ class HostKeyPrompt(QObject):
     def set_prompt(self, prompt: Callable[[Any], bool] | None) -> None:
         self._prompt = prompt
 
-    def ask(self, exc: Any) -> bool:
+    @asks_about_changed_host_keys
+    def ask(self, exc: Any) -> bool | str:
         """Called from the worker thread. Blocks until GUI replies.
 
         If the GUI side never answers, fail closed instead of leaving
-        the connect worker stuck forever.
+        the connect worker stuck forever. A changed host key reaches only
+        a prompt marked for it (core.host_key_change); for any other it
+        is a No at once, and only that prompt's REPLACE_HOST_KEY passes.
         """
         if self._abandoned:
+            return False
+        if is_changed_host_key(exc) and not asks_about_changed(self._prompt):
             return False
         self._event.clear()
         self._answer = False
@@ -129,17 +140,25 @@ class HostKeyPrompt(QObject):
     @pyqtSlot(object)
     def handle_request(self, exc: Any) -> None:
         """GUI-thread receiver for worker-side host-key questions."""
-        answer = False
+        answer: bool | str = False
         try:
             if self._prompt is not None:
-                answer = bool(self._prompt(exc))
+                answer = self._prompt(exc)
         except Exception as handler_exc:  # noqa: BLE001
             log.error(
                 "host_key_prompt raised: %s; denying by default",
                 handler_exc,
                 exc_info=True,
             )
-        self.reply(answer)
+            answer = False
+        if is_changed_host_key(exc):
+            # Only the one answer replaces a key; True says nothing here.
+            answer = REPLACE_HOST_KEY if (
+                answer == REPLACE_HOST_KEY and asks_about_changed(self._prompt)) else False
+        else:
+            answer = bool(answer)
+        self._answer = answer
+        self._event.set()
 
     @pyqtSlot(bool)
     def reply(self, ok: bool) -> None:

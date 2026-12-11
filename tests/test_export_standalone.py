@@ -60,8 +60,9 @@ def test_happy_the_project_has_its_command_and_only_what_the_tool_needs(exported
     # editor's highlighting child, core.lex_worker, runs on core.image_worker's pool of children; 80 -
     # 0.17.0's themes, their menu, the settings file, the updater, its Ed25519 and its menu: six more;
     # 84 - the editor's saves in the background, ui.background_task, and the children's secrets out of
-    # /proc, core.env_scrub: two more)
-    assert len(files) < {"amp": 75, "markdown": 84}.get(name, 45), len(files)
+    # /proc, core.env_scrub: two more; 87 - its crash.log and the GUI-stall watchdog, core.crash_log
+    # and core.gui_watchdog: two more)
+    assert len(files) < {"amp": 77, "markdown": 87}.get(name, 47), len(files)
 
 
 def test_happy_no_exported_module_imports_axross_directly(exported):
@@ -241,6 +242,76 @@ def test_happy_markdown_ships_the_readers_own_tests_their_imports_as_the_codes(t
         text = (tests / name).read_text(encoding="utf-8")
         assert not re.search(r"^[ \t]*(?:from|import)[ \t]+(?:core|ui)\b", text, re.M), name
     assert "from axross_markdown._ax.core import markdown_doc" in (tests / "test_markdown_reader_bugs19.py").read_text()
+
+
+def test_sad_a_helper_a_test_imports_from_tests_is_exported_with_it(tmp_path):
+    """test_markdown_editor_bugs29.py imports tests/bg_wait.py, which App.tests did not name:
+    the exported test failed to import. Every module of tests/ a shipped test imports - in any form, at any
+    depth, and the helpers' own imports in turn - comes along; one that is not there stops the export."""
+    folder = tmp_path / "tests"
+    folder.mkdir()
+    (folder / "test_a.py").write_text(
+        "from tests import helper_one as H\n"
+        "from tests.helper_two import x\n"
+        "import tests.helper_three\n"
+        "def test_x():\n"
+        "    from .helper_four import y\n"
+        "    from . import helper_five\n", encoding="utf-8")
+    for name in ("helper_one", "helper_two", "helper_four", "helper_five"):
+        (folder / f"{name}.py").write_text("", encoding="utf-8")
+    (folder / "helper_three.py").write_text("from tests import helper_six\n", encoding="utf-8")
+    (folder / "helper_six.py").write_text("import os\nfrom core import x\n", encoding="utf-8")
+    app = EXP.App(dist="t", package="t", start="core/x.py", title="t", summary="t", requires=(), lazy=(),
+                  tests=("test_a.py",))
+    public = lambda rel: True  # noqa: E731
+    assert EXP.exported_tests(app, folder, public) == ["test_a.py", "helper_one.py", "helper_two.py",
+                                                       "helper_three.py", "helper_four.py", "helper_five.py",
+                                                       "helper_six.py"]
+    (folder / "helper_six.py").unlink()
+    with pytest.raises(EXP.ExportError, match="helper_six.py is not there"):
+        EXP.exported_tests(app, folder, public)
+    # a helper the public mirror does not publish stops the export (the predicate is asked per file)
+    (folder / "helper_six.py").write_text("", encoding="utf-8")
+    with pytest.raises(EXP.ExportError, match="tests/helper_three.py is not published"):
+        EXP.exported_tests(app, folder, lambda rel: rel != "tests/helper_three.py")
+    # the markdown reader's: bugs29's editor test and its helper
+    assert "bg_wait.py" in EXP.exported_tests(EXP.APPS["markdown"])
+
+
+@pytest.mark.skipif(not (ROOT / "scripts" / "export-public.py").is_file(),
+                    reason="the public tree has no private files to keep out")
+def test_sad_a_test_that_imports_a_helper_the_mirror_keeps_private_stops_the_export(tmp_path):
+    """Review of 0.15.189, L1: with the mirror's own rules (export-public.py), a shipped test's import of an
+    operator-only file of tests/ (one of MIRROR_EXCLUDE_PREFIXES, a prefix among them) stops the
+    export instead of publishing it in a standalone repository the mirror's leak gate never reads."""
+    folder = tmp_path / "tests"
+    folder.mkdir()
+    app = EXP.App(dist="t", package="t", start="core/x.py", title="t", summary="t", requires=(), lazy=(),
+                  tests=("test_a.py",))
+    EXP.mirror_publishes("tests/bg_wait.py")  # (loads the mirror's rules)
+    # (the private files are the mirror's own list: a published file names none of them)
+    prefixes = [e[len("tests/"):] for e in EXP._MIRROR_RULES[0].MIRROR_EXCLUDE_PREFIXES if e.startswith("tests/")]
+    assert len(prefixes) >= 10
+    for prefix in prefixes:
+        private = prefix[:-3] if prefix.endswith(".py") else prefix + "x"
+        (folder / "test_a.py").write_text(f"from tests.{private} import helper\n", encoding="utf-8")
+        (folder / f"{private}.py").write_text("helper = 1\n", encoding="utf-8")
+        with pytest.raises(EXP.ExportError, match=f"tests/{private}.py is not published"):
+            EXP.exported_tests(app, folder)
+        assert not EXP.mirror_publishes(f"tests/{private}.py")
+    assert EXP.mirror_publishes("tests/bg_wait.py") and EXP.mirror_publishes("tests/test_markdown_update.py")
+    # every file every tool exports today is one the mirror publishes
+    for app in EXP.APPS.values():
+        assert all(EXP.mirror_publishes(f"tests/{name}") for name in EXP.exported_tests(app))
+
+
+def test_happy_every_exported_test_s_local_imports_are_in_the_export(tmp_path):
+    out = EXP.export("markdown", tmp_path / "md")
+    tests = out / "tests"
+    assert (tests / "bg_wait.py").is_file()
+    for path in tests.glob("*.py"):
+        for module in EXP._local_test_imports(path.read_text(encoding="utf-8"), tests):
+            assert (tests / module).is_file(), (path.name, module)
 
 
 def test_sad_the_exported_tests_name_no_axross_module_in_their_strings(tmp_path):

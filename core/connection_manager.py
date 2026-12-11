@@ -1366,6 +1366,25 @@ class ConnectionManager:
         elif hasattr(session, "close"):
             session.close()
 
+    def has_session(self, profile: ConnectionProfile) -> bool:
+        """Whether a session is registered for *profile* - without asking it
+        whether it is alive (no network: a Telnet session's liveness is a
+        command). A terminal that needs the password only for a new login
+        asks it only when this is False."""
+        with self._lock:
+            key = self._held_key_locked(profile, take=False)
+        if key is None:
+            try:
+                key = self._session_key(profile)
+            except ConnectionError:
+                return False
+        with self._lock:
+            session = self._sessions.get(key)
+        # A session closed for good says so in a flag (no round trip): it
+        # holds no password a new login could use.
+        return session is not None and not getattr(session, "_closed_by_user", False) \
+            and not getattr(session, "_closed", False)
+
     def get_session(self, profile: ConnectionProfile) -> object | None:
         """Get an existing session without connecting."""
         with self._lock:

@@ -55,6 +55,22 @@ def _italic() -> QFont:
 # with a precomputed value list (``sorted(rows, key=values.__getitem__)``):
 # no Python call per row or comparison, ~5x quicker than a tuple key per
 # item for 100,000 entries.
+#
+# Mixed (Size and Modified only, the third and fourth click on their
+# header): the folders sort in among the files by the value alone - the
+# newest or the biggest entry on top, whatever it is. "." and ".." stay on
+# top; a folder whose size is not known (no Calculate Size) has none to
+# sort by and goes below the files in both orders. Ties go by name.
+
+#: The columns with a mixed sort.
+MIXABLE_COLUMNS = (COL_SIZE, COL_MODIFIED)
+#: After the label of a column sorted with the folders mixed in.
+MIXED_MARK = "*"
+#: _groups' value -> the group in a mixed sort: folders (6) and files (7) one.
+_MIXED_GROUP = (0, 1, 2, 3, 4, 5, 6, 6)
+#: The group of a folder without a known size in a mixed Size sort.
+_UNKNOWN_SIZE_GROUP = 7
+
 
 def _column_values(items: list[FileItem], names: list[str], column: int,
                    computed: dict[str, tuple[int, bool]] | None) -> list:
@@ -87,15 +103,35 @@ def _groups(names: list[str], items: list[FileItem]) -> list[int]:
 _SORT_PIECE = 16384
 
 
+def _sort_rows(rows, key, descending: bool, in_pieces: bool) -> list[int]:
+    """*rows* (row numbers) sorted by *key* (stable, also reversed). With
+    *in_pieces*: piece by piece, then the sorted pieces merged (see
+    sort_positions)."""
+    n = len(rows)
+    if in_pieces and n > 2 * _SORT_PIECE:
+        positions = []
+        for start in range(0, n, _SORT_PIECE):
+            positions += sorted(rows[start:start + _SORT_PIECE], key=key, reverse=descending)
+        positions.sort(key=key, reverse=descending)  # merges the sorted runs
+        return positions
+    return sorted(rows, key=key, reverse=descending)
+
+
 def sort_positions(items: list[FileItem], column: int, order: Qt.SortOrder,
                    computed: dict[str, tuple[int, bool]] | None = None,
                    names: list[str] | None = None,
                    groups: list[int] | None = None,
-                   in_pieces: bool = False) -> list[int]:
+                   in_pieces: bool = False,
+                   mixed: bool = False,
+                   folded: list[str] | None = None) -> list[int]:
     """The positions of *items* in their sorted order (stable: ties keep
     the order they have in *items*). *column* must be a valid column;
     *names* and *groups* (of :class:`_RowCache`) are worked out when not
     given.
+
+    *mixed* (Size and Modified only, else ignored): folders and files
+    sorted together, ties by name (see MIXABLE_COLUMNS) - by *folded*
+    (fold_name of the names, _RowCache.folded) when given.
 
     *in_pieces* (the listing thread): sorted piece by piece, then the
     sorted pieces merged - ~1.5x the work, but no single C call holds the
@@ -107,19 +143,29 @@ def sort_positions(items: list[FileItem], column: int, order: Qt.SortOrder,
     if groups is None:
         groups = _groups(names, items)
     values = _column_values(items, names, column, computed)
-    key = values.__getitem__
+    n = len(items)
+    rows: range | list[int] = range(n)
+    if mixed and column in MIXABLE_COLUMNS:
+        # Ties by name: sorted by name first, the value sort keeps that.
+        if folded is None:
+            folded = _fold_names(names)
+        rows = _sort_rows(range(n), folded.__getitem__, False, in_pieces)
+        mixed_group = _MIXED_GROUP
+        if column == COL_SIZE:
+            # A folder (group 6) shows no size until Calculate Size measured
+            # it: it goes below the files, by name (its listed size means
+            # nothing - 4096 here, 0 there).
+            known = computed or {}
+            unknown = _UNKNOWN_SIZE_GROUP
+            groups = [unknown if g == 6 and name not in known else mixed_group[g]
+                      for g, name in zip(groups, names)]
+            values = [0 if g == unknown else v for g, v in zip(groups, values)]
+        else:
+            groups = [mixed_group[g] for g in groups]
     # By value, then (stable) by group: the same order as one sort by
     # (group, value) - also reversed, where both passes keep ties in the
     # order they had - with no tuple per row.
-    n = len(items)
-    if in_pieces and n > 2 * _SORT_PIECE:
-        positions = []
-        for start in range(0, n, _SORT_PIECE):
-            positions += sorted(range(start, min(n, start + _SORT_PIECE)), key=key,
-                                reverse=descending)
-        positions.sort(key=key, reverse=descending)  # merges the sorted runs
-    else:
-        positions = sorted(range(n), key=key, reverse=descending)
+    positions = _sort_rows(rows, values.__getitem__, descending, in_pieces)
     positions.sort(key=groups.__getitem__)  # groups ascending in both orders
     return positions
 
@@ -218,16 +264,20 @@ class PreparedListing(list):
     work when the sort is still the one it was done for and the list was
     not changed since; otherwise it sorts as for a plain list."""
 
-    def __init__(self, items, sort_spec: tuple[int, Qt.SortOrder] | None):
+    def __init__(self, items, sort_spec: tuple[int, Qt.SortOrder] | None,
+                 mixed: bool = False):
         super().__init__(items)
         self.sort_spec = sort_spec
+        #: Sorted with folders and files mixed (see sort_positions).
+        self.mixed = bool(mixed)
         self._length = len(self)
         listed = list(self)
         cache = _RowCache(listed)
         positions = None
         if sort_spec is not None and 0 <= sort_spec[0] < len(COLUMNS):
             positions = sort_positions(listed, *sort_spec, names=cache.names,
-                                       groups=cache.groups, in_pieces=True)
+                                       groups=cache.groups, in_pieces=True,
+                                       mixed=self.mixed, folded=cache.folded)
         elif sort_spec is not None and sort_spec[1] == Qt.SortOrder.DescendingOrder:
             # No valid column: the listing order, reversed for descending.
             positions = list(range(len(listed) - 1, -1, -1))
@@ -237,8 +287,9 @@ class PreparedListing(list):
         self.sorted_items = listed
         self.cache = cache
 
-    def usable_for(self, sort_spec) -> bool:
-        return self.sort_spec == sort_spec and len(self) == self._length
+    def usable_for(self, sort_spec, mixed: bool = False) -> bool:
+        return (self.sort_spec == sort_spec and self.mixed == bool(mixed)
+                and len(self) == self._length)
 
 
 class FileTableModel(QAbstractTableModel):
@@ -249,6 +300,8 @@ class FileTableModel(QAbstractTableModel):
         self._items: list[FileItem] = []
         self._listing: list[FileItem] = []  # order as listed, for "unsorted"
         self._sort_spec: tuple[int, Qt.SortOrder] | None = None
+        #: Size / Modified sort folders and files together (set_sort_mixed).
+        self._sort_mixed = False
         self._highlight_hidden = True
         # (palette cache key, brush or None) - the muted colour is worked
         # out once per application palette, not once per painted cell.
@@ -275,6 +328,30 @@ class FileTableModel(QAbstractTableModel):
     def sort_spec(self) -> tuple[int, Qt.SortOrder] | None:
         """``(column, order)`` of the current sort, or None."""
         return self._sort_spec
+
+    @property
+    def sort_mixed(self) -> bool:
+        """Whether a Size or Modified sort mixes the folders in with the
+        files (the newest or biggest entry on top, whatever it is) instead
+        of putting them first. Set with :meth:`set_sort_mixed`; another
+        column ignores it."""
+        return self._sort_mixed
+
+    def mixed_in_effect(self) -> bool:
+        """The current sort mixes folders and files: mixed is set and the
+        sort column is Size or Modified."""
+        spec = self._sort_spec
+        return self._sort_mixed and spec is not None and spec[0] in MIXABLE_COLUMNS
+
+    def set_sort_mixed(self, mixed: bool) -> None:
+        """Mix the folders in with the files from the next :meth:`sort`
+        (no sort of its own: the caller sorts next, once). The header
+        label of a mixed column says so (headerData)."""
+        mixed = bool(mixed)
+        if mixed == self._sort_mixed:
+            return
+        self._sort_mixed = mixed
+        self.headerDataChanged.emit(Qt.Orientation.Horizontal, 0, len(COLUMNS) - 1)
 
     @property
     def highlight_hidden(self) -> bool:
@@ -368,7 +445,7 @@ class FileTableModel(QAbstractTableModel):
         sizes_matter = bool(self._computed) and self._sort_spec is not None \
             and self._sort_spec[0] == COL_SIZE
         if isinstance(items, PreparedListing) and not sizes_matter \
-                and items.usable_for(self._sort_spec):
+                and items.usable_for(self._sort_spec, self._sort_mixed):
             self._items = list(items.sorted_items)
             self._cache = items.cache.copy_for(self._items)
         else:
@@ -417,10 +494,12 @@ class FileTableModel(QAbstractTableModel):
                 else self._listing
             return [at[id(item)] for item in listing if id(item) in at]
         cache = self._cache
+        mixed = self._sort_mixed
         if cache is not None and cache.items is items:
             return sort_positions(items, column, order, self._computed,
-                                  names=cache.names, groups=cache.groups)
-        return sort_positions(items, column, order, self._computed)
+                                  names=cache.names, groups=cache.groups, mixed=mixed,
+                                  folded=cache.folded)
+        return sort_positions(items, column, order, self._computed, mixed=mixed)
 
     def _sorted(self, items: list[FileItem]) -> list[FileItem]:
         if self._sort_spec is None:
@@ -431,6 +510,9 @@ class FileTableModel(QAbstractTableModel):
         """Sort in Python's ``sorted`` over precomputed values — no Python
         call per row or comparison (a ``lessThan`` per comparison was
         ~275 000 calls for 20 000 rows)."""
+        if self._sort_mixed and (self._sort_spec is None or self._sort_spec[0] != column):
+            # The header label of the column sorted before loses its hint.
+            self.headerDataChanged.emit(Qt.Orientation.Horizontal, 0, len(COLUMNS) - 1)
         self._sort_spec = (column, order)
         hint = QAbstractItemModel.LayoutChangeHint.VerticalSortHint
         self.layoutAboutToBeChanged.emit([], hint)
@@ -562,10 +644,83 @@ class FileTableModel(QAbstractTableModel):
     def headerData(
         self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole
     ):
-        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
-            if 0 <= section < len(COLUMNS):
-                return tr(COLUMNS[section])
+        if orientation != Qt.Orientation.Horizontal or not 0 <= section < len(COLUMNS):
+            return None
+        if role == Qt.ItemDataRole.DisplayRole:
+            if self._mixed_section(section):
+                # A mark, not a word: it fits the column's default width in
+                # every language (German "Größe (alle)" was cut off); the
+                # tooltip, the accessible name and the status line say it
+                # in words. The pane's fit measures the plain label.
+                return f"{tr(COLUMNS[section])} {MIXED_MARK}"
+            return tr(COLUMNS[section])
+        if role == Qt.ItemDataRole.InitialSortOrderRole:
+            # (a header's first click: Size and Modified biggest / newest
+            # first, as Dolphin and Finder do; the others ascending)
+            return (Qt.SortOrder.DescendingOrder if section in MIXABLE_COLUMNS
+                    else Qt.SortOrder.AscendingOrder)
+        if role == Qt.ItemDataRole.AccessibleTextRole:
+            return self.sort_description(section) or tr(COLUMNS[section])
+        if role == Qt.ItemDataRole.ToolTipRole and section in MIXABLE_COLUMNS:
+            return self._header_tip(section)
+        if role == Qt.ItemDataRole.AccessibleDescriptionRole:
+            return self._header_tip(section) if section in MIXABLE_COLUMNS \
+                else self.sort_description(section) or None
         return None
+
+    @staticmethod
+    def column_label(section: int) -> str:
+        """The header label of *section* without a mixed sort's hint."""
+        return tr(COLUMNS[section]) if 0 <= section < len(COLUMNS) else ""
+
+    def _mixed_section(self, section: int) -> bool:
+        spec = self._sort_spec
+        return self._sort_mixed and spec is not None and spec[0] == section \
+            and section in MIXABLE_COLUMNS
+
+    def sort_description(self, section: int) -> str:
+        """What the sort by *section* is in words ("Modified, newest first,
+        folders mixed in"), or "" when the list is not sorted by it."""
+        spec = self._sort_spec
+        if spec is None or spec[0] != section:
+            return ""
+        return self.describe_sort(section, spec[1], self._sort_mixed)
+
+    @staticmethod
+    def describe_sort(section: int, order: Qt.SortOrder, mixed: bool) -> str:
+        """A sort by *section* in *order* in words (see sort_description);
+        *mixed* counts for Size and Modified only."""
+        if not 0 <= section < len(COLUMNS):
+            return ""
+        descending = order == Qt.SortOrder.DescendingOrder
+        if section == COL_MODIFIED:
+            way = tr("newest first") if descending else tr("oldest first")
+        elif section == COL_SIZE:
+            way = tr("biggest first") if descending else tr("smallest first")
+        else:
+            way = tr("descending") if descending else tr("ascending")
+        folders = tr("folders mixed in") if mixed and section in MIXABLE_COLUMNS \
+            else tr("folders first")
+        return tr("{column}, {order}, {folders}").format(
+            column=tr(COLUMNS[section]), order=way, folders=folders)
+
+    def _header_tip(self, section: int) -> str:
+        """The header's tooltip (and accessible description): how a click
+        sorts and, for the sorted column, how it is sorted now."""
+        if section == COL_MODIFIED:
+            tip = tr("Click to sort: newest first, then oldest first, the folders on top; "
+                     "the third and fourth click mix the folders in with the files (the "
+                     "label gets a *), so the newest or oldest entries come first, "
+                     "whatever they are.")
+        else:
+            tip = tr("Click to sort: biggest first, then smallest first, the folders on top; "
+                     "the third and fourth click mix the folders in with the files (the "
+                     "label gets a *), so the biggest or smallest files come first "
+                     "(folders without a calculated size go last).")
+        now = self.sort_description(section)
+        if now:
+            tip += "\n" + tr("Now: {how}.").format(how=now)
+        return tip
 
     # QAbstractTableModel.flags depends only on index validity, so both
     # answers are constants; building them per call (several enum ORs) was
@@ -587,8 +742,11 @@ class FileTableModel(QAbstractTableModel):
 
 def prepare_listing(items: list[FileItem], model: FileTableModel | None) -> PreparedListing:
     """*items* as a :class:`PreparedListing` for *model*'s current sort -
-    for the listing thread (reads only the sort spec, a tuple)."""
-    return PreparedListing(items, model.sort_spec if model is not None else None)
+    for the listing thread (reads only the sort spec, a tuple, and the mix;
+    a sort changed meanwhile makes set_items sort again)."""
+    if model is None:
+        return PreparedListing(items, None)
+    return PreparedListing(items, model.sort_spec, model.sort_mixed)
 
 
 

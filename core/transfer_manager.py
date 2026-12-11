@@ -15,12 +15,13 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal
 
-from core import backend_registry
+from core import backend_registry, transfer_hooks
 from core.capability_contracts import contract_for_backend
 from core.path_policy import MAX_RECURSIVE_DELETE_DEPTH, safe_join, safe_leaf, transfer_leaf
 from core.thread_relay import GuiCall
 from core.transfer_conflicts import IF_EXISTS_FAIL, IF_EXISTS_OVERWRITE, prefetch_stats
 from core.transfer_pool import MAX_PARALLEL, JobScheduler, parallel_transfers, valid_parallel
+from core.transfer_pool import prepare as prepare_queue_entry
 from core.transfer_worker import (
     TransferDirection,
     TransferJob,
@@ -30,6 +31,7 @@ from core.transfer_worker import (
     is_partial_name,
     partial_fingerprint,
     partial_in_use,
+    new_job_id,
     partial_prefix,
     source_fingerprint,
 )
@@ -49,6 +51,9 @@ MAX_DONE_KEPT = 2000
 TRIM_SLACK = 200
 #: GUI time one event-loop turn spends registering a walk's jobs.
 WALK_COMMIT_SLICE_S = 0.01
+#: Retry Failed queues its jobs in slices this long, one event-loop turn
+#: each (TransferManager.retry_failed).
+RETRY_SLICE_S = 0.02
 
 
 class TransferWalk(list):
@@ -417,6 +422,38 @@ def _self_target_refusal(
     return ""
 
 
+def _is_dir_waiting(backend, path: str, cancel_event=None,
+                    wait_state: dict | None = None) -> bool:
+    """``backend.is_dir(path)`` - and, inside a background walk, when the
+    server allows no more channels (an SFTP server at its MaxSessions),
+    asked again waiting for one as a transfer worker does (bounded:
+    core.ssh_client; *cancel_event*, the walk's Cancel All, ends it): a
+    folder copied from a full server is walked once a channel comes free,
+    not taken for a file. The walk waits once at most (*wait_state*, kept
+    for the whole selection): after a wait in vain every further path takes
+    the refusal at once, so a selection of many is queued after one bounded
+    wait and the workers' own stall rule (CHANNEL_STALL_FAIL_S) applies.
+    Still refused: the refusal (the caller queues a file job that says so
+    should it be a folder). Outside a background walk (no *cancel_event*):
+    the refusal at once - nothing waits on the GUI thread."""
+    try:
+        return backend.is_dir(path)
+    except transfer_hooks.ChannelsExhausted:
+        if cancel_event is None or wait_state is None or wait_state.get("refused"):
+            raise
+        try:
+            with transfer_hooks.may_wait(), transfer_hooks.active(
+                    transfer_hooks.TransferHooks(cancel_event)):
+                transfer_hooks.set_job_wait_state(wait_state)
+                try:
+                    return backend.is_dir(path)
+                finally:
+                    transfer_hooks.set_job_wait_state(None)
+        except transfer_hooks.ChannelsExhausted:
+            wait_state["refused"] = True
+            raise
+
+
 def _is_dir_from_stat(answer) -> bool:
     """``is_dir`` from a ``stat_many`` answer, for a backend whose is_dir is
     its stat's type: False for not found, the error for anything else."""
@@ -568,15 +605,20 @@ class TransferManager(QObject):
         self._all_finished_owed = False
         # id(walk) -> its jobs registered so far, queued at its end.
         self._held: dict[int, list] = {}
+        # Ids of jobs dropped from the list (_trim_done) since the queue was
+        # last empty: a new job must not take one (see _unique_id).
+        self._retired_ids: set[str] = set()
         self._directory_error = GuiCall(self._emit_directory_error)
         # backend -> the backend now used for the same connection, or None
         # (set_backend_resolver): a retry of a job whose session was
         # closed and replaced runs on the replacement.
         self._backend_resolver = None
 
-        # Worker threads. They share one queue (core.transfer_pool); with
-        # max_parallel 1 the first worker is the only one and runs the jobs
-        # one after the other, in queue order, as the single worker did.
+        # Worker threads, as many as the global cap. They share one queue
+        # (core.transfer_pool) that schedules by endpoint: jobs on different
+        # connections run side by side, each connection carries as many as
+        # it can. With max_parallel 1 the first worker is the only one and
+        # runs the jobs one after the other, in queue order.
         # _worker / _thread are that first worker: every job is queued
         # through _worker.enqueue.
         self._scheduler = JobScheduler(max_parallel)
@@ -698,7 +740,7 @@ class TransferManager(QObject):
         resume_temp_path = ""
         if use_temp:
             probe = _probe_resumable_temp(dest_backend, dest_path, dest_listing, fingerprint,
-                                          self._partials_in_use,
+                                          lambda: self._partials_in_use(dest_path),
                                           lambda: self._partials_ended(dest_backend, dest_path))
             if probe is not None:
                 tmp_path, tmp_size = probe
@@ -899,7 +941,9 @@ class TransferManager(QObject):
                 if source_item is not None and getattr(source_backend, "is_dir_from_stat", False):
                     src_is_dir = _is_dir_from_stat(source_item)
                 else:
-                    src_is_dir = source_backend.is_dir(src_path)
+                    src_is_dir = _is_dir_waiting(
+                        source_backend, src_path, getattr(self._local, "cancelled", None),
+                        getattr(self._local, "channel_wait", None))
                 refusal = _self_target_refusal(
                     source_backend, src_path, dest_backend, dest_path, is_dir=src_is_dir
                 )
@@ -930,6 +974,9 @@ class TransferManager(QObject):
                     continue
             except OSError as e:
                 log.warning("Could not stat %s, transferring as file: %s", src_path, e)
+                kind_unknown = isinstance(e, transfer_hooks.ChannelsExhausted)
+            else:
+                kind_unknown = False
 
             prefetched = {}
             if source_item is not None and not isinstance(source_item, OSError):
@@ -945,6 +992,9 @@ class TransferManager(QObject):
                 if_exists=if_exists,
                 **prefetched,
             )
+            # (the server allowed no channel to ask: should it be a folder,
+            # the job says so instead of failing as a file - _process_job)
+            job.source_kind_unknown = kind_unknown
             jobs.append(job)
 
         # A move of folders that hold no file queues no job, so no job
@@ -1069,6 +1119,8 @@ class TransferManager(QObject):
             self._local.pending = walk.pending
             self._local.move_dirs = []
             self._local.cancelled = walk[2]
+            # (the walk waits for a channel once at most: _is_dir_waiting)
+            self._local.channel_wait = {}
             jobs: list[TransferJob] = []
             error: Exception | None = None
             from core.operation_journal import held_events
@@ -1087,7 +1139,19 @@ class TransferManager(QObject):
                 self._local.pending = None
                 self._local.move_dirs = None
                 self._local.cancelled = None
+                self._local.channel_wait = None
                 walk.built = True
+                # The walk's own SFTP channels go with it: kept until the
+                # garbage collector found them, they took a slot of the
+                # server's channel limit from the copy and from new shells.
+                for backend in {id(b): b for b in (source_backend, dest_backend)
+                                if b is not None}.values():
+                    release = getattr(backend, "release_thread_channel", None)
+                    if callable(release):
+                        try:
+                            release()
+                        except Exception:  # noqa: BLE001 - nothing to give back
+                            log.debug("Letting go of the walk's channel failed", exc_info=True)
                 self._walk_done(payload)
 
         threading.Thread(target=run, name="axross-transfer-walk", daemon=True).start()
@@ -1211,6 +1275,19 @@ class TransferManager(QObject):
                 log.exception("Transfer walk callback failed")
         self.walk_finished.emit()
 
+    def _unique_id(self, job: TransferJob) -> None:
+        """Give *job* another id while its own is taken by a job of this
+        list or of the current run. A job id is 32 random bits (it is part
+        of the partial file's name): 100,000 jobs drew the same id about
+        once. The second job then replaced the first one in ``_jobs``, every
+        signal of either id went to the second, the first never ended for
+        the list and the panel said "99,999 of 99,999 files" while the copy
+        went on. Called on the GUI thread before the job is queued: nothing
+        has used its id yet."""
+        while job.job_id in self._jobs or job.job_id in self._retired_ids:
+            log.debug("Transfer job id %s is taken; drawing another", job.job_id)
+            job.job_id = new_job_id()
+
     def _queue_empty(self) -> bool:
         """Nothing running or waiting - and no walk half registered (its
         next slice would queue more); then all_finished is owed to the end
@@ -1220,6 +1297,7 @@ class TransferManager(QObject):
         if self._committing:
             self._all_finished_owed = True
             return False
+        self._retired_ids.clear()  # the run is over: its ids are free again
         return True
 
     def _register(self, job: TransferJob, refusal: str | None = None) -> None:
@@ -1227,6 +1305,9 @@ class TransferManager(QObject):
         it for the GUI thread (see transfer_files_in_background)."""
         pending = getattr(self._local, "pending", None)
         if pending is not None:
+            if refusal is None:
+                # Off the GUI thread: its queue entry (paths, endpoints).
+                prepare_queue_entry(job)
             pending.append((job, refusal))
             return
         self._commit(job, refusal)
@@ -1234,6 +1315,8 @@ class TransferManager(QObject):
     def _commit(self, job: TransferJob, refusal: str | None = None, *, hold=None) -> None:
         """Register *job*; queue it for the workers now, or - *hold*, a
         list - append it there for the caller to queue later."""
+        if job.job_id in self._jobs or job.job_id in self._retired_ids:
+            self._unique_id(job)
         self._jobs[job.job_id] = job
         if refusal is not None:  # a row that never runs
             self.job_added.emit(job)
@@ -1268,6 +1351,15 @@ class TransferManager(QObject):
         """Transfers running or waiting, and folder walks still building
         jobs: what quitting now would cancel."""
         return self._active_count + self._queued_count + len(getattr(self, "_walks", ()))
+
+    def unfinished_keys(self) -> frozenset:
+        """What quitting now would cancel, each by a key of its own (a job's
+        id, a folder walk's): a Yes to quitting covers exactly these - a
+        transfer started after it is asked about again."""
+        live = (TransferStatus.PENDING, TransferStatus.ACTIVE)
+        keys = {job_id for job_id, job in self._jobs.items() if job.status in live}
+        keys.update(f"walk-{id(walk)}" for walk in getattr(self, "_walks", ()))
+        return frozenset(keys)
 
     def busy(self, backend: object) -> bool:
         """True while a job or a background walk still uses *backend*."""
@@ -1542,8 +1634,9 @@ class TransferManager(QObject):
         job = self._jobs.get(job_id)
         if job:
             job.cancel_event.set()
-            # A job waiting for a busy session can be reported now.
-            self._scheduler.wake()
+            # A job waiting for a busy endpoint, or behind others of its
+            # pair, leaves the queue and is reported now.
+            self._scheduler.cancelled(job)
             log.info("Cancel requested for %s", job_id)
 
     def cancel_all(self) -> None:
@@ -1598,9 +1691,10 @@ class TransferManager(QObject):
         if old is None or new is None or old is new:
             return 0
         moved = 0
+        waiting: list[TransferJob] = []
         for job in list(self._jobs.values()):
             if job.status == TransferStatus.PENDING:
-                pass
+                waiting.append(job)
             elif job.status in (TransferStatus.ERROR, TransferStatus.CANCELLED):
                 if job.retried:
                     continue
@@ -1614,6 +1708,9 @@ class TransferManager(QObject):
                 job.dest_backend = new
                 changed = True
             moved += changed
+        # The paths of a waiting job are known to the scheduler by session.
+        self._scheduler.rekey([job for job in waiting
+                               if job.source_backend is new or job.dest_backend is new])
         if moved:
             log.info("%d transfer(s) now use the reconnected %s", moved,
                      getattr(new, "name", type(new).__name__))
@@ -1642,12 +1739,89 @@ class TransferManager(QObject):
             return backend
         return replacement
 
-    def retry_job(self, job_id: str) -> TransferJob | None:
+    def retry_failed(self, on_done: Callable[[int], None] | None = None) -> int:
+        """Retry every failed or cancelled job not retried yet (Retry Failed)
+        - in slices of RETRY_SLICE_S on the GUI thread, one event-loop turn
+        each, so the window answers meanwhile: 34,000 failed jobs held it
+        for 20-29 s in one go (axross 0.15.188/0.15.189). Their journal
+        entries are written per slice, before its jobs are queued; one log
+        line for all. *on_done(n)* gets the number retried. Returns how many
+        jobs are looked at (0: none listed)."""
+        # Every listed job, looked at slice by slice too (retry_job passes
+        # over the others): a filter over 110,000 jobs at once was itself
+        # a stall of half a second.
+        candidates = list(self._jobs)
+        if not candidates:
+            if on_done is not None:
+                on_done(0)
+            return 0
+        self._committing += 1  # (all_finished waits for the last slice: _queue_empty)
+        state = {"retried": 0}
+        epoch = self._cancel_epoch
+
+        def step(start: int) -> None:
+            from core.operation_journal import held_events
+
+            if self._shut_down or self._cancel_epoch != epoch:
+                # (Quit, or Cancel All while the slices ran: nothing more is
+                # queued - the rest stays failed, Retry Failed can take it)
+                self._committing = max(0, self._committing - 1)
+                if self._cancel_epoch != epoch and not self._shut_down:
+                    log.info("Retry Failed stopped by Cancel All after %d job(s)",
+                             state["retried"])
+                    if self._all_finished_owed and not self._committing:
+                        self._all_finished_owed = False
+                        if self._active_count == 0 and self._queued_count == 0:
+                            self._cleanup_move_dirs()
+                            self.all_finished.emit()
+                    if on_done is not None:
+                        on_done(state["retried"])
+                return
+            deadline = time.monotonic() + RETRY_SLICE_S
+            index, made = start, []
+            with held_events():
+                while index < len(candidates):
+                    new_job = self.retry_job(candidates[index], quiet=True, enqueue=False)
+                    index += 1
+                    if new_job is not None:
+                        made.append(new_job)
+                    if not index % 16 and time.monotonic() > deadline:
+                        break
+            # (queued after their journal entries are written: a worker's
+            # end of one never comes before its start in the journal)
+            many = getattr(self._worker, "enqueue_many", None)
+            if callable(many):
+                many(made)
+            else:
+                for job in made:
+                    self._worker.enqueue(job)
+            state["retried"] += len(made)
+            if index < len(candidates):
+                QTimer.singleShot(0, lambda: step(index))
+                return
+            self._committing = max(0, self._committing - 1)
+            if state["retried"]:
+                log.info("Retried %d failed transfers", state["retried"])
+            if self._all_finished_owed and not self._committing:
+                self._all_finished_owed = False
+                if self._active_count == 0 and self._queued_count == 0:
+                    self._cleanup_move_dirs()
+                    self.all_finished.emit()
+            if on_done is not None:
+                on_done(state["retried"])
+
+        step(0)
+        return len(candidates)
+
+    def retry_job(self, job_id: str, *, quiet: bool = False,
+                  enqueue: bool = True) -> TransferJob | None:
         """Retry a failed or cancelled job, resuming from partial data if possible.
 
         Once per job: the old row stays in the list as failed, and "Retry
         Failed" would otherwise queue it again on every press. Its retry,
-        should that fail as well, can be retried in turn."""
+        should that fail as well, can be retried in turn. *quiet*: its log
+        line at DEBUG (retry_failed says one for all); *enqueue* False: the
+        caller queues it."""
         old_job = self._jobs.get(job_id)
         if not old_job:
             return None
@@ -1700,19 +1874,35 @@ class TransferManager(QObject):
         except Exception as exc:  # noqa: BLE001
             log.debug("operation journal retry start failed: %s", exc)
 
+        self._unique_id(new_job)
         self._jobs[new_job.job_id] = new_job
         self._index_temp_job(new_job)
         self._queued_count += 1
         self.job_added.emit(new_job)
-        self._worker.enqueue(new_job)
+        if enqueue:
+            self._worker.enqueue(new_job)
 
-        log.info("Retrying transfer (resume): %s -> %s", old_job.source_path, old_job.dest_path)
+        log.log(logging.DEBUG if quiet else logging.INFO, "Retrying transfer (resume): %s -> %s",
+                old_job.source_path, old_job.dest_path)
         return new_job
 
-    def _partials_in_use(self) -> set[str]:
-        """Temp paths of this manager's jobs that are queued or running."""
+    def _partials_in_use(self, dest_path: str | None = None) -> set[str]:
+        """Temp paths of this manager's jobs that are queued or running - of
+        those for *dest_path* (the index by destination: only they write a
+        partial for it), or of every job (None).
+
+        By destination, not by a pass over every job: a retry that finished
+        asked it for each of its siblings - with 90,000 jobs listed 44-65 ms
+        per finished file on the GUI thread, single event-loop turns of up
+        to 350 s after a Retry Failed of 34,000 jobs (axross 0.15.188)."""
+        live = (TransferStatus.PENDING, TransferStatus.ACTIVE)
+        if dest_path is not None:
+            # (listed ones only, as _ended_for: the index may still hold a
+            # job the list let go of)
+            return {j.temp_path for j in list(self._temp_jobs_by_dest.get(dest_path, ()))
+                    if j.temp_path and j.status in live and self._jobs.get(j.job_id) is j}
         return {j.temp_path for j in list(self._jobs.values())
-                if j.temp_path and j.status in (TransferStatus.PENDING, TransferStatus.ACTIVE)}
+                if j.temp_path and j.status in live}
 
     def _index_temp_job(self, job: TransferJob) -> None:
         if job.use_temp_file:
@@ -1747,7 +1937,7 @@ class TransferManager(QObject):
         ended = self._ended_for(done.dest_path)
         if done.skipped or done.dest_backend is None or not ended:
             return
-        in_use = self._partials_in_use()
+        in_use = self._partials_in_use(done.dest_path)
         # By the temp path, not partial_kept(): a job cancelled before its
         # first progress signal arrived counts no bytes, yet kept them.
         # One no longer there is passed over (_remove_partials).
@@ -1915,6 +2105,8 @@ class TransferManager(QObject):
             if job is not None and job.status == TransferStatus.DONE:
                 del self._jobs[job_id]
                 dropped.append(job_id)
+                # The panel counts this run's jobs by id until it ends.
+                self._retired_ids.add(job_id)
         if dropped:
             log.debug("Transfer list: %d finished job(s) dropped, %d kept",
                       len(dropped), len(self._done_order))

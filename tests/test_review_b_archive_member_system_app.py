@@ -134,7 +134,7 @@ def test_happy_the_archive_menu_offers_it(tmp_path):
         pane._tree.selectAll()
         APP.processEvents()
         menu = pane.build_context_menu()
-        action = next(a for a in menu.actions() if a.property("axCommand") == "open-with")
+        action = next(a for a in menu.actions() if a.property("axCommand") == "open-system")
         action.trigger()
         assert emitted == [("setup", "system")]
     finally:

@@ -35,6 +35,7 @@ from __future__ import annotations
 import io
 import os
 import subprocess
+import socket
 import threading
 import time
 from dataclasses import dataclass, field
@@ -602,8 +603,11 @@ class _FtpServer:
         threading.Thread(target=self._accept, daemon=True).start()
 
     def close(self):
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self._sock.close()
-
     def _accept(self):
         while True:
             try:

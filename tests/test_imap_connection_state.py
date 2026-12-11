@@ -80,9 +80,11 @@ class _FakeImapServer:
 
     def stop(self) -> None:
         self.drop_connections()
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self._srv.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self._srv.close()
-
-
 class ImapConnectionStateTest(unittest.TestCase):
     def setUp(self) -> None:
         self.srv = _FakeImapServer()

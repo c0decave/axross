@@ -108,9 +108,9 @@ def entry(menu: QMenu, text: str):
 
 
 def _holding_send(menu: QMenu) -> QMenu:
-    """*menu*, or its More submenu when the entry sits there: a file
-    pane's right-click menu keeps Send to Workspace under More (review
-    round 6: the top level fits one column at 1024x600)."""
+    """*menu*, or its More submenu when the entry sits there (a file
+    pane's right-click menu kept Send to Workspace under More until it
+    came among the first five entries: ui.menu_order)."""
     if SEND in texts(menu):
         return menu
     more = next((a.menu() for a in menu.actions()
@@ -248,17 +248,21 @@ def test_e2e_right_click_in_a_file_pane_sends_it_to_workspace_n(window, on_item)
     assert first not in window.workspaces()  # its last pane left: it closed
 
 
-def test_edge_the_entry_sits_in_a_group_of_its_own_at_the_end(window):
+def test_edge_the_entry_sits_among_the_first_five_of_the_top_level(window):
+    """The user: Send to Workspace always among the first five entries of
+    the right-click menu (it was in a group of its own at the end of More)."""
+    from ui import menu_order
+
     pane = window._active_pane
     for name in ("notes.txt", None):
         if name:
             select(pane, name)
         else:
             pane._table.clearSelection()
-        actions = _holding_send(pane._build_context_menu()).actions()
-        send = next(a for a in actions if plain(a.text()) == SEND)
-        index = actions.index(send)
-        assert actions[index - 1].isSeparator()
+        menu = pane._build_context_menu()
+        entries = [a for a in menu.actions() if not a.isSeparator()]
+        send = next(a for a in entries if plain(a.text()) == SEND)
+        assert entries.index(send) < menu_order.TOP_LIMIT
         assert send.property("axCommand") == "send-to-workspace"
 
 

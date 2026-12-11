@@ -52,6 +52,10 @@ class FakeAdbServer:
     def stop(self) -> None:
         self._stopped = True
         try:
+            try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+                self._sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             self._sock.close()
         except OSError:
             pass
@@ -147,6 +151,12 @@ class FakeAdbServer:
             return
         self._okay(conn)
         service = self._read_request(conn)
+        phone.opened.append(service)
+        served = phone.service_for(service)
+        if served is not None:
+            self._okay(conn)
+            self._abstract(conn, lambda pipe: served(pipe, service))
+            return
         if service.startswith(b"shell:"):
             self._okay(conn)
             phone._shell(self._stream_send(conn), 1, 1, service[len(b"shell:"):])

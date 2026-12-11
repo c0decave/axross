@@ -71,14 +71,21 @@ def _press(term, key, mods=NONE, text=""):
         (K.Key_Down, ALT, "", b"\x1b[1;3B"),
         (K.Key_Left, CTRL | SHIFT, "", b"\x1b[1;6D"),
         (K.Key_Home, CTRL, "", b"\x1b[1;5H"),
-        (K.Key_End, SHIFT, "", b"\x1b[1;2F"),
         (K.Key_Delete, CTRL, "", b"\x1b[3;5~"),
-        (K.Key_PageUp, SHIFT, "", b"\x1b[5;2~"),
         (K.Key_PageDown, ALT, "", b"\x1b[6;3~"),
     ],
 )
 def test_happy_keys_send_what_xterm_sends(term, key, mods, text, expected):
     assert _press(term, key, mods, text) == expected
+
+
+def test_edge_shift_page_and_home_end_go_to_a_program_on_the_alternate_screen(term):
+    """On the normal screen Shift+PageUp / PageDown / Home / End scroll the
+    scrollback (tests/test_shell_scroll.py); a full-screen program, which
+    has none, gets them as xterm sends them."""
+    term.append_output("\x1b[?1049h")
+    assert _press(term, K.Key_End, SHIFT) == b"\x1b[1;2F"
+    assert _press(term, K.Key_PageUp, SHIFT) == b"\x1b[5;2~"
 
 
 def test_edge_modified_cursor_keys_ignore_application_mode(term):

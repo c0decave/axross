@@ -15,6 +15,12 @@ is a path or a description - gets its content (up to a third of the width)
 before that share, so a long description or status never squeezes it to
 an ellipsis (reported for the Extensions list).
 
+Columns are never squeezed below their header labels: when the labels
+(and the fill column's share) no longer fit, the view scrolls sideways
+instead (:func:`enable_horizontal_scroll` - a scroll bar as needed,
+Shift+wheel and a sideways wheel or touchpad scroll it), so every column
+stays reachable.
+
 The fit runs after the viewport is resized or shown and after the model
 changes (rows, data, a new model), coalesced to one pass per event-loop
 turn. ``QAbstractItemView.sizeHintForColumn`` reads at most the header's
@@ -34,8 +40,15 @@ style.
 from __future__ import annotations
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QItemSelectionModel, QObject, QTimer
-from PyQt6.QtWidgets import QAbstractItemView, QApplication, QHeaderView, QTableView
+from PyQt6.QtCore import QEvent, QItemSelectionModel, QObject, QPoint, Qt, QTimer
+from PyQt6.QtGui import QWheelEvent
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QAbstractScrollArea,
+    QApplication,
+    QHeaderView,
+    QTableView,
+)
 
 #: Model signals after which the content widths may have changed.
 _MODEL_SIGNALS = (
@@ -89,6 +102,62 @@ def detach_header_selection(view: QAbstractItemView) -> None:
     header.setSelectionModel(QItemSelectionModel(model, header))
 
 
+class _ShiftWheel(QObject):
+    """Shift+wheel over *view* scrolls it sideways (see
+    :func:`enable_horizontal_scroll`). Qt itself pages vertically on
+    Shift+wheel; a list whose columns run past its right edge needs the
+    wheel for the way there. A wheel event that already is sideways (a
+    tilt wheel, a touchpad, macOS's own Shift+wheel) goes on to Qt, which
+    sends it to the horizontal scroll bar; so does Shift+wheel while
+    nothing is out of view to the side."""
+
+    def __init__(self, view: QAbstractScrollArea) -> None:
+        super().__init__(view)
+        self._view = view
+        view.viewport().installEventFilter(self)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt override
+        if event.type() != QEvent.Type.Wheel:
+            return False
+        view = self.__dict__.get("_view")  # see ColumnFitter.eventFilter
+        if view is None:
+            return False
+        mods = event.modifiers()
+        others = (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
+                  | Qt.KeyboardModifier.MetaModifier)
+        if not mods & Qt.KeyboardModifier.ShiftModifier or mods & others:
+            return False
+        angle = event.angleDelta()
+        if angle.x() != 0 or angle.y() == 0:
+            return False  # already sideways: Qt's own way
+        bar = view.horizontalScrollBar()
+        if bar.maximum() <= bar.minimum():
+            return False
+        # The vertical wheel on a horizontal scroll bar scrolls it (down:
+        # right); without Shift, which makes a scroll bar jump by pages.
+        sideways = QWheelEvent(
+            event.position(), event.globalPosition(), QPoint(0, event.pixelDelta().y()),
+            QPoint(0, angle.y()), event.buttons(),
+            mods & ~Qt.KeyboardModifier.ShiftModifier, event.phase(), event.inverted(),
+        )
+        QApplication.sendEvent(bar, sideways)
+        event.accept()
+        return True
+
+
+def enable_horizontal_scroll(view: QAbstractScrollArea) -> None:
+    """Let *view* scroll sideways when its columns are wider than it: a
+    horizontal scroll bar as needed, scrolled by the pixel (not a whole
+    column at a time, which jumped past a wide Name at once), and
+    Shift+wheel scrolling sideways (_ShiftWheel). A sideways wheel or
+    touchpad already does in Qt. Safe to call twice."""
+    view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    if isinstance(view, QAbstractItemView):
+        view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    if view.findChild(_ShiftWheel, "", Qt.FindChildOption.FindDirectChildrenOnly) is None:
+        _ShiftWheel(view)
+
+
 class ColumnFitter(QObject):
     """Fit *view*'s columns, *fill* taking the free width; see the module."""
 
@@ -131,6 +200,8 @@ class ColumnFitter(QObject):
         header = _header(view)
         header.setStretchLastSection(False)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        # Too narrow for the labels: the view scrolls, nothing is cut away.
+        enable_horizontal_scroll(view)
         header.sectionResized.connect(self._on_section_resized)
         header.sectionCountChanged.connect(lambda *_: self.schedule())
         view.viewport().installEventFilter(self)
@@ -414,13 +485,17 @@ class ColumnFitter(QObject):
                 max(hint(fill), header.sectionSizeHint(fill), minimum),
                 max(minimum, viewport // 2),
             )
+            # Never less than its header label (or its content, if that is
+            # shorter): below that the view scrolls.
+            fill_floor = min(need, max(minimum, header.sectionSizeHint(fill)))
             fixed = sum(header.sectionSize(c) for c in visible if c != fill and c not in want)
             # A kept column (the name, where a path or a description
             # fills): its content, up to a third of the width, before the
-            # fill column and the others.
+            # fill column and the others - and its label whatever the width.
             kept = [c for c in self._keep if c in want]
             for c in kept:
-                want[c] = min(want[c], max(minimum, viewport // 3))
+                label = min(want[c], max(minimum, header.sectionSizeHint(c)))
+                want[c] = max(label, min(want[c], max(minimum, viewport // 3)))
             kept_width = sum(want[c] for c in kept)
             shared = [c for c in fitted if c not in kept]
             # What the others need to show their header label at least.
@@ -429,7 +504,8 @@ class ColumnFitter(QObject):
                 # With kept columns the fill gives way down to what leaves
                 # the others their labels (a long description took half the
                 # width and left "Status" and "Version" as "…").
-                need = min(need, max(minimum, viewport - fixed - kept_width - sum(floors.values())))
+                need = max(fill_floor, min(
+                    need, viewport - fixed - kept_width - sum(floors.values())))
             room = max(0, viewport - fixed - need - kept_width)
             total = sum(want[c] for c in shared)
             if shared and total > room:
@@ -442,11 +518,12 @@ class ColumnFitter(QObject):
                     for c in shared:
                         want[c] = floors[c] + over[c] * spare // over_total
                 else:
-                    # Not even the labels fit: in proportion to what they
-                    # want; an elided "Compr…" reads better than a name
-                    # that is not there at all.
+                    # Not even the labels fit: each keeps its label and
+                    # the view scrolls sideways. Squeezed in proportion
+                    # they became "…" - a column there, yet not readable
+                    # and not reachable.
                     for c in shared:
-                        want[c] = max(minimum, want[c] * room // total)
+                        want[c] = floors[c]
         self._fitting = True
         try:
             for col in fitted:
@@ -455,10 +532,14 @@ class ColumnFitter(QObject):
             if fill_free:
                 others = sum(header.sectionSize(c) for c in visible if c != fill)
                 width = max(minimum, viewport - others)
+                if viewport > 0:
+                    # No room left: the fill column keeps its share and
+                    # the view scrolls instead of cutting it to nothing.
+                    width = max(width, need)
                 if header.sectionSize(fill) != width:
                     header.resizeSection(fill, width)
         finally:
             self._fitting = False
 
 
-__all__ = ["ColumnFitter", "detach_header_selection"]
+__all__ = ["ColumnFitter", "detach_header_selection", "enable_horizontal_scroll"]

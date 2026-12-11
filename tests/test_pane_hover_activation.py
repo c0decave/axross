@@ -78,6 +78,7 @@ def _pane(app):
     pane = FilePaneWidget(LocalFS())
     pane.resize(400, 300)
     pane.show()
+    pane.activateWindow()  # (hover counts in the window the user works in: ui.pane_roles)
     app.processEvents()
     hits = []
     pane.pane_focused.connect(lambda: hits.append(1))
@@ -85,9 +86,14 @@ def _pane(app):
 
 
 def _enter(app, pane) -> None:
+    """The pointer moved into *pane* (a move in its window, then the enter
+    Qt sends for it - ui.pane_roles counts only such an enter)."""
     from PyQt6.QtCore import QPointF
     from PyQt6.QtGui import QEnterEvent
 
+    from ui import pane_roles as PR
+
+    PR.clock().note_motion()
     p = QPointF(10, 10)
     app.sendEvent(pane, QEnterEvent(p, p, p))
 

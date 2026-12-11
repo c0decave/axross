@@ -34,6 +34,7 @@ from PyQt6.QtWidgets import (
 from core.backend_registry import all_backends, ensure_initialized, recheck_missing
 from core.credentials import profile_name_problem
 from core.desktop_open import open_in_browser
+from core.host_key_change import asks_about_changed_host_keys, is_changed_host_key
 from core.i18n import tr
 from core.profiles import SIMPLE_PASSWORD_PROTOCOLS, ConnectionProfile, ProfileManager
 from core.ssh_client import SSHSession, UnknownHostKeyError
@@ -177,7 +178,11 @@ class _ConnectThread(QThread):
         except Exception as e:
             from core.user_errors import describe
 
-            self.error.emit(describe(e))
+            if is_changed_host_key(e) and getattr(e, "declined", False):
+                # Cancel in Host Key Changed: a note, as a No to an unknown key.
+                self.unknown_host_key.emit(describe(e))
+            else:
+                self.error.emit(describe(e))
 
 
 def _expand_home(path: str) -> str:
@@ -198,6 +203,7 @@ class ConnectionDialog(QDialog):
         profile_manager: ProfileManager,
         parent: QWidget | None = None,
         profile: ConnectionProfile | None = None,
+        clone_of: ConnectionProfile | None = None,
     ):
         super().__init__(parent)
         set_window_icon(self, "connection-manager")
@@ -209,6 +215,9 @@ class ConnectionDialog(QDialog):
         # The profile the form was filled from: _build_profile starts from
         # it, so fields the form has no widget for survive a save.
         self._loaded_profile: ConnectionProfile | None = None
+        #: Clone mode (Quick Connect's "Clone Config…"): the copied
+        #: profile's name until the copy is first saved.
+        self._clone_source_name: str | None = None
 
         # One name with the menu entry that opens it (File → Connection
         # Manager…; UX review round 6: the window said "Connect to Server").
@@ -221,7 +230,9 @@ class ConnectionDialog(QDialog):
         recheck_missing()
         self._setup_ui()
 
-        if profile:
+        if clone_of is not None:
+            self._start_clone(clone_of)
+        elif profile:
             # A saved profile is selected in the list too, so Save and
             # Delete act on it (Quick Connect's "Edit Config…").
             if self._profile_combo.findText(profile.name) >= 0:
@@ -234,6 +245,58 @@ class ConnectionDialog(QDialog):
         from ui.handbook import install_help_key
 
         install_help_key(self, "connections")
+
+    def _start_clone(self, source: ConnectionProfile) -> None:
+        """Clone mode: the form for a new profile, filled with every setting
+        of *source* (core.profiles.clone_profile) under a free name, which is
+        selected to be typed over. No secret is copied - the source's are
+        never even read: a copy usually goes to another host, where the
+        source's password has no business. The note above the form says
+        so. Saving (or connecting) makes a new profile; a name that is
+        taken is refused, so the source is never replaced."""
+        from core.profiles import clone_name, clone_profile
+
+        self._load_profile(clone_profile(source, clone_name(
+            source.name, self._profile_manager.list_names())))
+        # A new profile: no rename of the source on Save, no Delete of it.
+        self._loaded_profile_name = None
+        self._clone_source_name = source.name
+        self.setWindowTitle(tr("Clone Connection"))
+        self._clone_note.setText(tr(
+            "A copy of {name}: every setting is copied, but no password or other "
+            "saved secret. Enter it for the copy, or keep using {name}.").format(
+            name=f"'{source.name}'"))
+        self._clone_note.show()
+        not_copied = tr("Not copied – enter it, or use the original's")
+        for field in (self._password, self._simple_password):
+            field.setPlaceholderText(not_copied)
+        if source.store_proxy_password:
+            self._proxy_password.setPlaceholderText(not_copied)
+        self._profile_name.selectAll()
+        self._profile_name.setFocus()
+
+    @property
+    def is_clone(self) -> bool:
+        """The form is a copy not saved yet (Clone Config…)."""
+        return self._clone_source_name is not None
+
+    def _clone_name_free(self) -> bool:
+        """In clone mode: the copy's name names no saved profile - else said,
+        the name field focused, and False. A copy never replaces a profile
+        (the source least of all), and its password is never written to
+        another profile's keyring entry."""
+        if not self.is_clone:
+            return True
+        name = self._build_profile().name
+        if self._profile_manager.peek(name) is None:
+            return True
+        QMessageBox.warning(
+            self, tr("Clone Connection"),
+            tr("A profile named {name} already exists. Choose another name for the "
+               "copy.").format(name=f"'{name}'"))
+        self._profile_name.setFocus()
+        self._profile_name.selectAll()
+        return False
 
     @property
     def result_profile(self) -> ConnectionProfile | None:
@@ -279,6 +342,14 @@ class ConnectionDialog(QDialog):
         profile_layout.addWidget(self._btn_delete_profile)
 
         layout.addLayout(profile_layout)
+
+        # Clone mode's note: what was copied and what not (_start_clone).
+        self._clone_note = QLabel()
+        self._clone_note.setObjectName("axCloneNote")
+        self._clone_note.setWordWrap(True)
+        self._clone_note.setTextFormat(Qt.TextFormat.PlainText)  # a name is user text
+        self._clone_note.hide()
+        layout.addWidget(self._clone_note)
 
         # The groups scroll when the screen is too short for them (947 px
         # with a custom proxy: OK and Cancel were off a 768 px screen).
@@ -1390,6 +1461,7 @@ class ConnectionDialog(QDialog):
             self._key_file.setText(path)
 
     def _on_profile_selected(self, name: str) -> None:
+        self._end_clone()  # the form is no copy any more
         if name == tr("(New Connection)"):
             self._clear_fields()
             return
@@ -1602,6 +1674,17 @@ class ConnectionDialog(QDialog):
             self._proxy_command,
         ):
             widget.setEnabled(custom)
+
+    def _end_clone(self) -> None:
+        """Out of clone mode: the form edits a saved profile (or another)."""
+        if self._clone_source_name is None:
+            return
+        self._clone_source_name = None
+        self._clone_note.hide()
+        self.setWindowTitle(tr("Connection Manager"))
+        for field in (self._password, self._simple_password):
+            field.setPlaceholderText(tr("Enter password"))
+        self._proxy_password.setPlaceholderText(tr("(optional)"))
 
     def _clear_typed_secrets(self) -> None:
         """Empty every field a secret is typed into (never loaded from a
@@ -2212,7 +2295,7 @@ class ConnectionDialog(QDialog):
         return True
 
     def _save_profile(self) -> None:
-        if not self._validate():
+        if not self._validate() or not self._clone_name_free():
             return
         profile = self._build_profile()
         if (
@@ -2313,6 +2396,9 @@ class ConnectionDialog(QDialog):
                 self.profile_renamed.emit(old_profile_name, profile.name)
         self._loaded_profile_name = profile.name
         self._loaded_profile = self._profile_manager.peek(profile.name) or profile
+        # The copy is a profile now (in this session at least, when the
+        # file was not written): a further Save edits it.
+        self._end_clone()
 
         # Update combo - with its signals blocked: selecting the saved name
         # loaded the profile again, which emptied the typed password (and
@@ -2435,7 +2521,7 @@ class ConnectionDialog(QDialog):
         return self._simple_password.text()
 
     def _on_accept(self) -> None:
-        if not self._validate():
+        if not self._validate() or not self._clone_name_free():
             return
         self._result_profile = self._build_profile()
         self._result_password = self._effective_password()
@@ -2838,7 +2924,14 @@ class ConnectionDialog(QDialog):
         )
         log.info("Deployed SSH key %s to %s", choice, profile.host)
 
-    def _confirm_unknown_host(self, error: UnknownHostKeyError) -> bool:
+    @asks_about_changed_host_keys
+    def _confirm_unknown_host(self, error: UnknownHostKeyError) -> bool | str:
+        if is_changed_host_key(error):
+            # A known host with another key: Host Key Changed (Cancel, or
+            # replace the old key after checking the new fingerprint).
+            from ui.host_key_dialog import ask_changed_host_key
+
+            return ask_changed_host_key(self, error)
         reply = QMessageBox.question(
             self,
             tr("Trust Host Key?"),

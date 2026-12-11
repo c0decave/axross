@@ -91,15 +91,17 @@ class OverallProgressTest(unittest.TestCase):
         for j in jobs:
             j.status = self.Status.DONE
             self.mgr.job_finished.emit(j.job_id)
-        self.assertTrue(_wait(self.app, lambda: self.bar().format() == "Done"))
-        self.assertEqual(self.bar().value(), 0)
+        self.assertTrue(_wait(self.app, lambda: self.bar().format()
+                              == "Done – 3 copied, 0 failed, 0 skipped"))
+        self.assertEqual(self.bar().value(), 100)
 
     def test_sad_an_error_still_updates(self) -> None:
         (job,) = self.add(1)
         job.status = self.Status.ERROR
         self.mgr.job_error.emit(job.job_id, "boom")
         # Not "Done" (review round 3): the batch failed, and the bar says so.
-        self.assertTrue(_wait(self.app, lambda: self.bar().format() == "1 failed"))
+        self.assertTrue(_wait(self.app, lambda: self.bar().format()
+                              == "0 copied, 1 failed, 0 skipped"))
 
     def test_edge_a_burst_of_signals_recomputes_once(self) -> None:
         # _update_overall walks all_jobs(); count those walks.
@@ -145,7 +147,7 @@ class OverallProgressTest(unittest.TestCase):
         (old,) = self.add(1)
         old.status = self.Status.DONE
         self.dock._update_overall()
-        self.assertEqual(self.bar().format(), "Done")
+        self.assertEqual(self.bar().format(), "Done – 1 copied, 0 failed, 0 skipped")
         (new,) = self.add(1)
         self.dock._update_overall()
         self.assertEqual(self.bar().value(), 0)  # the old job is not this batch

@@ -60,7 +60,7 @@ class DoneBytesTest(unittest.TestCase):
         env = mock.patch.dict(os.environ, {"AXROSS_OPERATION_JOURNAL": str(self.journal)})
         env.start()
         self.addCleanup(env.stop)
-        self.mgr = TransferManager()
+        self.mgr = TransferManager(max_parallel=1)  # self.mgr._worker runs every job
         self.addCleanup(self.mgr.shutdown)
         self.progress: list[tuple] = []
         self.mgr._worker.progress.connect(lambda *args: self.progress.append(args))

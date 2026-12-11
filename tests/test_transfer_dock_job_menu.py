@@ -111,7 +111,7 @@ def test_happy_a_right_click_on_a_job_opens_its_menu(dock):
     pos = table.visualRect(dock._model.index(0, 0)).center()
     APP.sendEvent(table.viewport(), QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pos))
     APP.processEvents()
-    assert seen == [["Cancel", "Retry", "Open destination folder"]]
+    assert seen == [["Cancel", "Retry", "Open destination folder", "All Errors…"]]
 
 
 def test_happy_cancel_acts_on_the_one_job_and_retry_on_a_failed_one(dock):

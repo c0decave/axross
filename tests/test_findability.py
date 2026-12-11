@@ -432,19 +432,32 @@ def test_happy_tags_are_at_the_top_level_of_the_right_click_menu(window):
     assert "Tags" not in _labels(more)
 
 
-def test_happy_an_empty_folder_offers_to_connect(window, tmp_path, monkeypatch):
+def test_happy_an_empty_folder_offers_to_connect_on_the_first_start(window, tmp_path,
+                                                                     monkeypatch):
+    """Only while no connection is saved (tests/test_empty_folder_hint.py
+    has the other cases): the File menu's Connection Manager."""
+    from core.profiles import ConnectionProfile
+
+    monkeypatch.setattr(window._profile_manager, "_profiles", {})
     pane = window._active_pane
     pane.navigate(str(tmp_path / "data" / "empty"))
     pump()
     hint = pane._empty_hint.label
     assert hint.isVisible() and "Connect to a server" in hint.text()
     opened = []
-    monkeypatch.setattr(window, "_on_connect", lambda *a, **k: opened.append(True))
+    action = window.findChild(QAction, "axConnectionManagerAction")
+    action.triggered.disconnect()  # (its dialog is modal)
+    action.triggered.connect(lambda *_a: opened.append(True))
     hint.linkActivated.emit("connect")
     assert opened == [True]
     pane.navigate(str(tmp_path / "data"))
     pump()
     assert not hint.isVisible()
+    # A saved connection: an empty folder no longer offers to connect.
+    window._profile_manager._profiles["office"] = ConnectionProfile(name="office")
+    pane.navigate(str(tmp_path / "data" / "empty"))
+    pump()
+    assert hint.isVisible() and "Connect to a server" not in hint.text()
 
 
 # --- What's New ---------------------------------------------------------------------------------
@@ -530,9 +543,19 @@ def test_happy_the_connection_manager_buttons_are_not_cut(window):
     pump(0.2)
     cut = [b.text() for b in dialog.findChildren(QPushButton)
            if b.isVisible() and b.width() < b.sizeHint().width()]
-    assert cut == []
+    # The dialog asks on a thread whether each backend is installed, which
+    # imports every optional SDK - each import makes loggers. Closed before
+    # that ends, the thread ran on into the next tests, and pytest's log
+    # capture, walking the logger dict meanwhile, died ("dictionary changed
+    # size during iteration": test_happy_open_terminal_here_is_on_the_first_level).
+    thread = dialog._label_job._thread
+    if thread is not None:
+        thread.join(60)
+        assert not thread.is_alive(), "the backend check did not end"
+    pump(0.05)
     dialog.close()
     dialog.deleteLater()
+    assert cut == []
 
 
 # --- Open Terminal Here on the first level ------------------------------------------------------
@@ -545,7 +568,12 @@ def _terminal_entry(menu: QMenu) -> QAction | None:
 @pytest.mark.parametrize("selection", ["notes.txt", "empty", ("notes.txt", "shop.db"), None])
 def test_happy_open_terminal_here_is_on_the_first_level(window, selection):
     """On a file, a folder, a multi-selection and empty space: near the top,
-    in the group of Open (the user: "it is an important feature")."""
+    in the group of Open (the user: "it is an important feature") - the
+    entry right after the ones ui.menu_order puts first (Open, Open With,
+    New Folder, New File, Send to Workspace: those the menu has), so at
+    most the sixth."""
+    from ui import menu_order
+
     pane = window._active_pane
     pane._table.clearSelection()
     names = (selection,) if isinstance(selection, str) else selection or ()
@@ -566,7 +594,12 @@ def test_happy_open_terminal_here_is_on_the_first_level(window, selection):
         if action.isSeparator():
             break
         first_group.append(action)
-    assert here in first_group and entries.index(here) <= 3
+    assert here in first_group
+    ahead = [a.property("axCommand") for a in entries[:entries.index(here)]]
+    assert ahead == [c for c in menu_order.TOP if c in ahead] and set(ahead) <= set(
+        menu_order.TOP), ahead
+    assert "new-folder" in ahead and "new-file" in ahead and "send-to-workspace" in ahead
+    assert entries.index(here) <= menu_order.TOP_LIMIT
     more = next(a.menu() for a in menu.actions() if a.property("axCommand") == "more-menu")
     assert _terminal_entry(more) is None  # once, on the first level
     seen = []

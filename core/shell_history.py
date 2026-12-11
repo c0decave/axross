@@ -134,6 +134,15 @@ def profile_mode(profile) -> str:
     return ""
 
 
+def stricter(*modes) -> str:
+    """The most private of *modes* (Off before Session only before Full);
+    invalid ones are left out, Full when none is valid. Another shell like
+    one that keeps no history never keeps more."""
+    order = {OFF: 0, SESSION: 1, FULL: 2}
+    valid_modes = [m for m in modes if valid(m)]
+    return min(valid_modes, key=order.__getitem__) if valid_modes else FULL
+
+
 def mode_for(profile=None, default: str | None = None, *, remote: bool = False) -> str:
     """The mode a terminal starts with: the profile's, else *default* (a
     mode given by the caller), else the stored default of its kind."""
@@ -165,12 +174,14 @@ def shell_kind(path: str | None) -> str:
 # -- the scripts -----------------------------------------------------------------------------
 #
 # Each ends in a newline and prints nothing. ``unset HISTFILE`` comes first
-# in the POSIX ones, so the commands after it are not logged.
+# in the POSIX ones, so the commands after it are not logged. ``command set``:
+# dash has no history option, and a special builtin's error would end the
+# whole line there (a remote shell's start line goes on with its ``cd``).
 
 _POSIX_OFF = (
     "unset HISTFILE; "
     "export HISTFILE=/dev/null HISTSIZE=0 HISTFILESIZE=0 LESSHISTFILE=/dev/null; "
-    "set +o history 2>/dev/null; "
+    "command set +o history 2>/dev/null; "
     "setopt HIST_IGNORE_SPACE 2>/dev/null; "
     "true\n"
 )
@@ -183,7 +194,7 @@ _POSIX_SESSION = (
     "export HISTFILE=/dev/null LESSHISTFILE=/dev/null; "
     "SAVEHIST=0; "
     f'[ "${{HISTSIZE:-0}}" -gt 0 ] 2>/dev/null || HISTSIZE={SESSION_SIZE}; '
-    "set -o history 2>/dev/null; "
+    "command set -o history 2>/dev/null; "
     "history -c 2>/dev/null; "
     "true\n"
 )

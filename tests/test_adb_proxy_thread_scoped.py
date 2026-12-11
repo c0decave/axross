@@ -66,6 +66,10 @@ class _Listener:
             self.received.set()
 
     def close(self) -> None:
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self._sock.close()
         for conn in self._held:
             conn.close()

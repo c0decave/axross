@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import logging
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -23,8 +22,8 @@ def setup_logging(debug: bool = False, verbose: bool = False) -> None:
     log_config.configure(LOG_FILE, debug=debug, verbose=verbose)
 
 
-CRASH_FILE_NAME = "crash.log"
-CRASH_FILE_MAX_BYTES = 1024 * 1024
+CRASH_FILE_NAME = "crash.log"  # (core.crash_log.FILE_NAME)
+CRASH_FILE_MAX_BYTES = 1024 * 1024  # (core.crash_log.MAX_BYTES)
 # faulthandler writes to this file's descriptor at the moment of a fatal
 # signal, so it stays open for the life of the process.
 _crash_file = None
@@ -45,33 +44,11 @@ def enable_crash_traces() -> Path | None:
     over its crash log.
     """
     global _crash_file
-    import faulthandler
-    import platform
-    import signal
-    import time
-
     from axross._version import __version__
+    from core.crash_log import open_crash_log
 
-    path = LOG_DIR / CRASH_FILE_NAME
-    try:
-        LOG_DIR.mkdir(parents=True, exist_ok=True)
-        if path.exists() and path.stat().st_size > CRASH_FILE_MAX_BYTES:
-            path.replace(path.with_name(CRASH_FILE_NAME + ".1"))
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        os.chmod(path, 0o600)
-        handle = os.fdopen(fd, "a", encoding="utf-8")
-        handle.write(
-            f"--- axross {__version__}, pid {os.getpid()}, started "
-            f"{time.strftime('%Y-%m-%d %H:%M:%S %z')}, {sys.platform} "
-            f"({platform.platform()}), Python {platform.python_version()} ---\n"
-        )
-        if hasattr(signal, "SIGUSR1"):
-            handle.write(f"(hanging? kill -USR1 {os.getpid()} writes every thread's stack here)\n")
-        handle.flush()
-        faulthandler.enable(file=handle, all_threads=True)
-        if hasattr(signal, "SIGUSR1"):
-            faulthandler.register(signal.SIGUSR1, file=handle, all_threads=True)
-    except OSError:
+    path, handle = open_crash_log(LOG_DIR, "axross", __version__)
+    if handle is None:
         return None
     if _crash_file is not None and _crash_file is not handle:
         _crash_file.close()
@@ -217,8 +194,6 @@ def _no_screen_message(app) -> str | None:
     )
 
 
-#: Set in the environment of the re-executed child of a detached start.
-DETACHED_ENV = "AXROSS_DETACHED"
 #: How long a detached start watches its child for an immediate failure
 #: before it gives the terminal back - when the startup watchdog is
 #: switched off. With it (the default) the parent waits until the child
@@ -236,115 +211,55 @@ def should_detach(
     args, environ, streams, platform: str = os.name, system: str = sys.platform
 ) -> bool:
     """Whether this start gives the terminal back by re-executing itself
-    in the background.
+    in the background (core.startup_guard.should_detach, shared with
+    axross-markdown's window).
 
     Only a GUI start from a terminal detaches: on POSIX, with stdout or
     stderr a terminal, without --foreground / --debug / --verbose. Every
     mode that prints or talks over stdio (--version and --help exit in the
     parser already; --script, the MCP server, --mcp-list-tools, the worker
-    modes) stays. Output to a pipe or file on both streams means a caller
-    reads it or waits for the exit status (a launcher, the bundle smoke,
-    systemd) - nothing to give back there, and detaching would break it.
-    Windows: the frozen GUI build is a windowed (GUI subsystem) program,
-    which the console does not wait for; a source start stays as it is.
-    On Linux and the BSDs a start without DISPLAY, WAYLAND_DISPLAY or
-    QT_QPA_PLATFORM (an SSH login without X forwarding) stays too: the
-    "no screen" message must reach the terminal, not /dev/null.
+    modes) stays, and so does the bundle smoke (AXROSS_SMOKE_GUI_MS).
     """
-    if platform != "posix":
-        return False
-    if system != "darwin" and not any(
-        environ.get(name) for name in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM")
-    ):
-        return False
-    if args.foreground or args.debug or args.verbose:
-        return False
-    if args.script or args.mcp_server or args.mcp_list_tools or args.mcp_http:
-        return False
-    if environ.get("AXROSS_MCP", "").strip().lower() in _TRUTHY:
-        return False
-    if "AXROSS_SMOKE_GUI_MS" in environ or environ.get(DETACHED_ENV):
-        return False
-    return any(_is_tty(stream) for stream in streams)
+    from core.startup_guard import should_detach as shared
 
-
-def _is_tty(stream) -> bool:
-    try:
-        return bool(stream is not None and stream.isatty())
-    except (AttributeError, ValueError, OSError):  # closed or replaced stream
-        return False
+    stay = bool(
+        args.foreground or args.debug or args.verbose
+        or args.script or args.mcp_server or args.mcp_list_tools or args.mcp_http
+        or environ.get("AXROSS_MCP", "").strip().lower() in _TRUTHY
+    )
+    return shared(stay, environ, streams, platform, system, stay_env=("AXROSS_SMOKE_GUI_MS",))
 
 
 def consume_detached_marker(environ=os.environ) -> bool:
     """True in the re-executed child of a detached start. The marker is
     removed, so a terminal or an axross started from inside this one
     detaches normally."""
-    return environ.pop(DETACHED_ENV, None) is not None
+    from core.startup_guard import consume_detached_marker as consume
 
-
-def _child_command() -> list[str]:
-    """This start's command line: the frozen binary with its arguments, or
-    the interpreter with its own options, ``-m axross`` / the script path,
-    and the arguments (``sys.orig_argv``)."""
-    if getattr(sys, "frozen", False):
-        return [sys.executable, *sys.argv[1:]]
-    return [sys.executable, *sys.orig_argv[1:]]
+    return consume(environ)
 
 
 def detach_from_terminal() -> bool:
-    """Start this command again in a new session (no controlling terminal,
-    so closing the terminal does not take it down) with stdin, stdout and
-    stderr on /dev/null. A re-exec and not a bare fork: Qt has not been
-    imported yet, but a forked copy of a process with threads is not safe
-    to continue. A frozen one-file child extracts itself again
-    (core.subprocess_env.relaunch_env): this process's folder is deleted
-    when it exits.
+    """Start this command again in the background
+    (core.startup_guard.detach_from_terminal: a new session, stdio on
+    /dev/null, a frozen one-file child extracting itself again).
 
-    The child gets a pipe (core.startup_guard): this process gives the
-    terminal back once the child reports its window shown, and prints the
-    child's startup watchdog message when the window does not come - the
-    child's own stderr goes nowhere. False when the child cannot be
-    started, or ends with an error at once - its output goes nowhere, so
-    the caller then runs in the foreground, where the error reaches the
-    terminal."""
+    This process gives the terminal back once the child reports its window
+    shown, and prints the child's startup watchdog message when the window
+    does not come - the child's own stderr goes nowhere. False when the
+    child cannot be started, or ends with an error at once - the caller
+    then runs in the foreground, where the error reaches the terminal."""
     from core import startup_guard as SG
-    from core.subprocess_env import relaunch_env
 
-    env = relaunch_env(os.environ, frozen=bool(getattr(sys, "frozen", False)))
-    env[DETACHED_ENV] = "1"
-    bound = SG.watchdog_seconds(env)
-    read_fd, write_fd = os.pipe()
-    env[SG.NOTIFY_FD_ENV] = str(write_fd)
-    try:
-        child = subprocess.Popen(
-            _child_command(),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            close_fds=True,
-            pass_fds=(write_fd,),
-            env=env,
+    bound = SG.watchdog_seconds(os.environ)
+    if bound > 0:
+        return SG.detach_from_terminal(
+            SG.child_command(), bound + SG.DETACH_GRACE_SECONDS,
+            crash_path=LOG_DIR / CRASH_FILE_NAME,
         )
-    except OSError:
-        os.close(read_fd)
-        return False
-    finally:
-        os.close(write_fd)  # the child holds its own copy
-    try:
-        if bound > 0:
-            return SG.await_detached_child(
-                child, read_fd, bound + SG.DETACH_GRACE_SECONDS, sys.stderr,
-                crash_path=LOG_DIR / CRASH_FILE_NAME,
-            )
-        return SG.await_detached_child(
-            child, read_fd, DETACH_CHECK_SECONDS, sys.stderr, crash_path=None,
-            report_timeout=False,
-        )
-    except KeyboardInterrupt:
-        return True  # the child runs on in its own session; the prompt is back
-    finally:
-        os.close(read_fd)
+    return SG.detach_from_terminal(
+        SG.child_command(), DETACH_CHECK_SECONDS, report_timeout=False,
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -756,7 +671,9 @@ def _run(args) -> int:
     dep_findings = dep_floors.log_findings(logging.getLogger("core.dep_floors"))
     crash_log = enable_crash_traces()
     if crash_log is not None:
-        log.info("Crash traces go to %s", crash_log)
+        from core.crash_log import tilde
+
+        log.info("Crash traces go to %s", tilde(crash_log))
         if args.debug:
             print(f"axross: a crash writes every thread's stack to {crash_log}", file=sys.stderr)
             if hasattr(__import__("signal"), "SIGUSR1"):
@@ -968,6 +885,14 @@ def _run(args) -> int:
         QTimer.singleShot(0, lambda: window.open_connection_manager(args.connection_manager))
 
     QTimer.singleShot(0, watchdog.window_shown)
+    # After it (faulthandler's one timer is the startup watchdog's until
+    # then): a window that stops answering for 10 s writes every thread's
+    # stack to crash.log (core.gui_watchdog).
+    from core import gui_watchdog
+
+    stall_watch: list = []
+    QTimer.singleShot(0, lambda: stall_watch.append(
+        gui_watchdog.start_for(_crash_file, app, program="axross")))
     # What the first right-click and double-click need, imported on a worker
     # meanwhile: the first menu imported it on the GUI thread (ui.import_warmup).
     from ui.import_warmup import schedule as _warm_up_imports
@@ -991,7 +916,21 @@ def _run(args) -> int:
         # in the status bar too (the log alone was read by nobody).
         if dep_findings:
             QTimer.singleShot(0, lambda: window.show_dependency_advisories(dep_findings))
+    # The system rlogin (an rsh pane's terminal) is looked for once, on a
+    # thread: New Shell ▾ reads only the answer (core.remote_shell).
+    from core import fuse_probe, remote_shell
+
+    remote_shell.rlogin_status()
+    # FUSE's library lookup runs ldconfig: on a thread, before the first
+    # right-click asks for it (core.fuse_probe).
+    fuse_probe.start()
     status = app.exec()
+    for dog in stall_watch:
+        if dog is not None:
+            dog.stop()  # (the exit's own waits are no stall)
+    # Remote shells closed with their panes say goodbye on threads of their
+    # own (a WinRM shell's Delete is a request): given a moment to send it.
+    remote_shell.close_all(timeout=2.0)
     # No worker may still be doing Qt work while Qt is taken down: the
     # import warm-up parses the Handbook into a QTextDocument, and one still
     # in setMarkdown crashed the exit (SIGSEGV after "Cleanup complete",

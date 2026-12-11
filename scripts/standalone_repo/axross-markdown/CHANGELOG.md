@@ -4,7 +4,58 @@ What changed in each release of axross-markdown. The code is axross's
 Markdown viewer (https://github.com/c0decave/axross), written out by axross's
 `scripts/export_standalone.py markdown`.
 
-## Unreleased
+## 0.17.6 - 2026-12-10
+
+Quit and Close Window in the editor, Ctrl+Q in every window; the prompt
+back at once when the window is started from a terminal; no weak
+Ed25519 key is ever trusted by the update check; the packages of Debian 13
+and Fedora 44 / 45.
+
+### The window
+
+- **Started from a terminal, the window gives the prompt back.**
+  `axross-markdown FILE.md` in a shell starts the window again in a session
+  of its own - closing the terminal no longer closes it, and nothing it or
+  Qt says lands in the shell (its messages are in its log file) - and the prompt returns
+  as soon as the window is shown, as axross's own window does. A window
+  that cannot start at all starts again in the terminal, where its error is
+  said. `--foreground` (`-F`), `--debug` and `--verbose` keep it in the
+  terminal (`--debug` and `--verbose` also put the log there); so does a
+  start whose output is read by a program, one without a display (an SSH
+  login without X forwarding) and Windows. `--term`, `--html`, `--help`,
+  `--version` and the update options never go to the background.
+
+- **Quit (Ctrl+Q) and Close Window (Ctrl+Shift+W).** The editor's File menu
+  has *Close Window* and *Quit*; Ctrl+Q quits from a viewer as well. Quit
+  asks about the editor's unsaved tabs first - Save, Discard or Cancel, as
+  closing the editor does; Cancel keeps the editor and the viewers - then
+  closes every window and ends the program. On macOS the application
+  menu's Quit in front of a viewer and Dock > Quit go the same way (not yet
+  tried on a Mac). A logout is not asked about: Wayland and systemd end the
+  program with SIGTERM and Windows ends it, as before. Before, the [x] of
+  each window was the only way out.
+- **A log and a crash.log of its own.** `~/.local/state/axross-markdown/logs/`
+  holds `axross-markdown.log` (Settings > Logging's levels and size, as
+  axross's) and `crash.log`: a line per start, every thread's stack at a
+  crash, on `kill -USR1 <pid>` and when the window has not answered for
+  10 s (once per stall, at most three per start; `AXROSS_GUI_WATCHDOG_SECONDS`,
+  0: off). A stack names modules and functions, never a file's contents;
+  no log message is longer than 64 KiB.
+
+### Updates
+
+- **No weak Ed25519 key is ever trusted.** The update check of the one-file
+  programs skips a pinned key that is a point of small order or a
+  non-canonical encoding (the fourteen weak encodings, and any key whose y
+  is not below p) - with such a key anyone can make a signature that
+  verifies - and the Ed25519 code refuses one before it checks anything;
+  `scripts/sign_release.py` refuses to sign while the updater pins one. The
+  pinned release key is a real key, so no release could have been forged.
+- **The tests' helpers come along.** `tests/test_markdown_editor_bugs29.py`
+  now waits for the editor's work in the background through
+  `tests/bg_wait.py`, which the export did not write: the export now follows
+  each test's imports of `tests/`, so every helper a test needs is in the
+  repository.
 
 ### Linux distributions
 
@@ -21,7 +72,7 @@ Markdown viewer (https://github.com/c0decave/axross), written out by axross's
   program). Check for Updates still asks, and says the package manager is the
   way to update.
 
-## 0.17.5 - 2026-11-24
+## 0.17.5 - 2026-11-25
 
 What the twenty-eighth review found: the place read lost at a zoom out, the
 window held by its own work on texts the freeze sweep did not hold, content

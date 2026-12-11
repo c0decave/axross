@@ -497,6 +497,9 @@ def append_event(event: JournalEvent, *, journal_path: Path | None = None) -> No
         with _LOCK:
             _FILE.write(path, data)
     level = logging.WARNING if event.status in {"error", "cancelled"} else logging.DEBUG
+    if event.operation in ("transfer", "move"):
+        # (a failed transfer has its one ERROR line from the transfer manager)
+        level = logging.DEBUG
     if log.isEnabledFor(level):
         log_event(
             log,

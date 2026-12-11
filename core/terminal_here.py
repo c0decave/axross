@@ -2,10 +2,13 @@
 
 Two ways to get a terminal in the folder a pane shows:
 
-* **Embedded** - the terminal dock (``ui.terminal_widget.TerminalDock``)
-  opens a local shell in a local folder, or a shell on the pane's own SSH
-  transport (SFTP / SCP sessions) followed by a ``cd`` line built by
-  :func:`remote_cd_command`. Every other protocol has no shell.
+* **Embedded** - a terminal pane or the terminal dock
+  (``ui.terminal_widget.TerminalDock``) opens a local shell in a local
+  folder, a shell on the pane's own SSH transport (SFTP / SCP sessions)
+  followed by a ``cd`` line built by :func:`remote_cd_command`, or a shell
+  over Telnet (also Cisco IOS), rlogin (an rsh pane), ADB or WinRM
+  (a line-mode PowerShell): core.remote_shell. WMI runs no commands, and
+  every other protocol has no shell (:func:`no_shell_reason`).
 * **External** - :func:`launch_external_terminal` starts the user's
   terminal emulator in a local folder: ``$TERMINAL`` first, then the
   common emulators in :data:`KNOWN_TERMINALS`. Argument list, no shell,
@@ -47,6 +50,12 @@ KNOWN_TERMINALS: tuple[str, ...] = (
 LOCAL = "local"
 SSH = "ssh"
 NONE = ""
+#: The other remote shells (core.remote_shell.KINDS).
+TELNET = "telnet"
+RLOGIN = "rlogin"
+ADB = "adb"
+WINRM = "winrm"
+REMOTE_KINDS: tuple[str, ...] = (TELNET, RLOGIN, ADB, WINRM)
 
 
 class TerminalLaunchError(OSError):
@@ -73,14 +82,35 @@ def ssh_transport(backend):
         return None
 
 
-#: Connection profiles whose session carries an SSH transport a shell can
-#: be opened on (the terminal pane and terminal bookmarks use it).
-SHELL_PROTOCOLS: tuple[str, ...] = ("sftp", "scp")
+#: Connection profiles whose session gives a shell (the terminal pane, a
+#: restored layout and terminal bookmarks use it): SSH's, and those of
+#: core.remote_shell - rsh only where the system rlogin program is.
+SHELL_PROTOCOLS: tuple[str, ...] = ("sftp", "scp", "telnet", "cisco-telnet", "adb", "winrm",
+                                    "rsh")
+#: The SSH ones: a shell on the session's transport.
+SSH_SHELL_PROTOCOLS: tuple[str, ...] = ("sftp", "scp")
 
 
 def profile_has_shell(profile) -> bool:
     """Whether a saved connection *profile* can open a terminal."""
-    return getattr(profile, "protocol", "") in SHELL_PROTOCOLS
+    protocol = getattr(profile, "protocol", "")
+    if protocol == "rsh":
+        from core.remote_shell import rlogin_program
+
+        return rlogin_program() is not None
+    return protocol in SHELL_PROTOCOLS
+
+
+def shell_transport(backend):
+    """What a terminal opens its shells on for *backend*: its live SSH
+    transport, or the live core.remote_shell.ShellOpener of a Telnet,
+    rsh (rlogin), ADB or WinRM session; None for none."""
+    transport = ssh_transport(backend)
+    if transport is not None:
+        return transport
+    from core.remote_shell import live_opener
+
+    return live_opener(backend)
 
 
 def ssh_session_like(backend) -> bool:
@@ -99,25 +129,325 @@ def ssh_session_like(backend) -> bool:
 
 
 def shell_kind(backend) -> str:
-    """:data:`LOCAL`, :data:`SSH` or :data:`NONE` for a pane's backend."""
+    """:data:`LOCAL`, :data:`SSH`, one of :data:`REMOTE_KINDS` or
+    :data:`NONE` for a pane's backend. Attributes only: no network."""
     from core.local_fs import LocalFS
 
     if isinstance(backend, LocalFS):
         return LOCAL
     if ssh_transport(backend) is not None:
         return SSH
-    return NONE
+    from core.remote_shell import live_opener
+
+    opener = live_opener(backend)
+    return opener.kind if opener is not None else NONE
 
 
-def no_shell_reason(backend) -> str:
+def _protocol_of(backend) -> str:
+    return _CLASS_PROTOCOLS.get(type(backend).__name__, "")
+
+
+def no_shell_reason(backend, protocol: str = "") -> str:
     """Why *backend*'s pane has no shell (a disabled *Open Terminal Here*
-    entry's tooltip, a message, the status bar) - in the user's language."""
+    entry's tooltip, a message, the status bar) - in the user's language,
+    by protocol (*protocol*: the pane's profile's, else the backend's),
+    never a class name."""
+    from core import remote_shell as RS
     from core.i18n import tr
 
     if ssh_session_like(backend):  # (it has a shell, so its link is down)
         return tr("The SSH connection of this pane is not active; reconnect first.")
-    return tr("{kind} has no shell: a terminal opens in local folders and on SSH connections "
-              "(SFTP / SCP) only.").format(kind=type(backend).__name__)
+    like = RS.shell_like(backend)
+    if like == RS.RLOGIN and not getattr(backend, "_closed", False):
+        status, _program = RS.rlogin_status()
+        if status == RS.RLOGIN_PENDING:
+            return tr("rlogin: axross is still looking for the system rlogin program; "
+                      "open the menu again in a moment.")
+        if status == RS.RLOGIN_SSH:
+            return tr("rsh runs single commands only; its terminal is rlogin, and the rlogin "
+                      "of this system is OpenSSH's (an alternative for rlogin), not rlogin. "
+                      "Install rsh-client for the real one.")
+        if status == RS.RLOGIN_MISSING:
+            return tr("rsh runs single commands only; its terminal is rlogin, and the system "
+                      "rlogin program is not installed (Debian: rsh-client). It must be the "
+                      "system's: rlogin connects from a privileged port.")
+    protocol = protocol or _protocol_of(backend)
+    if like:
+        return tr("The {protocol} connection of this pane is closed; reconnect first.").format(
+            protocol=protocol_display_name(protocol or like))
+    if protocol == "wmi":
+        return tr("WMI reads file information only: it runs no commands, so it has no "
+                  "shell. A WinRM connection to the host gives a PowerShell.")
+    return tr("{protocol} has no shell: a terminal opens in local folders and on SSH "
+              "(SFTP / SCP), Telnet, rlogin (rsh), ADB and WinRM connections.").format(
+                  protocol=protocol_display_name(protocol) if protocol else tr("This connection"))
+
+
+# ---------------------------------------------------------------------------
+# New Shell ▾: the hosts open anywhere in this axross
+# ---------------------------------------------------------------------------
+
+#: The SSH protocols: one host + user + port, one family (an SFTP and an
+#: SCP pane on one account are one entry when no profile tells them apart).
+_SSH_FAMILY = frozenset({"sftp", "scp", "ssh"})
+#: Backend classes whose protocol a pane without a saved profile has.
+_CLASS_PROTOCOLS = {"SSHSession": "sftp", "SCPSession": "scp", "TelnetSession": "telnet",
+                    "CiscoTelnetSession": "cisco-telnet", "RshSession": "rsh",
+                    "AdbSession": "adb", "WinRMSession": "winrm", "WMISession": "wmi"}
+
+
+def describe_backend(backend, profile=None) -> tuple[str, str, str, int] | None:
+    """(protocol, user, host, port) of a pane's *backend* - from its saved
+    *profile* when there is one, else from what the backend says about
+    itself - or None for a backend that is no host (a local folder, a RAM
+    disk, an archive). Attributes only: nothing here goes on the network."""
+    source = profile if profile is not None else getattr(backend, "_profile", None)
+    host = getattr(source, "host", "") if source is not None else ""
+    if host:
+        protocol = getattr(source, "protocol", "") or ""
+        user = getattr(source, "username", "") or ""
+        port = getattr(source, "port", 0)
+    else:
+        host = getattr(backend, "host", None) or getattr(backend, "_host", None) or ""
+        protocol = ""
+        user = getattr(backend, "username", None) or getattr(backend, "_username", None) or ""
+        port = getattr(backend, "port", None) or getattr(backend, "_port", None) or 0
+    if (not isinstance(host, str) or not host) and _protocol_of(backend) == "adb":
+        # A phone on USB has no host: its serial names it.
+        host = getattr(backend, "_usb_serial", "") or "USB"
+        protocol = protocol or "adb"
+    if not isinstance(host, str) or not host:
+        return None
+    if not protocol:
+        protocol = _CLASS_PROTOCOLS.get(type(backend).__name__, type(backend).__name__.lower())
+    try:
+        port = int(port or 0)
+    except (TypeError, ValueError):
+        port = 0
+    return protocol, str(user), host, port
+
+
+def host_target(protocol: str, user: str, host: str, port: int) -> str:
+    """``user@host``, with ``:port`` when it is not the protocol's own."""
+    from core.profiles import default_port
+
+    text = f"{user}@{host}" if user else host
+    if ":" in host and not host.startswith("["):
+        text = f"{user}@[{host}]" if user else f"[{host}]"  # (an IPv6 address)
+    default = 22 if protocol in _SSH_FAMILY else default_port(protocol)
+    if port and port != default:
+        text = f"{text}:{port}"
+    return text
+
+
+def protocol_display_name(protocol: str) -> str:
+    """*protocol* as people write it (the backend registry's name: SFTP,
+    WebDAV, Telnet ...); the protocol id itself when the registry has none."""
+    try:
+        from core.backend_registry import get as get_backend
+
+        info = get_backend(protocol)
+    except Exception:  # noqa: BLE001 - a name is all this is for
+        info = None
+    name = getattr(info, "display_name", "") or ""
+    return name if isinstance(name, str) and name else protocol
+
+
+def host_no_shell_reason(backend, protocol: str) -> str:
+    """Why an open connection gives no shell in New Shell ▾, by protocol:
+    a session of a protocol with a shell whose link is down (or rsh
+    without the rlogin program) says so (:func:`no_shell_reason`), WMI
+    that it runs no commands, every other protocol that it has no
+    terminal in axross - never a class name."""
+    from core.i18n import tr
+    from core.remote_shell import shell_like
+
+    if ssh_session_like(backend) or shell_like(backend) or protocol == "wmi":
+        return no_shell_reason(backend, protocol)
+    return tr("{protocol}: axross has no terminal for this protocol. A shell opens locally "
+              "and on SSH (SFTP / SCP), Telnet, rlogin (rsh), ADB and WinRM "
+              "connections.").format(protocol=protocol_display_name(protocol))
+
+
+def _weak_or_strong(obj):
+    import weakref
+
+    if obj is None:
+        return None
+    try:
+        return weakref.ref(obj)
+    except TypeError:  # (no weak reference possible: held as it is)
+        return lambda: obj
+
+
+class ShellSource:
+    """One place a host is open - a file pane, a terminal pane: what the
+    menu says about it, and *ref*, what the caller opens the shell from
+    (opaque here). *transport*: its live SSH transport, None when it has
+    no shell (*reason* says why) - held weakly: a menu kept until it is
+    opened again keeps no closed connection alive."""
+
+    __slots__ = ("ref", "protocol", "user", "host", "port", "profile_name", "_transport",
+                 "reason", "place", "target_text", "order")
+
+    def __init__(self, ref, *, protocol: str, user: str, host: str, port: int = 0,
+                 profile_name: str = "", transport=None, reason: str = "", place: str = "",
+                 target_text: str = "", order: int = 0) -> None:
+        self.ref = ref
+        self.protocol = protocol
+        self.user = user
+        self.host = host
+        self.port = port
+        self.profile_name = profile_name
+        self._transport = _weak_or_strong(transport)
+        self.reason = "" if transport is not None else (reason or "-")
+        self.place = place
+        #: A shown target of its own (a terminal without a profile: its label).
+        self.target_text = target_text
+        #: When the place was opened, relative to the others (the caller's
+        #: count): numbers entries that read alike the same way every time.
+        self.order = order
+
+    @property
+    def transport(self):
+        """The SSH transport this place had when the menu was built (None:
+        none, or it is gone since)."""
+        return self._transport() if self._transport is not None else None
+
+    @property
+    def has_shell(self) -> bool:
+        return self._transport is not None
+
+    def place_key(self) -> tuple:
+        """The machine as the menu names it: ``user@host:port``, or the label."""
+        if self.target_text:
+            return ("label", self.target_text)
+        return (self.user, self.host.lower(), self.port)
+
+    def key(self) -> tuple:
+        """One key per profile, else per protocol family + user + host +
+        port: what ties a place *without* a shell to an entry. Places with
+        a shell are grouped by their transport alone (group_shell_hosts)."""
+        if self.profile_name:
+            return ("profile", self.profile_name)
+        family = "ssh" if self.protocol in _SSH_FAMILY else self.protocol
+        if self.target_text:
+            return (family, "label", self.target_text)
+        return (family, self.user, self.host.lower(), self.port)
+
+
+class ShellHost:
+    """An entry of New Shell ▾: one SSH transport (the places that share
+    it, :attr:`lead` first), or one host without a shell."""
+
+    def __init__(self, first: ShellSource) -> None:
+        self.sources: list[ShellSource] = [first]
+        #: The places shown in its label (those without a shell tied to a
+        #: live entry by their key are shown, never opened from).
+        self.disambiguate = ""
+
+    @property
+    def lead(self) -> ShellSource:
+        return self.sources[0]
+
+    @property
+    def has_shell(self) -> bool:
+        return self.lead.has_shell
+
+    @property
+    def protocol(self) -> str:
+        return self.lead.protocol
+
+    @property
+    def reason(self) -> str:
+        return "" if self.has_shell else self.lead.reason
+
+    @property
+    def places(self) -> list[str]:
+        return [s.place for s in self.sources if s.place]
+
+    def openers(self) -> list[ShellSource]:
+        """The places a shell may open from: those on the lead's own
+        transport, never another one (that would be another machine, or
+        another connection to it, than the entry named)."""
+        transport = self.lead.transport
+        if transport is None:
+            return []
+        return [s for s in self.sources if s.transport is transport]
+
+    def target(self) -> str:
+        lead = self.lead
+        if lead.target_text:
+            text = lead.target_text
+        else:
+            text = host_target(lead.protocol, lead.user, lead.host, lead.port)
+        if self.disambiguate:
+            text = f"{text} [{self.disambiguate}]"
+        return text
+
+    def label(self) -> str:
+        """``sftp · alice@nas · file pane /srv``, ``+1`` for each further place."""
+        from core.i18n import tr
+
+        places = self.places
+        where = places[0] if places else ""
+        if len(places) > 1:
+            where = tr("{place} (+{count} more)").format(place=where, count=len(places) - 1)
+        return " \u00b7 ".join(p for p in (self.protocol, self.target(), where) if p)
+
+
+def group_shell_hosts(sources) -> list[ShellHost]:
+    """The entries of New Shell ▾ from every place a host is open, those
+    with a shell first, each group in the order found (the caller lists
+    the workspace on screen first).
+
+    A place with a shell belongs to the entry of its SSH transport - by
+    identity, nothing else: one profile repointed to another server, or
+    two profile-less shells to one ``root@192.168.1.1`` behind two jump
+    hosts, are two transports and two entries, never one whose click
+    could land on the other machine. A place without a shell (a pane
+    whose link is down, a Telnet or FTP pane) joins an entry only with
+    the same key (:meth:`ShellSource.key`) *and* the same ``user@host:port``
+    as its lead - shown there, never opened from - else it is listed on
+    its own, with its own reason. Entries that would read alike carry
+    their profile name, else a number in the order of :attr:`ShellSource.order`
+    (when the places were opened: the same whichever workspace is shown)."""
+    sources = list(sources)
+    hosts: list[ShellHost] = []
+    by_transport: dict[int, ShellHost] = {}
+    by_key: dict[tuple, ShellHost] = {}
+    for source in (s for s in sources if s.has_shell):
+        transport = source.transport
+        host = by_transport.get(id(transport)) if transport is not None else None
+        if host is None:
+            host = ShellHost(source)
+            hosts.append(host)
+            if transport is not None:
+                by_transport[id(transport)] = host
+            by_key.setdefault((source.key(), source.place_key()), host)
+        else:
+            host.sources.append(source)
+    for source in (s for s in sources if not s.has_shell):
+        joined = (source.key(), source.place_key())
+        host = by_key.get(joined)
+        if host is None:
+            host = ShellHost(source)
+            hosts.append(host)
+            by_key[joined] = host
+        else:
+            host.sources.append(source)
+    alike: dict[str, list[ShellHost]] = {}
+    for host in hosts:
+        alike.setdefault(f"{host.protocol} {host.target()}", []).append(host)
+    for group in alike.values():
+        if len(group) < 2:
+            continue
+        names = [h.lead.profile_name for h in group]
+        unique = all(names) and len(set(names)) == len(names)
+        ordered = sorted(group, key=lambda h: min(s.order for s in h.sources))
+        for number, host in enumerate(ordered, 1):
+            host.disambiguate = host.lead.profile_name if unique else str(number)
+    return [h for h in hosts if h.has_shell] + [h for h in hosts if not h.has_shell]
 
 
 # ---------------------------------------------------------------------------
@@ -359,6 +689,7 @@ def launch_external_terminal(
 
 
 __all__ = [
+    "ADB",
     "FOLDER_PROBE_S",
     "KNOWN_TERMINALS",
     "LOCAL",
@@ -367,8 +698,20 @@ __all__ = [
     "OPEN_IN_PANE",
     "OPEN_IN_PANEL",
     "OPEN_IN_SETTING",
+    "REMOTE_KINDS",
+    "RLOGIN",
     "SSH",
+    "SSH_SHELL_PROTOCOLS",
+    "TELNET",
+    "WINRM",
+    "ShellHost",
+    "ShellSource",
     "TerminalLaunchError",
+    "describe_backend",
+    "group_shell_hosts",
+    "host_no_shell_reason",
+    "protocol_display_name",
+    "host_target",
     "find_terminal",
     "launch_external_terminal",
     "local_folder_state",
@@ -378,6 +721,7 @@ __all__ = [
     "windows_server",
     "set_open_in",
     "shell_kind",
+    "shell_transport",
     "ssh_session_like",
     "ssh_transport",
     "terminal_command",

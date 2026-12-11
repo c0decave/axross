@@ -401,6 +401,10 @@ class DeafAudioServer:
             self.sock.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.sock.close()
         for conn in self.kept:
             conn.close()

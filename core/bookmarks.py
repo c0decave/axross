@@ -185,6 +185,13 @@ class Bookmark:
     port: int = 22
     username: str = ""
     key_file: str = ""
+    #: A terminal bookmark's shell history mode (core.shell_history: off,
+    #: session, full; "" = the usual default). A profile's own mode wins.
+    history: str = ""
+    #: A terminal bookmark's font, size and colour scheme
+    #: (``{"font", "size", "theme"}``, ui.terminal_display; ``{}`` = the
+    #: default display of new shells).
+    display: dict = field(default_factory=dict)
     #: Stored fields this version does not know, kept for the next save.
     extra: dict = field(default_factory=dict, repr=False)
 
@@ -244,6 +251,36 @@ def new_smart_folder(name: str, search: dict, icon_name: str = "find-index") -> 
 
 #: The fields only a host terminal bookmark writes (see :func:`bookmark_dict`).
 HOST_FIELDS: tuple[str, ...] = ("host", "port", "username", "key_file")
+#: A terminal bookmark's shell fields: written only when set, so the files
+#: of other bookmarks keep their shape (an older axross keeps them as fields
+#: it does not know).
+SHELL_FIELDS: tuple[str, ...] = ("history", "display")
+#: The history modes a bookmark may keep (core.shell_history.MODES).
+SHELL_HISTORY_MODES = ("off", "session", "full")
+_DISPLAY_FONT_CHARS = 128
+_DISPLAY_SIZES = range(6, 29)
+_DISPLAY_THEME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
+
+
+def clean_display(value) -> dict:
+    """A terminal bookmark's stored display, only what is usable: a font
+    family (one line, at most 128 characters), a size 6-28 pt, a scheme
+    name; anything else is left out (ui.terminal_display checks the scheme
+    exists)."""
+    if not isinstance(value, dict):
+        return {}
+    out: dict = {}
+    font = value.get("font")
+    if (isinstance(font, str) and font.strip() and len(font) <= _DISPLAY_FONT_CHARS
+            and not any(ord(c) < 32 or ord(c) == 0x7F for c in font)):
+        out["font"] = font.strip()
+    size = value.get("size")
+    if type(size) is int and size in _DISPLAY_SIZES:
+        out["size"] = size
+    theme = value.get("theme")
+    if isinstance(theme, str) and _DISPLAY_THEME.fullmatch(theme):
+        out["theme"] = theme
+    return out
 DEFAULT_SSH_PORT = 22
 #: Marks the connection profile :func:`host_bookmark_profile` builds: it is
 #: no saved profile and must never be stored or looked up by name.
@@ -345,6 +382,14 @@ def bookmark_dict(bookmark: Bookmark) -> dict:
     if not bookmark.is_host_terminal:
         for name in HOST_FIELDS:
             data.pop(name, None)
+    for name in SHELL_FIELDS:
+        if not bookmark.is_terminal or not data.get(name):
+            data.pop(name, None)
+    # A newer version's display, as it was, while what this one uses of it
+    # is unchanged (an edit here writes the edit).
+    raw = extra.get("display")
+    if bookmark.is_terminal and raw is not None and clean_display(raw) == bookmark.display:
+        data["display"] = raw
     for name, value in extra.items():
         data.setdefault(name, value)
     return data
@@ -447,12 +492,126 @@ def _normalise_kind(bookmark: Bookmark, keep_foreign: bool = False) -> None:
         if not isinstance(getattr(bookmark, name), str):
             setattr(bookmark, name, "")
     bookmark.port = _sanitize_port(bookmark.port)
+    if bookmark.kind == KIND_TERMINAL:
+        if bookmark.history not in SHELL_HISTORY_MODES:
+            bookmark.history = ""
+        bookmark.display = clean_display(bookmark.display)
+    else:
+        bookmark.history, bookmark.display = "", {}
     if bookmark.is_host_terminal:
         # Never empty: see the Bookmark doc (an older version's local shell).
         bookmark.backend_name = host_address(bookmark.host, bookmark.port, bookmark.username)
         bookmark.profile_name = bookmark.backend_name
     elif bookmark.kind == KIND_TERMINAL and not bookmark.profile_name:
         bookmark.profile_name = LOCAL_SHELL
+
+
+#: The sections the bookmarks are shown in (sidebar, Bookmarks menu): the
+#: folders (and Smart Folders), then **Shells** - the terminal bookmarks.
+SECTION_FOLDERS = "folders"
+SECTION_SHELLS = "shells"
+
+
+def in_section(node, section: str) -> bool:
+    """Whether *node* is shown in *section*. A bookmark by its kind; a group
+    in Shells when it holds a terminal bookmark, among the folders when it
+    holds another bookmark or none at all (an empty group the user made).
+    The store keeps one tree: the sections are how it is shown, so a file
+    of any older version shows as it is, its shells under Shells."""
+    if isinstance(node, Bookmark):
+        return node.is_terminal == (section == SECTION_SHELLS)
+    marks: list = []
+
+    def walk(group) -> None:
+        for child in group.children:
+            if isinstance(child, BookmarkGroup):
+                walk(child)
+            else:
+                marks.append(child)
+
+    walk(node)
+    if section == SECTION_SHELLS:
+        return any(m.is_terminal for m in marks)
+    return not marks or any(not m.is_terminal for m in marks)
+
+
+def section_nodes(nodes: list, section: str) -> list:
+    """The nodes of *nodes* shown in *section* (their children are
+    filtered the same way as they are shown)."""
+    return [n for n in nodes if in_section(n, section)]
+
+
+def bookmark_profile_name(bookmark: Bookmark) -> str | None:
+    """The saved connection profile a click on *bookmark* connects through,
+    or ``None`` - the resolution of the window (_navigate_bookmark,
+    _open_terminal_bookmark): a folder bookmark on a remote backend and a
+    terminal bookmark name their profile by ``profile_name``. None for a
+    Smart Folder, a local folder (backend ``Local``), a local shell
+    (:data:`LOCAL_SHELL`) and a terminal bookmark on a bare host (its
+    ``profile_name`` is its address, never looked up)."""
+    if bookmark.is_smart_folder or not bookmark.profile_name:
+        return None
+    if bookmark.is_terminal:
+        if bookmark.is_host_terminal or bookmark.profile_name == LOCAL_SHELL:
+            return None
+        return bookmark.profile_name
+    if bookmark.backend_name == "Local":
+        return None
+    return bookmark.profile_name
+
+
+@dataclass(frozen=True)
+class ProfileMarks:
+    """The bookmarks of one connection profile: the folder bookmarks' and
+    the shell (terminal) bookmarks' paths, in tree order."""
+
+    folders: tuple[str, ...] = ()
+    shells: tuple[str, ...] = ()
+
+    def __bool__(self) -> bool:
+        return bool(self.folders or self.shells)
+
+
+def bookmarks_by_profile(bookmarks) -> dict[str, ProfileMarks]:
+    """Profile name -> :class:`ProfileMarks` for every profile at least one
+    of *bookmarks* connects through (:func:`bookmark_profile_name`): the
+    identity a click resolves, never the bookmark's label. A shell
+    bookmark without a folder opens in the home folder: ``~``."""
+    folders: dict[str, list[str]] = {}
+    shells: dict[str, list[str]] = {}
+    for bookmark in bookmarks:
+        name = bookmark_profile_name(bookmark)
+        if name is None:
+            continue
+        if bookmark.is_terminal:
+            shells.setdefault(name, []).append(bookmark.path or "~")
+        else:
+            folders.setdefault(name, []).append(bookmark.path)
+    return {
+        name: ProfileMarks(tuple(folders.get(name, ())), tuple(shells.get(name, ())))
+        for name in folders.keys() | shells.keys()
+    }
+
+
+def _keep_raw(bookmark, name: str, value, lost: list) -> None:
+    """A shell field *value* this version cannot use as it is (a newer
+    version's history mode, display keys it does not know): kept in
+    ``extra`` - within the limits of any field it does not know - so the
+    next save writes it back (bookmark_dict)."""
+    usable = (value in SHELL_HISTORY_MODES) if name == "history" else (
+        clean_display(value) == value)
+    if usable:
+        return
+    if isinstance(value, (dict, list)) and _nesting(value, MAX_EXTRA_DEPTH) > MAX_EXTRA_DEPTH:
+        lost.append(f"field {name!r} nested too deeply")
+        return
+    try:
+        if len(json.dumps(value)) > MAX_EXTRA_JSON_BYTES:
+            lost.append(f"field {name!r} too large")
+            return
+    except (TypeError, ValueError, RecursionError):
+        return
+    bookmark.extra[name] = value
 
 
 def _index_by_identity(nodes: list, node: object) -> int:
@@ -900,7 +1059,8 @@ class BookmarkManager:
             if kind not in KINDS and not (isinstance(kind, str) and _FOREIGN_KIND.fullmatch(kind)):
                 lost.append(f"the kind of bookmark {item['name']!r}")
                 kind = KIND_FOLDER
-            known = _MARK_KEYS | set(HOST_FIELDS) if kind == KIND_TERMINAL else _MARK_KEYS
+            known = (_MARK_KEYS | set(HOST_FIELDS) | set(SHELL_FIELDS)
+                     if kind == KIND_TERMINAL else _MARK_KEYS)
             bookmark = Bookmark(
                 name=item["name"],
                 path=item["path"],
@@ -920,6 +1080,14 @@ class BookmarkManager:
                 bookmark.port = item.get("port", DEFAULT_SSH_PORT)
                 bookmark.username = item.get("username", "")
                 bookmark.key_file = item.get("key_file", "")
+                # (checked by _normalise_kind: one this version cannot use is
+                # not used - and kept as it was, a newer version's mode or
+                # display keys come back with the next save: _keep_raw)
+                bookmark.history = item.get("history", "")
+                bookmark.display = item.get("display", {})
+                for name in SHELL_FIELDS:
+                    if name in item:
+                        _keep_raw(bookmark, name, item[name], lost)
             _normalise_kind(bookmark, keep_foreign=True)
             nodes.append(bookmark)
         return nodes
@@ -1322,20 +1490,32 @@ class BookmarkManager:
         self.save()
         return True
 
-    def move_by(self, node: Node, delta: int) -> bool:
-        """Shift *node* by *delta* places inside its parent (clamped).
-        Returns whether anything moved."""
+    def move_by(self, node: Node, delta: int, section: str | None = None) -> bool:
+        """Shift *node* by *delta* places inside its parent (clamped) - with
+        *section* among the siblings shown in that section only (Shells:
+        past the next shell, not past a folder hidden there). Returns
+        whether anything moved."""
         parent = self.parent_of(node)
         siblings = self._siblings(parent)
         pos = _index_by_identity(siblings, node)
-        target = max(0, min(pos + delta, len(siblings) - 1))
-        if target == pos:
+        shown = [i for i, s in enumerate(siblings)
+                 if section is None or s is node or in_section(s, section)]
+        at = shown.index(pos)
+        goal = max(0, min(at + delta, len(shown) - 1))
+        if goal == at:
             return False
-        siblings.insert(target, siblings.pop(pos))
+        target = shown[goal]
+        moving = siblings.pop(pos)
+        if target > pos:
+            target -= 1  # (the list closed up)
+            siblings.insert(target + 1, moving)  # after the one passed
+        else:
+            siblings.insert(target, moving)  # before the one passed
         self.save()
         return True
 
-    def move_to_top(self, node: Node) -> bool:
+    def move_to_top(self, node: Node, section: str | None = None) -> bool:
         parent = self.parent_of(node)
         siblings = self._siblings(parent)
-        return self.move_by(node, -_index_by_identity(siblings, node))
+        shown = [s for s in siblings if section is None or s is node or in_section(s, section)]
+        return self.move_by(node, -_index_by_identity(shown, node), section)

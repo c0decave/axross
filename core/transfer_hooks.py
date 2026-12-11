@@ -46,6 +46,19 @@ from collections.abc import Callable, Iterator
 CANCELLED = "Transfer cancelled"
 
 
+class ChannelsExhausted(OSError):
+    """A server allows no more channels (core.ssh_client.ChannelRefused,
+    OpenSSH's MaxSessions) - here so that callers recognise it without
+    importing the backend's module."""
+
+
+class RequeueJob(OSError):
+    """A backend could not start the job now and nothing is wrong with it
+    (core.ssh_client.ChannelWaitRequeue: no channel came free): the
+    transfer worker gives it back to the queue. Here, not in the backend's
+    module, so the worker catches it without importing one."""
+
+
 class UploadCancelled(InterruptedError):
     """``close()`` of a writer was cancelled before anything was
     committed: the destination is untouched."""
@@ -116,6 +129,48 @@ class TransferHooks:
         self.downloaded = True
         if self._progress is not None:
             self._progress("download", done, total)
+
+
+_WORKER = threading.local()
+
+
+def mark_worker_thread() -> None:
+    """The calling thread is a transfer worker (core.transfer_worker): a
+    backend may make it wait for a resource the server has run out of for
+    now (an SFTP channel over OpenSSH's MaxSessions) - never the GUI thread
+    or a caller that expects an answer at once."""
+    _WORKER.on = True
+
+
+def set_job_wait_state(state: dict | None) -> None:
+    """The running job's own record of how long it has waited for a
+    resource (core.ssh_client: since when it waits for an SFTP channel) -
+    kept on the job, so it lasts while the job goes back to the queue and
+    starts afresh for a new job; None between jobs."""
+    _WORKER.wait_state = state
+
+
+def job_wait_state() -> dict | None:
+    """The record :func:`set_job_wait_state` set on this thread, or None."""
+    return getattr(_WORKER, "wait_state", None)
+
+
+@contextlib.contextmanager
+def may_wait() -> Iterator[None]:
+    """This thread may wait for a resource the server ran out of, as a
+    transfer worker does (bounded: core.ssh_client's channel wait) - a copy's
+    folder walk asking whether a path on a full server is a folder."""
+    was = getattr(_WORKER, "on", False)
+    _WORKER.on = True
+    try:
+        yield
+    finally:
+        _WORKER.on = was
+
+
+def on_worker_thread() -> bool:
+    """Whether :func:`mark_worker_thread` was called on this thread."""
+    return getattr(_WORKER, "on", False)
 
 
 _CURRENT: contextvars.ContextVar[TransferHooks | None] = contextvars.ContextVar(

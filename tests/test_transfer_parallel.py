@@ -1,7 +1,7 @@
 """Several transfer jobs at once (docs/plans/future-design-decisions.md, entry 3).
 
 The transfer manager ran every job on one worker, one after the other. The
-"Parallel transfers" setting (default 1, 1..8) lets up to N jobs run side by
+"Parallel transfers" setting (now a cap, default 4, 1..8) lets up to N jobs run side by
 side, started in queue order; a session that is not proven safe for two
 threads carries one job at a time, and two jobs never write one path at once.
 These tests drive core.transfer_pool's scheduler alone, the manager with real
@@ -198,10 +198,11 @@ class _SafeSession:
 # ---------------------------------------------------------------------------
 
 
-def test_happy_the_setting_defaults_to_one_job_at_a_time() -> None:
-    assert TP.DEFAULT_PARALLEL == 1
+def test_happy_the_setting_defaults_to_a_global_cap_of_four() -> None:
+    # Was 1: every job, on whatever connections, waited for one slot.
+    assert TP.DEFAULT_PARALLEL == 4
     assert TP.MAX_PARALLEL == 8
-    assert TP.parallel_transfers() == 1
+    assert TP.parallel_transfers() == 4
 
 
 def test_happy_the_setting_is_stored_and_read_back() -> None:
@@ -216,13 +217,13 @@ def test_happy_the_setting_is_stored_and_read_back() -> None:
 def test_sad_the_setting_refuses_values_outside_one_to_eight(bad) -> None:
     with pytest.raises(ValueError):
         TP.set_parallel_transfers(bad)
-    assert TP.parallel_transfers() == 1
+    assert TP.parallel_transfers() == TP.DEFAULT_PARALLEL
 
 
 @pytest.mark.parametrize("bad", [0, 9, True, "4", [4], {"n": 4}])
 def test_edge_a_hand_edited_bad_value_reads_as_the_default(bad) -> None:
     OL.write_setting(TP.PARALLEL_SETTING, bad)
-    assert TP.parallel_transfers() == 1
+    assert TP.parallel_transfers() == TP.DEFAULT_PARALLEL
 
 
 # ---------------------------------------------------------------------------
@@ -402,10 +403,11 @@ def test_edge_a_relay_between_two_unsafe_sessions_holds_both() -> None:
 
 def test_edge_two_jobs_never_write_one_destination_at_once() -> None:
     sched = TP.JobScheduler(4)
-    safe = _SafeSession()
+    safe, elsewhere = _SafeSession(), _SafeSession()
     first = job(safe, safe, "/a/x.txt", "/dest/X.txt")
     same = job(safe, safe, "/b/x.txt", "/dest/x.txt")  # one file on a case-insensitive end
-    other = job(safe, safe, "/c/y.txt", "/dest/y.txt")
+    # Of another pair: the same pair keeps its order (same waits, so would it).
+    other = job(elsewhere, safe, "/c/y.txt", "/dest/y.txt")
     for j in (first, same, other):
         sched.put(j)
     assert sched.take(0, _never)[0] is first
@@ -417,10 +419,10 @@ def test_edge_two_jobs_never_write_one_destination_at_once() -> None:
 
 def test_edge_nothing_reads_a_path_another_job_writes() -> None:
     sched = TP.JobScheduler(4)
-    safe = _SafeSession()
+    safe, other = _SafeSession(), _SafeSession()
     writer = job(safe, safe, "/src/a", "/mid/a")
-    reader = job(safe, safe, "/mid/a", "/out/a")
-    copy_same_source = job(safe, safe, "/src/a", "/out2/a")  # reading together is fine
+    reader = job(safe, other, "/mid/a", "/out/a")
+    copy_same_source = job(safe, _SafeSession(), "/src/a", "/out2/a")  # reading together is fine
     for j in (writer, reader, copy_same_source):
         sched.put(j)
     assert sched.take(0, _never)[0] is writer
@@ -815,8 +817,8 @@ def test_edge_with_two_workers_jobs_are_taken_in_queue_order(tmp_path, monkeypat
     taken = []
     real_take = TP.JobScheduler.take
 
-    def recording_take(self, index, stopped):
-        result = real_take(self, index, stopped)
+    def recording_take(self, index, stopped, *rest):
+        result = real_take(self, index, stopped, *rest)
         if result is not None:
             taken.append(result[0])
         return result

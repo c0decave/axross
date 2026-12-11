@@ -417,10 +417,17 @@ def bench(args) -> dict:
             logger.setLevel(logging.INFO)
             count0 = dock._msg_count
 
+            expected = [count0]
+
             def burst():
+                expected[0] += 5000
                 for i in range(5000):
                     logger.info("a log line number %d with some words in it", i)
-            measure("log_burst_5000", burst, runs=2)
+            # (the dock writes a burst in paced pieces - WRITE_INTERVAL_MS,
+            # WRITE_BUDGET_CHARS - and counts a record when written: a run
+            # ends when all of it is in)
+            measure("log_burst_5000", burst, runs=2,
+                    done=lambda: dock._msg_count >= expected[0], timeout=60.0)
             if dock._msg_count - count0 != 10000:
                 raise SystemExit(f"log dock took {dock._msg_count - count0} of 10000 records")
 

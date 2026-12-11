@@ -293,6 +293,8 @@ def from_profile(profile) -> SecurityInfo:
         return SecurityInfo(LEVEL_LOCAL, "In memory - no network")
     if proto in ("telnet", "cisco-telnet"):
         return SecurityInfo(LEVEL_CLEARTEXT, f"Telnet - {_CLEAR}, the password too")
+    if proto == "rsh":
+        return SecurityInfo(LEVEL_CLEARTEXT, f"rsh / rlogin - {_CLEAR}")
     if proto == "tftp":
         return SecurityInfo(LEVEL_CLEARTEXT, f"TFTP - {_CLEAR}, no login at all")
     if proto == "gopher":

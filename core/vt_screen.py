@@ -17,7 +17,8 @@ editors and ``top`` actually send:
 * CSI: cursor moves A B C D E F G H f d, erase J K X, insert / delete
   @ P L M, scroll S T, region r, save / restore s u, modes h l
   (?1049 / ?1047 / ?47 alternate screen, ?1 cursor keys mode, ?7
-  autowrap, ?2004 bracketed paste), device status n
+  autowrap, ?2004 bracketed paste, ?9 / ?1000 / ?1002 / ?1003 mouse
+  reporting and ?1006 its SGR form - for the wheel), device status n
   (the cursor report goes to ``take_replies``); SGR m sets the
   attributes of the cells written after it (below).
 * OSC, DCS, PM and APC strings are consumed and dropped, however long
@@ -367,6 +368,22 @@ class VTScreen:
         self._app_cursor_keys = False
         # ?2004h: the host wants a paste wrapped in ESC[200~ ... ESC[201~.
         self._bracketed_paste = False
+        # ?9 / ?1000 / ?1002 / ?1003: the host wants mouse events (the
+        # widget sends it the wheel); ?1006: in the SGR form.
+        self._mouse_tracking = 0
+        self._mouse_sgr = False
+        # ?1007: the host wants the wheel as Up / Down on the alternate screen.
+        self._alt_scroll = False
+        # Whether the wheel may go to the host (mouse_for_program): a count
+        # of feed() calls, the one the alternate screen was switched on in,
+        # and whether the mouse was switched on while it was shown, in a
+        # later feed. A
+        # program draws its screen first and asks for the mouse in a later
+        # write (vim, htop); output that switches both on in one go is taken
+        # for what it may be - a ``cat`` of a hostile file.
+        self._feeds = getattr(self, "_feeds", 0)  # (counts on through ESC c)
+        self._alt_feed = 0
+        self._mouse_trusted = False
 
     def _blank_line(self) -> list[str]:
         return [" "] * self.cols
@@ -383,6 +400,16 @@ class VTScreen:
     def alternate(self) -> bool:
         """True while the alternate screen (pager, editor) is shown."""
         return self._main is not None
+
+    def cursor_text(self) -> str:
+        """The cursor's row up to the cursor (a prompt and what is typed
+        after it)."""
+        return "".join(self._grid[self._row][:self._col])
+
+    def cursor_rest(self) -> str:
+        """The cursor's row from the cursor on (what is typed after the
+        cursor, a right prompt; blanks when the cursor is at the line's end)."""
+        return "".join(self._grid[self._row][self._col:])
 
     def screen_lines(self) -> list[str]:
         """The visible rows as text, each ``cols`` cells wide (a wide
@@ -436,6 +463,51 @@ class VTScreen:
         what bash 5.1+, zsh and fish send with their prompt): a paste must
         go out between ``ESC [ 200 ~`` and ``ESC [ 201 ~``."""
         return self._bracketed_paste
+
+    def reset_modes(self) -> None:
+        """What a program switched on, off again - its shell gone or a new
+        one started on this screen: the alternate screen (the main one comes
+        back), mouse reporting, application cursor keys, bracketed paste,
+        a scroll region, autowrap off and the colours and attributes (SGR).
+        The text stays."""
+        self._private_mode(1049, False)
+        self._mouse_tracking = 0
+        self._mouse_sgr = False
+        self._alt_scroll = False
+        self._mouse_trusted = False
+        self._app_cursor_keys = False
+        self._bracketed_paste = False
+        self._top, self._bottom = 0, self.rows - 1
+        self._autowrap = True
+        self._wrap_pending = False
+        self._attr = 0
+
+    @property
+    def mouse_tracking(self) -> int:
+        """The mouse reporting the host asked for: 9 (X10), 1000 (normal),
+        1002 (button motion), 1003 (any motion); 0 for none. The widget
+        sends it the wheel as buttons 64 / 65 (xterm)."""
+        return self._mouse_tracking
+
+    @property
+    def mouse_sgr(self) -> bool:
+        """True while the host asked for SGR mouse reports (``CSI ? 1006 h``):
+        ``ESC [ < b ; col ; row M`` instead of ``ESC [ M`` and three bytes."""
+        return self._mouse_sgr
+
+    @property
+    def alternate_scroll(self) -> bool:
+        """True while the host asked for the wheel as Up / Down on the
+        alternate screen (``CSI ? 1007 h``, xterm's alternateScroll)."""
+        return self._alt_scroll
+
+    @property
+    def mouse_for_program(self) -> bool:
+        """Whether wheel reports may go to the host: the alternate screen is
+        shown and the mouse was asked for while it was, in a later feed()
+        than the one that switched it on (a program's own: vim, htop). Never
+        on the main screen - the shell's prompt is there."""
+        return self._main is not None and bool(self._mouse_tracking) and self._mouse_trusted
 
     def take_replies(self) -> bytes:
         """Answers the host asked for (cursor reports); empty when none."""
@@ -500,6 +572,10 @@ class VTScreen:
 
     def feed(self, text: str) -> None:
         """Interpret *text* (decoded output of the host)."""
+        self._feeds += 1
+        self._feed(text)
+
+    def _feed(self, text: str) -> None:
         # What a flood of output is made of - a run of plain text, CR, LF,
         # a CSI sequence, an OSC string - is taken in one step here; each
         # changes the screen exactly as one character at a time would.
@@ -925,9 +1001,18 @@ class VTScreen:
                 self._replies += b"\x1b[0n"
         # Everything else: accepted, nothing to change.
 
+    def _asked_on_own_screen(self) -> bool:
+        """A wheel mode asked for now is a program's own: the alternate
+        screen is shown and was switched on in an earlier feed()."""
+        return self._main is not None and self._feeds > self._alt_feed
+
     def _private_mode(self, mode: int, on: bool) -> None:
         if mode in (1049, 1047, 47):
             if on and self._main is None:
+                self._alt_feed = self._feeds
+                # (modes asked for before it - on the shell's screen - are
+                # no program's of this screen)
+                self._mouse_trusted = False
                 self._main = (self._grid, (self._row, self._col))
                 self._main_attrs = (self._agrid, self._attr)
                 self._grid = self._blank_grid()
@@ -939,11 +1024,28 @@ class VTScreen:
                 self._main = None
                 self._main_attrs = None
                 self._top, self._bottom = 0, self.rows - 1
+                # (the program that asked for the mouse is gone with its
+                # screen: reports at the shell's prompt would be typed junk)
+                self._mouse_tracking = 0
+                self._mouse_sgr = False
+                self._alt_scroll = False
+                self._mouse_trusted = False
             self._wrap_pending = False
         elif mode == 1:
             self._app_cursor_keys = on
         elif mode == 2004:
             self._bracketed_paste = on
+        elif mode in (9, 1000, 1002, 1003):
+            if on:
+                self._mouse_tracking = mode
+                self._mouse_trusted = self._asked_on_own_screen()
+            elif self._mouse_tracking == mode:
+                self._mouse_tracking = 0
+                self._mouse_trusted = False
+        elif mode == 1006:
+            self._mouse_sgr = on
+        elif mode == 1007:
+            self._alt_scroll = on  # (kept as a mode; the wheel sends no keys for it)
         elif mode == 7:
             self._autowrap = on
             if not on:
@@ -987,8 +1089,102 @@ class VTScreen:
             self._agrid[r] = [blank] * self.cols
 
 
+# -- what a character does, one at a time ---------------------------------------------------------
+
+#: :meth:`VTTokenizer.kind` answers: a character drawn into a cell; a control
+#: that moves the cursor (CR, LF, VT, FF, TAB, ESC D / E / M / c / 8); BS;
+#: anything that draws nothing (a sequence, a string, NUL, BEL, SO / SI,
+#: DEL, C1, a combining mark).
+DRAWN, MOVES, BACKSPACE, INVISIBLE = range(4)
+
+_MOVING_CONTROLS = frozenset("\r\n\x0b\x0c\t")
+_MOVING_ESCAPES = frozenset("DEMc8")
+
+
+class VTTokenizer:
+    """VTScreen's parser states (:meth:`VTScreen.feed`), one character at a
+    time, and what each character does on the screen - for whoever must
+    know what the terminal draws without drawing it (core.remote_shell's
+    Redactor). Kept in step with ``feed`` by
+    tests/test_vt_tokenizer_matches_the_screen.py, which runs both over
+    random streams and compares their states after every character."""
+
+    __slots__ = ("state",)
+
+    def __init__(self) -> None:
+        self.state = _GROUND
+
+    def kind(self, ch: str) -> int:
+        state = self.state
+        if state == _GROUND:
+            if ch == "\x1b":
+                self.state = _ESC
+                return INVISIBLE
+            code = ord(ch)
+            if code >= 0x20 and code != 0x7F and not 0x80 <= code <= 0x9F:
+                return DRAWN if _width(ch) else INVISIBLE
+            return _control_kind(ch)
+        if state == _CSI:
+            code = ord(ch)
+            if 0x20 <= code <= 0x3F:
+                return INVISIBLE  # parameters, intermediates
+            if 0x40 <= code <= 0x7E:
+                self.state = _GROUND
+                return INVISIBLE
+            if code < 0x20:
+                if ch == "\x1b":
+                    self.state = _ESC
+                elif ch in "\x18\x1a":
+                    self.state = _GROUND
+                else:
+                    return _control_kind(ch)  # (run inside it; the CSI goes on)
+                return INVISIBLE
+            self.state = _GROUND  # anything else ends it
+            return INVISIBLE
+        if state == _ESC:
+            self.state = _GROUND
+            if ch == "[":
+                self.state = _CSI
+            elif ch in "]P^_X":
+                self.state = _STRING
+            elif 0x20 <= ord(ch) <= 0x2F:
+                self.state = _ESC_INTER
+            elif ch in _MOVING_ESCAPES:
+                return MOVES
+            return INVISIBLE
+        if state == _ESC_INTER:
+            if not 0x20 <= ord(ch) <= 0x2F:
+                self.state = _GROUND
+            return INVISIBLE
+        if state == _STRING:
+            if ch in "\x07\x18\x1a":
+                self.state = _GROUND
+            elif ch == "\x1b":
+                self.state = _STRING_ESC
+            return INVISIBLE
+        # _STRING_ESC: ESC \ ends the string; anything else: the ESC began a
+        # new sequence, and this character is its first.
+        if ch == "\\":
+            self.state = _GROUND
+            return INVISIBLE
+        self.state = _ESC
+        return self.kind(ch)
+
+    @property
+    def ground(self) -> bool:
+        return self.state == _GROUND
+
+
+def _control_kind(ch: str) -> int:
+    if ch == "\x08":
+        return BACKSPACE
+    if ch in _MOVING_CONTROLS:
+        return MOVES
+    return INVISIBLE  # (NUL, BEL, SO / SI, DEL, C1, the other C0)
+
+
 __all__ = [
-    "BLINK", "BOLD", "DEFAULT_SCROLLBACK", "DIM", "HIDDEN", "ITALIC", "MAX_COLS", "MAX_ROWS",
-    "REVERSE", "STRIKE", "TRUECOLOR", "UNDERLINE", "VTScreen", "attr_bg", "attr_fg",
-    "attr_flags", "make_attr",
+    "BACKSPACE", "BLINK", "BOLD", "DEFAULT_SCROLLBACK", "DIM", "DRAWN", "HIDDEN", "INVISIBLE",
+    "ITALIC", "MAX_COLS", "MAX_ROWS", "MOVES", "REVERSE", "STRIKE", "TRUECOLOR", "UNDERLINE",
+    "VTScreen", "VTTokenizer", "attr_bg", "attr_fg", "attr_flags", "make_attr",
 ]

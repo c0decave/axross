@@ -6,6 +6,7 @@ import dataclasses
 
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -35,6 +36,10 @@ from core.i18n import tr
 from ui.close_corner import add_close_corner
 from ui.icon_provider import BOOKMARK_COLORS, bookmark_icon_names, has_icon, icon, set_window_icon
 
+
+
+#: The history entry that keeps a newer version's mode as it is.
+_NEWER_HISTORY = "\x00newer"
 
 class _IconGridPicker(QWidget):
     """Scrollable grid of icon buttons. Radio-like — exactly one is
@@ -249,6 +254,47 @@ class BookmarkEditDialog(QDialog):
                 self._connection_combo.setCurrentIndex(index)
             self._connection_combo.currentIndexChanged.connect(self._update_host_box)
             self._update_host_box()
+            # The shell's history mode, and its font, size and colours: kept
+            # with the bookmark when chosen (never a password).
+            from core import shell_history as SH
+
+            self._history_combo = QComboBox(self)
+            self._history_combo.setObjectName("axBookmarkHistory")
+            self._history_combo.addItem(tr("As set for new shells"), "")
+            for mode in SH.MODES:
+                self._history_combo.addItem(tr(SH.LABELS[mode]), mode)
+            newer = (self._bookmark.extra or {}).get("history")
+            if isinstance(newer, str) and newer and not self._bookmark.history:
+                # A newer version's mode (kept for it): shown, and another
+                # choice here replaces it - "As set for new shells" too.
+                self._history_combo.addItem(
+                    tr("Kept from a newer version: {mode}").format(mode=newer[:40]),
+                    _NEWER_HISTORY)
+            index = self._history_combo.findData(
+                _NEWER_HISTORY if self._history_combo.findData(_NEWER_HISTORY) >= 0
+                else self._bookmark.history or "")
+            self._history_combo.setCurrentIndex(max(0, index))
+            self._history_combo.setToolTip(tr(
+                "What the shell keeps of its history; a connection profile's own "
+                "choice wins"))
+            form.addRow(tr("History:"), self._history_combo)
+            self._display_check = QCheckBox(self)
+            self._display_check.setObjectName("axBookmarkDisplay")
+            shown = self._bookmark.display
+            if not shown and isinstance((self._bookmark.extra or {}).get("display"), dict):
+                # (a newer version's display this one uses nothing of: kept
+                # while ticked, dropped when not)
+                self._display_check.setText(tr("Keep font and colours (from a newer version)"))
+                self._display_check.setChecked(True)
+                form.addRow(self._display_check)
+            elif shown:
+                parts = [shown.get("font", ""),
+                         tr("{size} pt").format(size=shown["size"]) if "size" in shown else "",
+                         shown.get("theme", "")]
+                self._display_check.setText(tr("Keep font and colours: {display}").format(
+                    display=", ".join(p for p in parts if p)))
+                self._display_check.setChecked(True)
+                form.addRow(self._display_check)
         else:
             form.addRow(tr("Path:"), self._path_edit)
             backend_label = QLabel(self._bookmark.backend_name or tr("Local"), self)
@@ -369,7 +415,7 @@ class BookmarkEditDialog(QDialog):
             folder = self._path_edit.text().strip()
             address = host_address(host, port, user)
             return dataclasses.replace(
-                self._bookmark,
+                self._shell_fields(),
                 name=(self._name_edit.text().strip()
                       or (f"{address}: {folder}" if folder else address)),
                 path=folder,
@@ -385,7 +431,7 @@ class BookmarkEditDialog(QDialog):
         if self._bookmark.is_terminal:
             profile = self._connection_combo.currentData() or LOCAL_SHELL
             return dataclasses.replace(
-                self._bookmark,
+                self._shell_fields(),
                 name=(
                     self._name_edit.text().strip()
                     or self._bookmark.name
@@ -411,6 +457,24 @@ class BookmarkEditDialog(QDialog):
             color=self._colors.selected_color,
             search=dict(self._bookmark.search),
         )
+
+    def _shell_fields(self) -> Bookmark:
+        """The bookmark with the history mode and display chosen here."""
+        display = dict(self._bookmark.display)
+        extra = dict(self._bookmark.extra or {})
+        check = getattr(self, "_display_check", None)
+        if check is not None and not check.isChecked():
+            # (unticked: the default display - also no newer version's one)
+            display = {}
+            extra.pop("display", None)
+        combo = getattr(self, "_history_combo", None)
+        history = combo.currentData() if combo is not None else self._bookmark.history
+        if history == _NEWER_HISTORY:
+            history = self._bookmark.history
+        elif combo is not None:
+            extra.pop("history", None)  # (a choice made here, the default too)
+        return dataclasses.replace(self._bookmark, history=history or "", display=display,
+                                   extra=extra)
 
     def result_group(self) -> BookmarkGroup | None:
         """The group chosen in the dialog (``None`` = top level, or no

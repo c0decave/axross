@@ -298,8 +298,21 @@ def test_regression_a_text_drop_on_the_terminal_pane_still_goes_to_the_shell(ter
     view = term._terminal.viewport()
     enter, drop = drop_on(view, text_mime("ls -l"))
     assert enter.isAccepted() and drop is not None
-    assert term.sent == [b"ls -l"]
+    # As typed - or as a bracketed paste, once the shell's prompt (with
+    # ESC[?2004h) has been read: whether it has by now is a race of the test.
+    assert term.sent in ([b"ls -l"], [b"\x1b[200~ls -l\x1b[201~"]), term.sent
     assert term.drops == []
+
+
+def test_regression_a_text_drop_after_the_prompt_is_a_bracketed_paste(term):
+    """The same drop once the shell is up (the race above, decided)."""
+    from tests.test_terminal_panes_open_here import until
+
+    if not until(lambda: term._terminal._screen.bracketed_paste, 5):
+        pytest.skip("this shell does not ask for bracketed paste")
+    view = term._terminal.viewport()
+    drop_on(view, text_mime("ls -l"))
+    assert term.sent == [b"\x1b[200~ls -l\x1b[201~"]
 
 
 def test_sad_a_pane_dropped_on_itself_does_nothing(term):

@@ -45,15 +45,21 @@
   </supports>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/c0decave/axross-markdown/v0.17.5/docs/screenshots/viewer-light.png</image>
+      <image>https://raw.githubusercontent.com/c0decave/axross-markdown/v0.17.6/docs/screenshots/viewer-light.png</image>
       <caption>Outline, alerts, tables, task lists</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/c0decave/axross-markdown/v0.17.5/docs/screenshots/viewer-dark.png</image>
+      <image>https://raw.githubusercontent.com/c0decave/axross-markdown/v0.17.6/docs/screenshots/viewer-dark.png</image>
       <caption>Dark theme with highlighted code</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.17.6" date="2026-12-10">
+      <description>
+        <p>Quit (Ctrl+Q) and Close Window in the editor, Ctrl+Q in every viewer; the update check never trusts a weak Ed25519 key; installs with the Python libraries of Debian 13 and Fedora 44 and 45.</p>
+      </description>
+      <url type="details">https://github.com/c0decave/axross-markdown/releases/tag/v0.17.6</url>
+    </release>
     <release version="0.17.5" date="2026-11-25">
       <description>
         <p>Fixes from an independent review: the reading place at a zoom out, texts that held the window, and the editor.</p>

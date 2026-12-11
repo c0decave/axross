@@ -139,8 +139,30 @@ def public_raw(key) -> bytes:
     return key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
 
 
+#: The points of small order of Ed25519 with the sign bit cleared (libsodium's list; the updater's
+#: core/ed25519_pure.py SMALL_ORDER; the release spec, R6).
+SMALL_ORDER = frozenset(bytes.fromhex(h) for h in (
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "0100000000000000000000000000000000000000000000000000000000000000",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+))
+
+
+def weak_key(raw: bytes) -> bool:
+    """A key that must never be pinned: not 32 bytes, non-canonical (y >= p) or of small order with either
+    sign bit - anyone forges a signature for it (R a small-order point, S = 0) that OpenSSL accepts."""
+    if len(raw) != 32:
+        return True
+    if int.from_bytes(raw, "little") & ((1 << 255) - 1) >= 2 ** 255 - 19:
+        return True
+    return raw[:31] + bytes([raw[31] & 0x7F]) in SMALL_ORDER
+
+
 def pinned_keys(source: Path = UPDATER) -> list[bytes]:
-    """The keys the updater pins (TRUSTED_KEYS' base64 strings)."""
+    """The keys the updater pins (TRUSTED_KEYS' base64 strings); a weak one is refused (the updater skips
+    it, so a release signed for it would never verify - and it must not be pinned at all)."""
     text = source.read_text(encoding="utf-8")
     found = re.search(r"^TRUSTED_KEYS\b[^=\n]*=\s*\((.*?)\n\)", text, re.MULTILINE | re.DOTALL)
     if found is None:
@@ -148,8 +170,10 @@ def pinned_keys(source: Path = UPDATER) -> list[bytes]:
     keys = []
     for value in re.findall(r'^\s*"([A-Za-z0-9+/]{43}=)"', found.group(1), re.MULTILINE):
         raw = base64.b64decode(value, validate=True)
-        if len(raw) == 32:
-            keys.append(raw)
+        if weak_key(raw):
+            sys.exit(f"{source}: TRUSTED_KEYS pins a weak Ed25519 key ({value}: small order or "
+                     "non-canonical) - remove it")
+        keys.append(raw)
     return keys
 
 

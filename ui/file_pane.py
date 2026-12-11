@@ -4,6 +4,7 @@ import itertools
 import json
 import logging
 import threading
+import time
 from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -50,11 +51,12 @@ from core.user_errors import describe
 from models.file_item import NAV_NAMES, FileItem
 from models.file_table_model import (
     COL_NAME,
+    MIXABLE_COLUMNS,
     FileSortProxyModel,
     FileTableModel,
     prepare_listing,
 )
-from ui.column_fit import detach_header_selection
+from ui.column_fit import detach_header_selection, enable_horizontal_scroll
 from ui.format_utils import backend_label
 from core.remote_name import sanitize_for_display
 from ui.plain_text import as_written
@@ -133,7 +135,6 @@ CONTEXT_COMMANDS: dict[str, tuple[str | None, str | None]] = {
     # create in this folder
     "new-folder": ("folder", "F7"),
     "new-file": ("plus", None),
-    "new-menu": ("plus", None),
     "new-symlink": ("link", None),
     "new-hardlink": ("link", None),
     "xlink": ("link", None),
@@ -1000,6 +1001,9 @@ class _HeaderHandles(QObject):
         x = pos.x() if header.orientation() == Qt.Orientation.Horizontal else pos.y()
         if kind == QEvent.Type.MouseButtonRelease:
             self._pane._name_drag = None
+            # The header handles the release (a click sorts) after this
+            # filter; the press it made of it is forgotten after that.
+            QTimer.singleShot(0, self._pane._forget_header_press)
             return False
         handle = header_handle_at(header, x)
         if handle < 0 or header.sectionResizeMode(handle) != QHeaderView.ResizeMode.Interactive:
@@ -1437,6 +1441,10 @@ class FilePaneWidget(QWidget):
     drop_transfer_requested = pyqtSignal(list, object, str, bool, str)
     selection_changed = pyqtSignal()
     pane_focused = pyqtSignal()
+    #: What this folder can take changed (ui.pane_hints: the empty-folder hint).
+    writable_changed = pyqtSignal()
+    #: A writability check's answer, from its thread: (backend, path, answer).
+    _writable_probed = pyqtSignal(object, str, bool, int)
     bookmark_requested = pyqtSignal(str, str)  # path, backend_name
     close_requested = pyqtSignal()  # user clicked X on pane
     set_as_target_requested = pyqtSignal()  # user wants this pane as target
@@ -1472,6 +1480,24 @@ class FilePaneWidget(QWidget):
         super().__init__(parent)
         self._backend = backend
         self._current_path = backend.home()
+        #: What this folder can take, found by the listing worker: declared by
+        #: the backend (certain - New File / Paste and New Folder refuse) and
+        #: probed on this computer's disk (advice - shown, never refusing).
+        #: See ui.pane_hints.declared_create / folder_looks_writable.
+        self._can_create = True
+        self._can_mkdir = True
+        self._looks_writable = True
+        #: Each writability answer is stamped when its check starts (a
+        #: listing's, a recheck's); an answer older than the one applied is
+        #: dropped - a slow recheck never undoes a fresher F5.
+        self._writable_stamps = itertools.count(1)
+        self._writable_applied = 0
+        #: The recheck running: its stamp (0: none), folder and start time.
+        self._probing = False
+        self._probe_stamp = 0
+        self._probe_key: tuple | None = None
+        self._probe_started = 0.0
+        self._probed_at = 0.0
         self._loading = False
         self._history: list[str] = []
         self._history_pos: int = 0
@@ -1770,13 +1796,28 @@ class FilePaneWidget(QWidget):
 
         self._model.tag_lookup = self._tags_of_item
         self._table.setItemDelegateForColumn(0, TagDotsDelegate(self))
-        # An empty folder says so, with a link to connect (ui.pane_hints).
+        # An empty folder says so and offers what fits there (ui.pane_hints).
         from ui.pane_hints import EmptyFolderHint
 
         self._empty_hint = EmptyFolderHint(self, self._table, self._model)
         self.navigation_finished.connect(self._empty_hint.update)
+        # Writability is checked again off the GUI thread when the pane gets
+        # the focus (back from a terminal's chmod or remount).
+        self._writable_probed.connect(self._on_writable_probed)
+        self.pane_focused.connect(self.recheck_writable)
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        # Size and Modified sort in four steps (folders on top both ways,
+        # then mixed in both ways - _on_sort_indicator_changed). Connected
+        # before setSortingEnabled, so the mix is set before the view sorts.
+        #: The header section pressed for a click (sectionPressed), or None.
+        self._sort_press: int | None = None
+        #: The column sorted and the order its first click gave it.
+        self._sort_section = -1
+        self._sort_cycle_start = Qt.SortOrder.AscendingOrder
+        sort_header = self._table.horizontalHeader()
+        sort_header.sectionPressed.connect(self._on_header_pressed)
+        sort_header.sortIndicatorChanged.connect(self._on_sort_indicator_changed)
         self._table.setSortingEnabled(True)
         self._table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -1790,8 +1831,6 @@ class FilePaneWidget(QWidget):
         # after the listing changes (see _content_width).
         self._content_widths: dict[int, int] = {}
         self._content_fit_pending = False
-        # Columns the fitting hid to give a name room (never a user choice).
-        self._fit_hidden: set[int] = set()
         for signal in (
             self._proxy.modelReset,
             self._proxy.layoutChanged,
@@ -1829,7 +1868,13 @@ class FilePaneWidget(QWidget):
         # width the other columns leave, so the columns always fill the
         # pane (no empty tail); dragging the divider right of Name moves
         # space between Name and the next visible column. Double-click on
-        # a divider fits that column to its content (_HeaderHandles).
+        # a divider fits that column to its content (_HeaderHandles). A
+        # pane too narrow for every column scrolls sideways instead of
+        # hiding columns (_fit_name_column; Shift+wheel scrolls too).
+        enable_horizontal_scroll(self._table)
+        # The empty-folder hint, the drop frame and the drop label are
+        # children of the viewport, which Qt moves along with a scroll.
+        self._table.horizontalScrollBar().valueChanged.connect(self._keep_overlays_in_place)
         header = self._table.horizontalHeader()
         header.setSectionsMovable(True)
         header.setStretchLastSection(False)
@@ -1841,6 +1886,16 @@ class FilePaneWidget(QWidget):
         #: The width the user dragged Name down to, or None: a long name
         #: then takes no room from the other columns (_fit_widths).
         self._name_cap: int | None = None
+        #: The width the user dragged Name to while the pane scrolled
+        #: sideways (no column to take it from), or None - for this
+        #: session, like _name_cap; see _name_divider_dragged.
+        self._name_wish: int | None = None
+        #: Whether the drag on Name's divider began with the pane
+        #: scrolling sideways (set with _name_drag).
+        self._name_drag_scrolls = False
+        #: Where the drop label stands, so a sideways scroll leaves it
+        #: beside the cursor (_keep_overlays_in_place).
+        self._drop_hint_at: QPoint | None = None
         # What this pane changed since its last save: only that is
         # written, onto what the file holds (another pane's changes stay).
         self._dirty_widths: set[int] = set()
@@ -1997,6 +2052,13 @@ class FilePaneWidget(QWidget):
 
         listing = prepare_listing(items, self._model)
         listing.has_orphan_name = AR.any_orphan_name(getattr(i, "name", "") for i in items)
+        # What the folder takes: what the backend declares, and on this
+        # computer's disk a local access check - never a request to a server.
+        from ui.pane_hints import declared_create, folder_looks_writable
+
+        listing.can_create, listing.can_mkdir = declared_create(self._backend)
+        listing.writable_stamp = next(self._writable_stamps)  # before the check
+        listing.writable = folder_looks_writable(self._backend, path)
         return path, listing
 
     def _read_disk_usage(self, path: str):
@@ -2017,6 +2079,14 @@ class FilePaneWidget(QWidget):
         to then is in it (_on_debounce_fired). *filter_edits*: the count of
         filter edits when the navigation began (see _clear_filter_for)."""
         self._shown_listing_after = listed_after
+        # Before the model reset: the empty-folder hint asks for it there.
+        self._can_create = bool(getattr(items, "can_create", True))
+        self._can_mkdir = bool(getattr(items, "can_mkdir", True))
+        stamp = int(getattr(items, "writable_stamp", 0))
+        if path != self._current_path or stamp > self._writable_applied:
+            # Another folder, or a check newer than the last answer taken.
+            self._looks_writable = bool(getattr(items, "writable", True))
+            self._writable_applied = stamp
         # The same folder again (F5, an operation, the watcher): the model
         # reset drops the selection, so it is taken by name and given back -
         # and the view stays where the user scrolled it (see _keep_place).
@@ -2368,6 +2438,7 @@ class FilePaneWidget(QWidget):
             return
         if self._watch_debounce is not None:
             self._watch_debounce.start()
+        self.recheck_writable()
 
     def _note_watch_report(self) -> None:
         """The watcher reported a change (any thread)."""
@@ -3131,18 +3202,117 @@ class FilePaneWidget(QWidget):
         )
         return True
 
-    def can_paste(self) -> bool:
-        """A Cut or Copy is pending and a window listens to do the transfer."""
+    def can_create_here(self) -> bool:
+        """Whether this connection can make entries at all - New File and
+        Paste: False only where the backend declares it creates nothing
+        (Gopher, POP3, SVN, …). Certain, so it refuses those operations."""
+        return self._can_create
+
+    def can_mkdir_here(self) -> bool:
+        """Whether New Folder can work: False where the backend declares
+        no folders to make (as above, and NNTP, TFTP)."""
+        return self._can_create and self._can_mkdir
+
+    def folder_looks_writable(self) -> bool:
+        """Whether this user may write to the folder, as last checked on this
+        computer's disk (always True for a connection). Advice only: it is
+        shown, an operation still runs and reports its own error - the
+        answer may be stale (a remount, a chmod meanwhile). Checked again
+        in the background on focus and watcher reports
+        (:meth:`recheck_writable`) and with every listing."""
+        return self._looks_writable
+
+    def create_refusal(self, folder: bool = False) -> str:
+        """Why New File / Paste (or, with *folder*, New Folder) is refused
+        here - "" when it is not."""
+        if not self._can_create:
+            return tr("This connection creates nothing: no new folders or files, no Paste")
+        if folder and not self._can_mkdir:
+            return tr("This connection has no folders to create")
+        return ""
+
+    def create_advice(self) -> str:
+        """Why New Folder / New File / Paste may fail here ("" when nothing
+        speaks against them): shown, never refusing."""
+        if self._looks_writable:
+            return ""
+        return tr("This folder looks read-only for you – trying anyway says what fails "
+                  "(F5 checks again)")
+
+    #: A recheck that has not answered after this many seconds (a hung
+    #: mount) no longer stops the next one; its late answer still counts
+    #: only if nothing newer was taken (the stamps).
+    PROBE_TIMEOUT_S = 10.0
+
+    def recheck_writable(self) -> None:
+        """Ask again, off the GUI thread, whether this folder looks writable
+        (on this computer's disk): at most once a second, one at a time per
+        folder - a recheck that hangs past :attr:`PROBE_TIMEOUT_S`, or one
+        for a folder the pane has left, does not stop a new one (the threads
+        stay bounded: ui.pane_hints.MAX_PROBES). :attr:`writable_changed`
+        when the answer moved."""
+        now = time.monotonic()
+        if self._shutting_down or now - self._probed_at < 1.0:
+            return
+        backend, path = self._backend, self._current_path
+        if (self._probing and self._probe_key is not None
+                and self._probe_key[0] is backend and self._probe_key[1] == path
+                and now - self._probe_started < self.PROBE_TIMEOUT_S):
+            return
+        from ui.pane_hints import probe_in_background
+
+        stamp = next(self._writable_stamps)
+
+        def done(answer: bool) -> None:
+            from PyQt6 import sip
+
+            if not sip.isdeleted(self):
+                try:
+                    self._writable_probed.emit(backend, path, bool(answer), stamp)
+                except RuntimeError:  # deleted meanwhile
+                    pass
+
+        self._probed_at = now
+        # Noted before it starts: its answer may come at once.
+        self._probing = True
+        self._probe_stamp, self._probe_key, self._probe_started = stamp, (backend, path), now
+        if not probe_in_background(backend, path, done):
+            self._probing = False
+            self._probe_stamp, self._probe_key = 0, None
+
+    def _on_writable_probed(self, backend, path: str, answer: bool, stamp: int = 0) -> None:
+        if stamp == self._probe_stamp:
+            self._probing = False
+            self._probe_stamp, self._probe_key = 0, None
+        if backend is not self._backend or path != self._current_path:
+            return  # another folder by now: its listing has its own answer
+        if stamp <= self._writable_applied:
+            return  # a listing or recheck that started later has answered
+        self._writable_applied = stamp
+        if answer != self._looks_writable:
+            self._looks_writable = answer
+            self.writable_changed.emit()
+
+    def _paste_pending(self) -> bool:
+        """A Cut or Copy waits and a window listens to do the transfer."""
         from ui.cut_clipboard import cut_clipboard
 
         return (cut_clipboard().pending is not None
                 and self.receivers(self.paste_requested) > 0)
+
+    def can_paste(self) -> bool:
+        """A Cut or Copy is pending, a window listens to do the transfer and
+        the connection can make entries (:meth:`can_create_here`). A folder
+        that only looks read-only does not stop it: the transfer reports."""
+        return self.can_create_here() and self._paste_pending()
 
     def paste_cut(self) -> bool:
         """Paste (Ctrl+V): move the pending Cut - or copy the pending Copy -
         into this pane's folder (the main window checks, asks about name
         conflicts and queues the transfer)."""
         if not self.can_paste():
+            if not self.can_create_here() and self._paste_pending():
+                self._feedback(self.create_refusal())
             return False
         self.paste_requested.emit()
         return True
@@ -3583,6 +3753,8 @@ class FilePaneWidget(QWidget):
             text = tr_n(shown, "{n} item", "{n} items")
         if hidden:
             text += " " + tr_n(hidden, "({n} hidden)", "({n} hidden)")
+        if self._model.mixed_in_effect():
+            text = f"{text} \u00b7 {tr('folders mixed in')}"
         note_of = getattr(self._backend, "status_note", None)
         if callable(note_of):
             try:
@@ -3593,6 +3765,46 @@ class FilePaneWidget(QWidget):
                 text = f"{text} \u00b7 {note}"
         self._count_text = text
         return text
+
+    # -- sorting: the four steps of Size and Modified ---------------------------------------
+
+    def _on_header_pressed(self, section: int) -> None:
+        """A press on a header section: if its release sorts, that is a
+        click of the user's (not a sortByColumn of the code's)."""
+        self._sort_press = section
+
+    def _forget_header_press(self) -> None:
+        self._sort_press = None
+
+    def _on_sort_indicator_changed(self, section: int, order: Qt.SortOrder) -> None:
+        """The sort column or order changed - a header click or a
+        sortByColumn. Size and Modified cycle through four steps: the first
+        click's order and the other one with the folders on top, then the
+        same two with the folders mixed in among the files (the newest or
+        biggest entry on top, whatever it is), then from the start again.
+        Qt alternates the order on each click; every return to the first
+        order toggles the mix. A new column starts with the folders on top;
+        a sortByColumn of the code's never toggles the mix."""
+        clicked = self._sort_press == section
+        self._sort_press = None
+        model = self._model
+        mixed = model.sort_mixed
+        if section != self._sort_section:
+            self._sort_section = section
+            self._sort_cycle_start = order
+            mixed = False
+        elif clicked and section in MIXABLE_COLUMNS and order == self._sort_cycle_start:
+            mixed = not mixed
+        if mixed != model.sort_mixed:
+            model.set_sort_mixed(mixed)
+            if model.sort_spec == (section, order):
+                # The view sorted already (connected first): once more, mixed.
+                self._proxy.sort(section, order)
+        # Said as it is about to be (the view sorts after this slot).
+        how = model.describe_sort(section, order, mixed)
+        self._table.horizontalHeader().setAccessibleDescription(
+            tr("Sorted by {how}").format(how=how) if how else "")
+        self._count_changed()
 
     def _count_changed(self, *_args) -> None:
         """The rows shown changed (filter, Show Hidden Files): the count
@@ -3727,6 +3939,10 @@ class FilePaneWidget(QWidget):
         self._backend = backend
         self._identified_images.clear()  # paths of the old connection
         self._current_path = backend.home()
+        # Until the new connection's listing says: nothing of the old one's
+        # refuses an operation on this one.
+        self._can_create = self._can_mkdir = self._looks_writable = True
+        self._writable_applied = 0
         self._retire_stale_menus()
         self._history = []
         self._history_pos = 0
@@ -4178,12 +4394,28 @@ class FilePaneWidget(QWidget):
         if y < 0:
             y = min(pos.y() + 40, max(0, viewport.height() - size.height()))
         self._drop_hint.move(x, y)
+        self._drop_hint_at = QPoint(x, y)
         self._drop_hint.show()
         self._drop_hint.raise_()
 
     def _hide_drop_hint(self) -> None:
         self._drop_row_marker.hide()
         self._drop_hint.hide()
+        self._drop_hint_at = None
+
+    def _keep_overlays_in_place(self, *_args) -> None:
+        """After a sideways scroll: Qt moved the viewport's children with
+        the rows. The drop frame spans the viewport again, the drop label
+        stays beside the cursor and the empty-folder hint in the middle."""
+        marker = self._drop_row_marker
+        if marker.isVisible() and marker.x() != 0:
+            marker.move(0, marker.y())
+        at = self._drop_hint_at
+        if at is not None and self._drop_hint.isVisible() and self._drop_hint.pos() != at:
+            self._drop_hint.move(at)
+        hint = getattr(self, "_empty_hint", None)
+        if hint is not None:
+            hint.keep_in_place()
 
     def dropEvent(
         self, event, folder: str | None = None, origin: QWidget | None = None
@@ -4549,9 +4781,15 @@ class FilePaneWidget(QWidget):
         until a human clicks. Loaded extensions add their entries last.
         """
         menu = self._build_base_context_menu()
-        from ui import extension_host
+        from ui import extension_host, menu_order
 
         extension_host.add_context_actions(self, menu)
+        # Open, Open With, New Folder, New File and Send to Workspace first,
+        # Properties last - after the extensions' entries too, and again
+        # when the menu opens (ui.menu_order). Without a separator after
+        # them: Extract… (an archive) and Open Terminal Here join their
+        # group, and the longest menu still fits 1024x600 in one column.
+        menu_order.install(menu, split_top=False)
         # The entries without a letter of their own (Paste, Pack, Analyse,
         # More's and the submenus' entries, extensions') get a free one when
         # the menu opens, in either language (UX review round 8).
@@ -4599,17 +4837,19 @@ class FilePaneWidget(QWidget):
 
     def _build_base_context_menu(self) -> QMenu:
         """The pane's own right-click entries: one column of at most
-        eighteen, the rarer ones in submenus. Open first (a folder opens in
-        this pane, a file in its viewer, as Enter does) and Open Terminal
-        Here, then the core file operations - copy, cut, paste and rename,
-        copy / move to the target pane, trash and delete, New ▸ - then
-        Properties, Analyse, Tags and More (Refresh, this folder, Pack,
-        Copy Path, Links, Metadata, the external terminal, mounts, the
-        agent, Send to Workspace). Each entry shows
-        the icon its command has in the toolbar or a dock and the key the
-        pane or the window reacts to (:data:`CONTEXT_COMMANDS`); the
-        underlined letter (``&``) picks it while the menu is open, unique
-        within each menu in English and German."""
+        eighteen, the rarer ones in submenus. First, in this order
+        (``ui.menu_order``, which :meth:`_build_context_menu` applies): Open
+        (a folder opens in this pane, a file in its viewer, as Enter does),
+        Open With ▸, New Folder, New File… and Send to Workspace ▸; then, for
+        an archive, Extract… and Open Terminal Here; the core file operations
+        - copy, cut, paste and rename, copy / move to the target pane, trash
+        and delete - Analyse, Tags and More (Refresh, this folder, Pack, Copy
+        Path, Links, Metadata, the external terminal and Shell History,
+        mounts, the agent), and Properties last. Each entry shows the icon its command
+        has in the toolbar or a dock and the key the pane or the window
+        reacts to (:data:`CONTEXT_COMMANDS`); the underlined letter (``&``)
+        picks it while the menu is open, unique within each menu in English
+        and German."""
         menu = QMenu(self)
         menu.setToolTipsVisible(True)
         selected = self.selected_file_items()
@@ -4713,22 +4953,52 @@ class FilePaneWidget(QWidget):
                 lambda _checked=False: self.view_media(selected_only=True),
             )
         attach(open_with, "open-with")
+
+        # -- create in this folder: New Folder (F7) and New File…, at the
+        # top level among the first five entries (ui.menu_order puts them
+        # there), on files, folders and empty space alike.
+        from ui.menu_tips import set_enabled
+
+        for command, label, slot in (("new-folder", tr("&New Folder"), self._create_folder),
+                                     ("new-file", tr("New &File…"), self._create_empty_file)):
+            action = entry(command, label, slot)
+            # Greyed with the reason where the connection creates nothing -
+            # in place, never hidden (ui.menu_order counts it); a folder that
+            # only looks read-only keeps them (the operation reports), with
+            # the advice as their tooltip.
+            refusal = self.create_refusal(folder=command == "new-folder")
+            if refusal:
+                set_enabled(action, False, refusal)
+            elif self.create_advice():
+                action.setToolTip(self.create_advice())
+        # -- the pane itself: Send to Workspace ▸ (none off a workspace) - as
+        # in the pane header's menu.
+        from ui.workspaces import add_send_to_workspace_menu
+
+        send = add_send_to_workspace_menu(self, menu)
+        if send is not None:
+            decorate_command(send.menuAction(), "send-to-workspace")
+        # -- an archive on the local disk: Extract…, the entry right after
+        # the first five (ui.menu_order keeps those ahead of it). Bold sets
+        # the one entry that writes to disk apart from the read-only
+        # preview; its icon comes from the provider like every other entry,
+        # so monochrome mode and the theme tint apply to it.
         if archive is not None:
             extract = entry("extract", tr("E&xtract…"), lambda: self._extract_archive(archive))
-            # Bold sets the one entry that writes to disk apart from the
-            # read-only preview; its icon comes from the provider like every
-            # other entry, so monochrome mode and the theme tint apply to it.
             bold = extract.font()
             bold.setBold(True)
             extract.setFont(bold)
+
         # A shell in this folder (a selected folder: that one), in the first
         # level on files, folders and empty space alike - disabled, with the
-        # reason, where the connection has no shell. External Terminal is
-        # under More.
-        self._add_terminal_actions(menu, external=False)
+        # reason, where the connection has no shell. External Terminal and
+        # Shell History ▸ are under More.
+        self._add_terminal_actions(menu, external=False, history=False)
 
-        # -- clipboard / edit. Paste is offered on empty space too.
-        if selected or self.can_paste():
+        # -- clipboard / edit and transfer, one group (with a group of its
+        # own each the longest menu no longer fit 1024x600). Paste is
+        # offered on empty space too.
+        if selected or self._paste_pending():
             group()
         if selected:
             # Ctrl+C: Paste (Ctrl+V) in a folder copies the entries there;
@@ -4740,14 +5010,19 @@ class FilePaneWidget(QWidget):
                                "them there; other programs get their paths as text"))
             if not hostile:
                 entry("cut", tr("Cu&t"), lambda _checked=False: self.cut_selected())
-        if self.can_paste():
+        if self._paste_pending():
             paste = entry("paste", tr("Paste"), lambda _checked=False: self.paste_cut())
             from ui.cut_clipboard import cut_clipboard
+            from ui.menu_tips import set_enabled
 
             pending = cut_clipboard().pending
-            paste.setToolTip(tr("Move the cut entries into this folder")
-                             if pending is None or pending.move
-                             else tr("Copy the copied entries into this folder"))
+            paste.setToolTip(self.create_advice()
+                             or (tr("Move the cut entries into this folder")
+                                 if pending is None or pending.move
+                                 else tr("Copy the copied entries into this folder")))
+            # Greyed out with the reason where the connection creates
+            # nothing - not hidden: a right-click then said nothing.
+            set_enabled(paste, self.can_create_here(), self.create_refusal())
         if selected and not hostile:
             entry("rename", tr("&Rename"), self._rename_selected)
             if len(selected) > 1:
@@ -4755,7 +5030,6 @@ class FilePaneWidget(QWidget):
 
         # -- transfer
         if selected:
-            group()
             entry(
                 "copy-to-target",
                 tr("Copy to Tar&get Pane"),
@@ -4772,8 +5046,9 @@ class FilePaneWidget(QWidget):
 
         # -- remove: Del moves to the trash where the connection has one,
         # Shift+Del deletes permanently (Del too where there is no trash).
+        # In the group of copy and move: a separator less keeps the longest
+        # menu (an archive, a Paste pending) within 1024x600.
         if selected and not hostile:
-            group()
             if self.can_trash():
                 entry("trash", tr("Move to Tr&ash"), self._trash_selected)
                 entry("delete", tr("&Delete Permanently"), self._delete_selected)
@@ -4783,19 +5058,11 @@ class FilePaneWidget(QWidget):
                 delete.setToolTip(tr("This connection has no trash: Del deletes permanently, "
                                      "after a question"))
 
-        # -- create in this folder: New ▸ (F7 is New Folder without the menu)
+        # -- about the selection: the submenus in one group (no separator
+        # above More: with Tags ▸ at the top level the longest menu still
+        # fits 1024x600 in one column); Properties last (ui.menu_order keeps
+        # it there after extensions' entries too)
         group()
-        new = submenu(tr("&New"))
-        new_entry = entry_in(new)
-        new_entry("new-folder", tr("&New Folder"), self._create_folder)
-        new_entry("new-file", tr("New &File…"), self._create_empty_file)
-        attach(new, "new-menu")
-
-        # -- about the selection: Properties, then the submenus - in the
-        # group of New (no separator here and above More: with Tags ▸ at
-        # the top level the longest menu still fits 1024x600 in one column)
-        if selected:
-            entry("properties", tr("Propert&ies…"), self._show_properties)
         attach(self._build_analyse_menu(submenu(tr("Anal&yse")), entry_in, selected, files,
                                         dirs, single, single_path, hostile), "analyse-menu")
         # -- a phone's pane: Android ▸ its device window's tabs, Fastboot (ui.android_menu);
@@ -4816,11 +5083,11 @@ class FilePaneWidget(QWidget):
         if tags is not None:
             decorate_command(tags.menuAction(), "tags-menu")
 
-        # -- More ▸ for the rest: this folder (Refresh first), the paths,
-        # links, metadata, terminals, mounts, the agent, Send to
-        # Workspace. The top level stays one column at 1024x600 in English
-        # and German, an archive selected and a Paste pending included
-        # (review round 6, tests/test_context_menu_one_column.py).
+        # -- More ▸ for the rest: this folder (Refresh first), Pack, the
+        # paths, links, metadata, terminals, mounts, the agent.
+        # The top level stays one column at 1024x600 in English and German,
+        # an archive selected and a Paste pending included (review round 6,
+        # tests/test_context_menu_one_column.py).
         more = submenu(tr("&More"))
         more_entry = entry_in(more)
         # In the background, as Ctrl+R and the toolbar: refresh() lists the
@@ -4894,15 +5161,11 @@ class FilePaneWidget(QWidget):
         # -- the agent
         group(more)
         self._add_agent_action(more)
-        # -- the pane itself: Send to Workspace ▸, in a group of its own at
-        # the end of More (none off a workspace) - as in the pane header's menu.
-        from ui.workspaces import add_send_to_workspace_menu
-
-        group(more)
-        send = add_send_to_workspace_menu(self, more)
-        if send is not None:
-            decorate_command(send.menuAction(), "send-to-workspace")
         attach(more, "more-menu")
+        # -- Properties of the selection: the last entry (ui.menu_order), in
+        # the last group (a separator of its own did not fit 1024x600)
+        if selected:
+            entry("properties", tr("Propert&ies…"), self._show_properties)
         while menu.actions() and menu.actions()[-1].isSeparator():
             menu.removeAction(menu.actions()[-1])
         return menu
@@ -5010,8 +5273,8 @@ class FilePaneWidget(QWidget):
         """Preview Archive (in Open With ▸) for one file whose name is a
         format :mod:`core.archive` extracts - on every backend (one not on
         the local disk is fetched first); returns *item* when it is one on
-        the local disk, so the caller offers Extract… (next to it) at the
-        top level. The safety caps and the zip-slip guard live there; the
+        the local disk, so the caller offers Extract… at the top level (the
+        entry after Send to Workspace, bold). The safety caps and the zip-slip guard live there; the
         UI picks a unique target dir and drives a progress dialog."""
         from core import archive as _ARCH
         if not _ARCH.is_supported_archive(item.name):
@@ -5032,9 +5295,12 @@ class FilePaneWidget(QWidget):
         """Mount as FUSE read-only / read-write, or Unmount - only when
         fusepy is importable. Two entries make the chosen mode explicit."""
         try:
-            from core import fuse_mount as FM
+            from core import fuse_probe
 
-            if not FM.is_available():
+            # (loaded on a thread: fusepy's import runs ldconfig and waits
+            # for it - never on the GUI thread; until then no entries)
+            FM = fuse_probe.loaded()
+            if FM is None or not FM.is_available():
                 return
             if getattr(self, "_fuse_handle", None) is not None:
                 entry("fuse-unmount", tr("Unmount FUSE"), self._unmount_fuse)
@@ -5061,9 +5327,10 @@ class FilePaneWidget(QWidget):
         return open_for(self._backend, self.window())
 
     def _add_terminal_actions(self, menu: QMenu, *, embedded: bool = True,
-                              external: bool = True) -> None:
-        """Open Terminal Here (a Terminal Pane or the dock; *embedded*) and, for local
-        folders, Open External Terminal Here (*external*). Outside the
+                              external: bool = True, history: bool = True) -> None:
+        """Open Terminal Here (a Terminal Pane or the dock; *embedded*), for local
+        folders Open External Terminal Here (*external*), and Shell History ▸
+        where the connection has a shell (*history*). Outside the
         selection block: on empty space they act on the folder shown, on a
         file on the folder that holds it (terminal_directory)."""
         from core import terminal_here as TH
@@ -5086,20 +5353,30 @@ class FilePaneWidget(QWidget):
                               "Terminal Pane") if pane else
                            tr("Open a shell on this SSH connection in the folder, in the "
                               "Terminal Panel"))
+                elif kind in TH.REMOTE_KINDS:
+                    tip = (tr("Open a shell on this connection ({shell}) in the folder, in a "
+                              "new Terminal Pane") if pane else
+                           tr("Open a shell on this connection ({shell}) in the folder, in the "
+                              "Terminal Panel"))
+                    opener = TH.shell_transport(self._backend)
+                    tip = tip.format(shell=opener.title() if opener is not None else kind)
+                    if opener is not None and opener.unencrypted():
+                        tip += "\n" + tr("Unencrypted: anyone on the network can read what "
+                                         "is typed and shown.")
                 else:
                     tip = (tr("Open a shell in this folder in a new Terminal Pane") if pane
                            else tr("Open a shell in this folder in the Terminal Panel"))
                 here.setToolTip(tip + "\n" + tr("Settings ▸ Terminal chooses where"))
-            if kind:
-                from ui.shell_history_menu import add_history_menu
-
-                add_history_menu(menu)
         if kind == TH.LOCAL and external:
             external = decorate_command(
                 menu.addAction(tr("Open External Terminal Here")), "external-terminal"
             )
             external.setToolTip(tr("Start your terminal emulator ($TERMINAL) in this folder"))
             external.triggered.connect(lambda _checked=False: self.open_external_terminal_here())
+        if kind and history:
+            from ui.shell_history_menu import add_history_menu
+
+            add_history_menu(menu)
 
     def _add_agent_action(self, menu: QMenu) -> None:
         """Send to Agent: the selection, or the folder on empty space; and
@@ -5171,6 +5448,13 @@ class FilePaneWidget(QWidget):
                 TH.remote_cd_command(directory)
             except ValueError as exc:
                 QMessageBox.warning(self, tr("Open Terminal Here"), str(exc))
+                return
+        elif kind in TH.REMOTE_KINDS:
+            # (Telnet, rlogin, ADB: a POSIX cd; WinRM: Set-Location; IOS: none)
+            opener = TH.shell_transport(self._backend)
+            problem = opener.folder_problem(directory) if opener is not None else ""
+            if problem:
+                QMessageBox.warning(self, tr("Open Terminal Here"), problem)
                 return
         else:
             QMessageBox.information(
@@ -5413,6 +5697,9 @@ class FilePaneWidget(QWidget):
     def _create_folder(self) -> None:
         from PyQt6.QtWidgets import QInputDialog
 
+        if not self.can_mkdir_here():
+            self._feedback(self.create_refusal(folder=True))
+            return
         # Taken before the dialog: a folder load finishing while it is open
         # moves _current_path (see _rename_selected).
         folder = self._current_path
@@ -5455,6 +5742,9 @@ class FilePaneWidget(QWidget):
         """
         from PyQt6.QtWidgets import QInputDialog
 
+        if not self.can_create_here():
+            self._feedback(self.create_refusal())
+            return
         folder = self._current_path  # before the dialog; see _create_folder
         name, ok = QInputDialog.getText(self, tr("New File"), tr("File name:"))
         if not ok or not name:
@@ -6611,7 +6901,7 @@ class FilePaneWidget(QWidget):
         self._column_prefs.order = [header.logicalIndex(v) for v in range(header.count())]
         self._dirty_order = True
         self._save_column_prefs()
-        # Which columns step aside in a narrow pane goes by position.
+        # Name's neighbour (the one its divider moves space with) may differ.
         self._fit_name_column()
 
     def _visible_columns(self) -> list[int]:
@@ -6661,7 +6951,7 @@ class FilePaneWidget(QWidget):
         """The width the user gave column *col*, else its default - at
         least its header label's width: a German "Eigentümer" is wider
         than the default and was clipped to "igentüme" (UX review round 6;
-        a column that does not fit steps aside instead)."""
+        a pane too narrow for it scrolls sideways instead)."""
         prefs = getattr(self, "_column_prefs", None)
         stored = prefs.widths.get(col) if prefs is not None else None
         if stored and stored > 10:
@@ -6677,7 +6967,7 @@ class FilePaneWidget(QWidget):
         real (style sheet) font, its padding and room for a sort arrow.
 
         Not header.sectionSizeHint(): that is 0 for a hidden column,
-        so a column that had stepped aside came back below its label - the
+        so a column hidden for a while came back below its label - the
         German "Eigentümer" at 75 px drawn as "igentüme" (UX review
         round 7)."""
         from PyQt6.QtCore import QSize
@@ -6688,7 +6978,8 @@ class FilePaneWidget(QWidget):
         opt.initFrom(header)
         opt.orientation = Qt.Orientation.Horizontal
         opt.section = col
-        opt.text = str(self._model.headerData(col, Qt.Orientation.Horizontal) or "")
+        # The plain label: a mixed sort's mark must not widen the column.
+        opt.text = self._model.column_label(col)
         opt.textAlignment = header.defaultAlignment()
         # Room for the arrow whichever column is sorted: sorting by a
         # column must not clip its label either. The same measure for a
@@ -6708,7 +6999,7 @@ class FilePaneWidget(QWidget):
         return max(header.minimumSectionSize(), self._content_width(col), self._label_width(col))
 
     def _user_visible_columns(self) -> list[int]:
-        """The columns the user wants shown (the fitting may hide some)."""
+        """The columns the user wants shown."""
         prefs = getattr(self, "_column_prefs", None)
         hidden = prefs.hidden if prefs is not None else set()
         return [c for c in range(self._model.columnCount()) if c not in hidden]
@@ -6716,7 +7007,8 @@ class FilePaneWidget(QWidget):
     def _name_floor(self, viewport: int) -> int:
         """Width Name gets before any other column is considered: what its
         content needs, at most the larger of 40 % of the pane and about 24
-        characters - the other columns shrink or step aside for it."""
+        characters - the other columns shrink for it, and past that the
+        pane scrolls sideways."""
         chars = self._table.fontMetrics().horizontalAdvance("n" * 24)
         icon = self._table.iconSize().width() if self._table.iconSize().isValid() else 16
         # Never less than its header label: an empty folder (only "." and
@@ -6760,12 +7052,18 @@ class FilePaneWidget(QWidget):
 
         Every other visible column gets its preferred width while the name
         fits in what is left. A name that does not fit takes the slack of
-        the others first. If Name still has less than its floor
-        (_name_floor) the rightmost columns step aside - hidden for now,
-        not in the prefs, back as soon as the pane is wide enough; ones
-        the user never resized go first. A width the user dragged is no
-        slack: taking it made every drag snap back while a long name did
-        not fit. None of this is a user choice, so nothing here writes
+        the others first - down to their floors (_column_floor: content and
+        label whole). A width the user dragged is no slack: taking it made
+        every drag snap back while a long name did not fit.
+
+        If Name still has less than its floor (_name_floor) the columns
+        stay as they are and Name keeps its floor: the table is then wider
+        than the pane and scrolls sideways. Columns no longer step aside
+        (hidden while the pane was narrow): they went without a trace and
+        nothing reached them. Keeping the widths the shrinking ended at -
+        not going back to the preferred ones - makes the change to
+        scrolling seamless: dragging the splitter across that point moves
+        no column. None of this is a user choice, so nothing here writes
         column prefs.
         """
         if self._fitting or getattr(self, "_table", None) is None:
@@ -6776,29 +7074,28 @@ class FilePaneWidget(QWidget):
             return
         others = [c for c in self._user_visible_columns() if c != 0]
         chosen = set(getattr(self._column_prefs, "widths", {}) or {})
-        step_aside: set[int] = set()
         # Hidden, the viewport has no real width yet: nothing to make room in.
         if self._table.isVisible():
             widths = self._fit_widths(others, viewport, chosen)
-            floor = self._name_floor(viewport)
-            while others and viewport - sum(widths.values()) < floor:
-                by_position = sorted(others, key=header.visualIndex, reverse=True)
-                victim = next((c for c in by_position if c not in chosen), by_position[0])
-                others.remove(victim)
-                step_aside.add(victim)
-                widths = self._fit_widths(others, viewport, chosen)
+            free = viewport - sum(widths.values())
+            target = max(free, self._name_floor(viewport))
+            if self._name_wish is not None:
+                if free >= self._name_wish:
+                    # The pane caught up with the width dragged while it
+                    # scrolled: from here on Name fills it again.
+                    self._name_wish = None
+                else:
+                    target = max(target, self._name_wish)
         else:
-            step_aside = self._fit_hidden & set(others)
-            others = [c for c in others if c not in step_aside]
             widths = {c: self._preferred_width(c) for c in others}
-        target = max(header.minimumSectionSize(), viewport - sum(widths.values()))
+            target = viewport - sum(widths.values())
+        target = max(header.minimumSectionSize(), target)
         self._fitting = True
         try:
-            for c in range(1, self._model.columnCount()):
-                user_visible = c in others or c in step_aside
-                if user_visible and self._table.isColumnHidden(c) != (c in step_aside):
-                    self._table.setColumnHidden(c, c in step_aside)
-            self._fit_hidden = step_aside
+            for c in others:
+                # A column an older fit hid to make room is shown again.
+                if self._table.isColumnHidden(c):
+                    self._table.setColumnHidden(c, False)
             for c in others:
                 if header.sectionSize(c) != widths[c]:
                     header.resizeSection(c, widths[c])
@@ -6806,6 +7103,11 @@ class FilePaneWidget(QWidget):
                 header.resizeSection(0, target)
         finally:
             self._fitting = False
+
+    def _scrolls_sideways(self) -> bool:
+        """The columns are wider than the pane (it scrolls sideways)."""
+        header = self._table.horizontalHeader()
+        return header.length() > self._table.viewport().width()
 
     def _next_visible_after_name(self) -> int | None:
         header = self._table.horizontalHeader()
@@ -6821,6 +7123,7 @@ class FilePaneWidget(QWidget):
         self._name_drag = None
         if handle != 0 or getattr(self, "_column_prefs", None) is None:
             return
+        self._name_drag_scrolls = self._scrolls_sideways()
         neighbour = self._next_visible_after_name()
         if neighbour is None:
             return
@@ -6836,9 +7139,20 @@ class FilePaneWidget(QWidget):
         fit after each step may have given Name another width - taking the
         difference step by step made the next column grow by more than the
         mouse moved (80 px of mouse, 196 px of column). Name is never
-        dragged below the width it needs before any column steps aside
-        (_name_floor): further on, every other column of the pane went."""
+        dragged below the width it needs before the pane scrolls
+        (_name_floor).
+
+        While the pane scrolls sideways there is no room to move between
+        columns: the drag (begun there) widens or narrows Name itself, the
+        table growing or shrinking with it; the width holds for this
+        session (_name_wish), down to Name's floor."""
         header = self._table.horizontalHeader()
+        if self._name_drag is not None and self._name_drag_scrolls:
+            floor = self._name_floor(self._table.viewport().width())
+            self._name_wish = new if new > floor else None
+            self._fit_name_column()
+            return
+        self._name_wish = None
         neighbour = self._next_visible_after_name()
         drag = self._name_drag
         if drag is not None and drag[1] == neighbour:
@@ -6922,7 +7236,12 @@ class FilePaneWidget(QWidget):
         self._name_cap = None
         self._name_drag = None
         current = header.sectionSize(0)
-        if wanted > current:
+        if wanted > current and self._scrolls_sideways():
+            # No room to take from the next column: Name grows, the pane
+            # scrolls further (as a drag there does).
+            self._name_wish = wanted
+            self._fit_name_column()
+        elif wanted > current:
             header.resizeSection(0, wanted)  # -> _name_divider_dragged
         else:
             self._fit_name_column()
@@ -6949,14 +7268,7 @@ class FilePaneWidget(QWidget):
         menu = QMenu(self)
         for visual in range(header.count()):
             col = header.logicalIndex(visual)
-            label = (
-                self._model.headerData(
-                    col,
-                    Qt.Orientation.Horizontal,
-                    Qt.ItemDataRole.DisplayRole,
-                )
-                or tr("Column {n}").format(n=col)
-            )
+            label = self._model.column_label(col) or tr("Column {n}").format(n=col)
             action = menu.addAction(str(label))
             action.setCheckable(True)
             action.setChecked(col not in self._column_prefs.hidden)
@@ -7682,10 +7994,35 @@ class FilePaneWidget(QWidget):
         view = self._thumbs if self.view_mode == "thumbnails" else self._table
         if view is not None and view.isVisible() and view.isEnabled():
             view.setFocus(event.reason())
-        self.pane_focused.emit()
+        from ui import pane_roles as PR
+
+        if PR.user_focus(event.reason()):  # (not Qt moving the keyboard on by itself)
+            self.pane_focused.emit()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        from ui import pane_roles as PR
+
+        PR.watch(self)  # its window's pointer moves and keys (the hover activation)
 
     def enterEvent(self, event) -> None:
         super().enterEvent(event)
+        from core import pane_activation as PA
+        from ui import pane_roles as PR
+
+        if PA.activation_delay_ms() is None or getattr(self, "_shutting_down", False):
+            return
+        # Only a pointer moved into the pane in the window the user works
+        # in: the desktop reports an enter also when the screen is unlocked
+        # or a window above goes away, with the pointer resting (ui.pane_roles).
+        PR.watch(self)
+        state = PR.hover_may_start(self)
+        if state == "start":
+            self.start_hover_timer()
+        elif state in ("wait", "idle", "inactive"):
+            PR.clock().wait_for_motion(self, at_work=state != "idle")
+
+    def start_hover_timer(self) -> None:
         from core import pane_activation as PA
 
         delay = PA.activation_delay_ms()
@@ -7695,23 +8032,21 @@ class FilePaneWidget(QWidget):
     def leaveEvent(self, event) -> None:
         super().leaveEvent(event)
         self._hover_timer.stop()
+        from ui import pane_roles as PR
+
+        PR.clock().forget(self)
 
     def _activate_by_hover(self) -> None:
-        """The mouse rested here: become the active pane. Keyboard focus
-        follows only from another pane's file list - typing in a text field
-        must not land in a pane the mouse merely crossed."""
+        """The mouse rested here: become the active pane - in the window
+        the user works in only. Keyboard focus follows only from another
+        pane's file list or a shell's screen - typing in a text field must
+        not land in a pane the mouse merely crossed (ui.pane_roles)."""
+        from ui import pane_roles as PR
+
+        if not PR.window_active(self):
+            return
         self.pane_focused.emit()
-        focused = QApplication.focusWidget()
-        if focused is None or self.isAncestorOf(focused):
-            return
-        if not isinstance(focused, QAbstractItemView) and not isinstance(
-            focused.parent(), QAbstractItemView
-        ):
-            return
-        owner = focused.parent()
-        while owner is not None and not isinstance(owner, FilePaneWidget):
-            owner = owner.parent()
-        if owner is not None:
+        if PR.keyboard_may_follow(self):
             view = self._thumbs if self.view_mode == "thumbnails" else self._table
             view.setFocus()
 
@@ -7804,8 +8139,15 @@ class FilePaneWidget(QWidget):
         view.setFocus(Qt.FocusReason.ShortcutFocusReason)
 
     def eventFilter(self, watched, event) -> bool:
-        if event.type() in (QEvent.Type.FocusIn, QEvent.Type.MouseButtonPress):
+        if event.type() == QEvent.Type.MouseButtonPress:
             self.pane_focused.emit()
+        elif event.type() == QEvent.Type.FocusIn:
+            from ui import pane_roles as PR
+
+            # The window getting the focus back, a menu closing, Qt moving
+            # the keyboard on from a hidden widget: no choice of a pane.
+            if PR.user_focus(event.reason()):
+                self.pane_focused.emit()
 
         if (
             event.type() == QEvent.Type.KeyPress

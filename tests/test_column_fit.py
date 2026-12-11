@@ -294,7 +294,9 @@ def test_happy_with_kept_columns_the_others_keep_their_header_label():
     assert sum(w) == t.viewport().width(), w
 
 
-def test_edge_when_not_even_the_labels_fit_the_share_stays_proportional():
+def test_edge_when_not_even_the_labels_fit_the_view_scrolls_sideways():
+    """Squeezed in proportion the columns became "…" and nothing reached
+    them; now each keeps its header label and the view scrolls."""
     from ui.column_fit import ColumnFitter
 
     t = _ext_table()
@@ -304,3 +306,7 @@ def test_edge_when_not_even_the_labels_fit_the_share_stays_proportional():
     w = _widths(t)
     assert all(x >= h.minimumSectionSize() for x in w), w
     assert w[1] >= _kept_need(t, 1), w
+    for c in range(6):
+        assert w[c] >= min(h.sectionSizeHint(c), max(t.sizeHintForColumn(c), 1)), (c, w)
+    assert sum(w) > t.viewport().width(), w
+    assert t.horizontalScrollBar().maximum() == sum(w) - t.viewport().width()

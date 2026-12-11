@@ -323,7 +323,12 @@ def _settings_entries(window) -> list[Entry]:
 
 def collect(window) -> list[Entry]:
     """Every command of *window*: the menu bar's entries (in menu order),
-    the toolbar buttons that are in no menu, the Settings pages."""
+    the toolbar buttons that are in no menu, the Settings pages. A detached
+    workspace's window has no menus of its own: its main window's commands
+    (Close Pane among them), which act on the pane with the keyboard there."""
+    owner = vars(window).get("_owner")  # (ui.workspaces.WorkspaceWindow)
+    if owner is not None and not sip.isdeleted(owner):
+        window = owner
     out: list[Entry] = []
     seen: set[int] = set()
     menubar = window.menuBar()
@@ -644,7 +649,8 @@ class CommandPalette(QDialog):
 
 def open_palette(window, text: str = "") -> CommandPalette:
     """Ctrl+K: the window's palette (one per window), opened."""
-    palette = getattr(window, "_command_palette", None)
+    # (its own: a detached workspace window would hand out its main window's)
+    palette = vars(window).get("_command_palette")
     if palette is None or not _alive(palette):
         palette = CommandPalette(window)
         window._command_palette = palette

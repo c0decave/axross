@@ -85,9 +85,11 @@ class _StatefulNntp:
         c.close()
 
     def stop(self) -> None:
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self._srv.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self._srv.close()
-
-
 @pytest.fixture
 def session():
     srv = _StatefulNntp()

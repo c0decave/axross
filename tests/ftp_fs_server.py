@@ -101,6 +101,10 @@ class FtpFsServer:
     def close(self) -> None:
         self._closing = True
         try:
+            try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+                self._sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             self._sock.close()
         except OSError:
             pass

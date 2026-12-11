@@ -69,9 +69,11 @@ class Silent:
         self.closed = True
         for conn in self.conns:
             conn.close()
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.sock.close()
-
-
 @pytest.fixture
 def silent():
     server = Silent()

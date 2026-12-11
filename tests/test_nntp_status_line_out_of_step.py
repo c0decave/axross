@@ -55,9 +55,11 @@ class _Server:
             conn.close()
 
     def close(self):
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.sock.close()
-
-
 @pytest.fixture
 def serve():
     servers = []

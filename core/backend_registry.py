@@ -99,6 +99,15 @@ class BackendCapabilities:
     # kernel files there that list a size (4096, 0) a read does not
     # yield. Anywhere else such a folder is an ordinary one.
     machine_root: bool = False
+    # False for a backend that creates nothing - no folder, no file
+    # (Gopher, POP3, SLP, SVN, LDAP, Cisco Telnet, WMI): the file pane
+    # offers no New Folder, New File or Paste there (its mkdir and
+    # open_write only raise). Declared, never probed.
+    can_create: bool = True
+    # False for a backend whose mkdir only raises: no New Folder (F7) -
+    # NNTP and TFTP still post / upload files (New File, Paste). False
+    # wherever can_create is (tests/test_declared_caps_match_the_code.py).
+    can_mkdir: bool = True
 
 
 # Pre-built capability sets for common backend types
@@ -251,6 +260,8 @@ IMAP_CAPS = BackendCapabilities(
 )
 POP3_CAPS = BackendCapabilities(
     # POP3 is fundamentally read-only: every write surface refused.
+    can_create=False,
+    can_mkdir=False,
     can_chmod=False,
     can_symlink=False,
     can_rename=False,
@@ -264,6 +275,8 @@ POP3_CAPS = BackendCapabilities(
 GOPHER_CAPS = BackendCapabilities(
     # RFC 1436: read-only, no rename, no chmod, no streaming write,
     # no disk usage. Selectors are case-sensitive.
+    can_create=False,
+    can_mkdir=False,
     can_chmod=False,
     can_symlink=False,
     can_rename=False,
@@ -277,6 +290,7 @@ GOPHER_CAPS = BackendCapabilities(
 )
 NNTP_CAPS = BackendCapabilities(
     # Read-mostly: list groups + articles, read+post; no rename/chmod/symlink.
+    can_mkdir=False,  # groups are the server's; an article is posted (open_write)
     can_chmod=False,
     can_symlink=False,
     can_rename=False,
@@ -309,6 +323,7 @@ DBFS_CAPS = BackendCapabilities(
 GIT_CAPS = replace(DBFS_CAPS, has_disk_usage=False)
 TFTP_CAPS = BackendCapabilities(
     # TFTP is read+write but with no rename/chmod/listing/seek.
+    can_mkdir=False,  # no folders; files are uploaded (open_write)
     can_chmod=False,
     can_symlink=False,
     can_rename=False,
@@ -394,6 +409,8 @@ WINRM_CAPS = BackendCapabilities(
 )
 WMI_CAPS = BackendCapabilities(
     # Metadata-only by design — every mutation / IO entry point raises.
+    can_create=False,
+    can_mkdir=False,
     can_chmod=False,
     can_symlink=False,
     can_rename=False,
@@ -1054,7 +1071,9 @@ def init_registry() -> None:
             module="core.pjl_client",
             class_name="PjlSession",
             default_port=9100,
-            capabilities=GOPHER_CAPS,  # read-mostly + no chmod/symlink
+            # read-mostly + no chmod/symlink - but it uploads files and
+            # makes folders where the printer's PJL stack does
+            capabilities=replace(GOPHER_CAPS, can_create=True, can_mkdir=True),
             credential_kind=CredentialKind.NONE,
         )
     )
@@ -1263,6 +1282,8 @@ def init_registry() -> None:
             required_extra="ldap",
             available=_check_available("ldap3"),
             capabilities=BackendCapabilities(
+                can_create=False,
+                can_mkdir=False,
                 can_chmod=False,
                 can_symlink=False,
                 can_rename=False,

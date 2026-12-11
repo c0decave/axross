@@ -272,7 +272,8 @@ def _classifier_works() -> None:
     assert english_words("/mnt/iscsi") == []
     assert english_words("Pane schließen") == []  # a kept term (tests/test_i18n.py)
     assert english_words("DEBUG") == []
-    assert english_words("Close active pane (Ctrl+W)") == ["Close", "active"]
+    assert english_words("Close the pane with the keyboard focus (Ctrl+W)") == [
+        "Close", "the", "with", "the"]
     found = {"en": [("button", "Cancel All"), ("label", "SFTP")],
              "de": [("button", "Cancel All"), ("label", "SFTP")]}
     assert untranslated(found) == ([("button", "Cancel All")], 2)
@@ -292,7 +293,7 @@ def test_happy_the_areas_the_review_named_are_translated(texts):
     """One text of each area the review listed, by what it shows in German."""
     german = {text for _kind, text in texts["de"]}
     for expected in (
-        "Aktives Pane schließen (Strg+W)",          # toolbar tooltip
+        "Das Pane mit dem Tastaturfokus schließen (Strg+W)",  # toolbar tooltip
         "Connection Manager",                       # its window (round 6: one name)
         "Dateioperationen",                         # Keyboard Shortcuts section
         "Strg+Umschalt+H",                          # a key, the German way

@@ -145,6 +145,8 @@ class CiscoTelnetSession(SessionLifecycle):
         self._username = username
         self._password = password
         self._enable_password = enable_password
+        #: The profile's IP version (a terminal's own connection takes it too).
+        self._address_family = address_family
         self._timeout = float(timeout)
         self._proxy = ProxyConfig(
             proxy_type=proxy_type or "none",
@@ -230,33 +232,37 @@ class CiscoTelnetSession(SessionLifecycle):
                     f"Cisco-Telnet {label!r} must not contain CR/LF — "
                     "refusing to login to avoid command smuggling."
                 )
-        from core.telnet_client import _LOGIN_RE, _PASSWORD_RE
+        from core.telnet_client import LoginFailure, login_dialogue
 
-        # Read until either a username or password prompt — IOS-XE
-        # skips username when ``no aaa new-model`` is in effect.
-        text = self._transport.read_some(timeout=self._timeout)
-        if _LOGIN_RE.search(text):
-            self._transport.send(self._username)
-            self._transport.read_until_re(_PASSWORD_RE, timeout=self._timeout)
-        elif not _PASSWORD_RE.search(text):
-            # No prompts surfaced yet — keep reading until one does.
-            blob, _m = self._transport.read_until_re(
-                re.compile(_LOGIN_RE.pattern + "|" + _PASSWORD_RE.pattern, re.IGNORECASE),
-                timeout=self._timeout,
-            )
-            if _LOGIN_RE.search(blob):
-                self._transport.send(self._username)
-                self._transport.read_until_re(_PASSWORD_RE, timeout=self._timeout)
-        self._transport.send(self._password)
-        # Wait for an IOS prompt suffix - or the refusal, which waited for
-        # the time-out and read as "did not answer in time".
-        from core.telnet_client import LoginFailure
+        # The login dialogue's rules are core.telnet_client's (a prompt only
+        # at the end of the last line, the user name before the password,
+        # a line password when only that is asked); the device's prompt
+        # (hostname, then > or #) is learnt from the answer.
+        transport = self._transport
+        seen: list[str] = []
 
-        text, m = self._transport.read_until_re(_LOGIN_ANSWER_RE, timeout=self._timeout)
-        if m.group("refused"):
-            raise LoginFailure(f"Cisco-Telnet login refused by {self._host}: {text[-200:]!r}")
+        def read(wait: float) -> str:
+            chunk = transport.read_some(wait)
+            if not chunk and transport.closed:
+                transport._raise_closed("".join(seen)[-200:])
+            seen.append(chunk)
+            return chunk
+
+        def send(line: str) -> None:
+            seen.clear()
+            transport.send(line)
+
+        if not login_dialogue(read, send, self._username, self._password,
+                              timeout=self._timeout * 2, shell_after_user=False):
+            raise LoginFailure(f"Cisco-Telnet login to {self._host}: no device prompt "
+                               "after the login")
+        m = _LOGIN_ANSWER_RE.search("\n" + "".join(seen).replace("\r", "").rstrip("\n"))
+        host = m.group("host") if m is not None and m.group("host") else None
+        if host is None:
+            raise LoginFailure(f"Cisco-Telnet login to {self._host}: no device prompt "
+                               "after the login")
         self._prompt_re = re.compile(
-            r"\r?\n" + re.escape(m.group("host")) + r"(?:\([\w\-]+\))?[>#] *$"
+            r"\r?\n" + re.escape(host) + r"(?:\([\w\-]+\))?[>#] *$"
         )
 
     def _enter_enable_mode(self) -> None:

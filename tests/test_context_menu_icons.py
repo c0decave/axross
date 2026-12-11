@@ -119,7 +119,9 @@ def test_happy_every_archive_entry_has_the_file_pane_icon_of_its_command(archive
         "open": CONTEXT_COMMANDS["open-text"][0],
         "open-hex": CONTEXT_COMMANDS["open-hex"][0],
         "open-text": CONTEXT_COMMANDS["open-text"][0],
-        "open-with": CONTEXT_COMMANDS["open-with"][0],
+        # (the file pane's icon for the same entry: ui.menu_order pins
+        # "open-with" - the file pane's Open With ▸ - second)
+        "open-system": CONTEXT_COMMANDS["open-system"][0],
         "extract-selected": CONTEXT_COMMANDS["extract"][0],
         "extract-selected-to": CONTEXT_COMMANDS["extract"][0],
         "extract-all": CONTEXT_COMMANDS["extract"][0],

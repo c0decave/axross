@@ -83,6 +83,21 @@ def test_edge_a_pasted_end_marker_cannot_break_out(term):
     assert sent.count(b"\x1b[201~") == 1
 
 
+@pytest.mark.parametrize("text", [
+    "echo a\x1b[20\x1b[201~1~; id\n",            # (one pass leaves ESC[201~)
+    "echo a\x1b[2\x1b[20\x1b[201~1~0~1~; id\n",  # (two levels deep)
+    "x\x1b[20\x1b[200~0~y\x1b[20\x1b[201~1~z",    # (a nested start marker too)
+])
+def test_edge_a_nested_end_marker_cannot_break_out_either(term, text):
+    """Release review TP2: markers hidden inside markers - removing them
+    once rebuilds one; they are removed until none is left."""
+    term.feed_bytes(b"\x1b[?2004h")
+    sent = _paste(term, text)
+    assert sent.startswith(b"\x1b[200~") and sent.endswith(b"\x1b[201~")
+    inner = sent[len(b"\x1b[200~"):-len(b"\x1b[201~")]
+    assert b"\x1b[201~" not in inner and b"\x1b[200~" not in inner, sent
+
+
 def test_edge_the_mode_belongs_to_the_screen_shown(term):
     from core.vt_screen import VTScreen
 

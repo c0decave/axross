@@ -934,6 +934,74 @@ class SaveResult:
 SAVED = SaveResult(True)
 
 
+#: How many "(copy N)" names :func:`clone_name` tries before the neutral
+#: fallback - it runs on the GUI thread and must always end at once.
+CLONE_NAME_TRIES = 1000
+
+
+def _clone_base(name: str) -> str:
+    """*name* without what reserves it as a keyring entry name (a profile file
+    from before the name check may hold such a name): ``:secret:`` becomes
+    ``-secret-``, an ``llm-profile:`` prefix is dropped."""
+    from core.credentials import _SECRET_INFIX, LLM_API_KEY_PREFIX
+
+    infix = f":{_SECRET_INFIX}:"
+    while infix in name:
+        name = name.replace(infix, f"-{_SECRET_INFIX}-")
+    while name.startswith(LLM_API_KEY_PREFIX):
+        name = name[len(LLM_API_KEY_PREFIX):]
+    return name.strip()
+
+
+def clone_name(name: str, taken) -> str:
+    """The name of a copy of the profile *name*: "<name> (copy)", or
+    "<name> (copy 2)", "(copy 3)", ... - the first one not in *taken* (and
+    usable as a profile name: :func:`profile_name_problem`). A reserved part
+    of *name* is left out of the copy's (:func:`_clone_base`); the search is
+    bounded (:data:`CLONE_NAME_TRIES`), then a neutral "copy N" - it never
+    loops on (it runs on the GUI thread)."""
+    from core.i18n import tr
+
+    taken = set(taken)
+
+    def usable(candidate: str) -> bool:
+        return (candidate not in taken and candidate != LOCAL_SHELL_NAME
+                and not profile_name_problem(candidate))
+
+    base = _clone_base(name)
+    if base:
+        candidate = tr("{name} (copy)").format(name=base)
+        if usable(candidate):
+            return candidate
+        for number in range(2, CLONE_NAME_TRIES + 2):
+            candidate = tr("{name} (copy {n})").format(name=base, n=number)
+            if usable(candidate):
+                return candidate
+    # (each of the taken names rules out one number at most: one of these is free)
+    for number in range(1, len(taken) + 3):
+        candidate = tr("copy {n}").format(n=number)
+        if usable(candidate):
+            return candidate
+    import secrets
+
+    return f"copy {secrets.token_hex(4)}"
+
+
+def clone_profile(source: ConnectionProfile, name: str) -> ConnectionProfile:
+    """A new profile *name* with every setting of *source* - and none of its
+    secrets: no password and no proxy password (both live in the keyring
+    under the source's name and are never read for a copy), and the
+    keyring-kept fields (:data:`SENSITIVE_PROFILE_FIELDS`) empty even when
+    *source* has read them already. A copy usually points at another host:
+    the source's password must not go there unasked. *source* is not
+    changed. Key file paths and all other settings are copied; trusted
+    host keys stay per host and port (known_hosts), nothing to copy."""
+    import dataclasses
+
+    blank = {field_name: "" for field_name in SENSITIVE_PROFILE_FIELDS}
+    return dataclasses.replace(source, name=name, _proxy_password_override=None, **blank)
+
+
 class ProfileManager:
     """Manages saved connection profiles."""
 

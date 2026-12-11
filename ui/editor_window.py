@@ -1102,6 +1102,17 @@ class EditorWindow(QMainWindow):
         self._action(file_menu, "&Reload", lambda: self.reload_current())
         file_menu.addSeparator()
         self._action(file_menu, "&Close Tab", lambda: self.close_tab(self.tabs.currentIndex()), "Ctrl+W")
+        # The window's [x] as a menu entry and a key (a tiling window manager
+        # draws no title bar): close() - every unsaved tab asks (closeEvent).
+        self.close_window_action = self._action(file_menu, "Close &Window", lambda: self.close(),
+                                                "Ctrl+Shift+W")
+        file_menu.addSeparator()
+        # Ctrl+Q, not StandardKey.Quit: that one is empty on Windows, and
+        # axross's main window has Ctrl+Q too (macOS reads it as Cmd+Q).
+        self.quit_action = self._action(file_menu, "&Quit", lambda: self.quit_program(), "Ctrl+Q")
+        self.quit_action.setMenuRole(QAction.MenuRole.QuitRole)
+        self.quit_action.setStatusTip(
+            tr("Quit {name}; unsaved changes are asked about first").format(name=program_name()))
         edit = bar.addMenu(tr("&Edit"))
         for text, name, shortcut in (("&Undo", "undo", "Ctrl+Z"), ("&Redo", "redo", "Ctrl+Y"),
                                      ("Cu&t", "cut", "Ctrl+X"), ("&Copy", "copy", "Ctrl+C"),
@@ -1130,6 +1141,22 @@ class EditorWindow(QMainWindow):
         encodings = fmt.addMenu(tr("En&coding"))
         for label, codec, bom in ENCODINGS:
             self._action(encodings, label, lambda _c=False, c=codec, b=bom: self.set_encoding(c, bom=b))
+
+    def quit_program(self) -> bool | None:
+        """File > Quit (Ctrl+Q). Inside axross - a main window owns this
+        window - it is axross's own Quit: the main window's close, which asks
+        in turn about phone writes, unsaved scripts, running transfers,
+        keyring writes, this window's unsaved tabs, then the editor and
+        viewer windows of their own and FUSE mounts. A No or Cancel stops it
+        there; what closed before (this window, when a later window's
+        question is cancelled) stays closed. On its own (axross-markdown) it
+        is quit_windows(), and returns what that returns. Inside axross:
+        whether the main window closed - False also while the editor's save
+        runs, axross closing once it is written (_quit_after_editor)."""
+        owner = self.parentWidget()
+        if owner is not None:
+            return owner.window().close()
+        return quit_windows()
 
     def _editor_call(self, name: str) -> None:
         tab = self.current_tab()
@@ -2117,3 +2144,127 @@ class EditorWindow(QMainWindow):
         tab.mark_modified()
         self._update_status()
 
+
+#: The quit of a program of its own (quit_windows) under way: "asking" while
+#: its windows are asked, "wait" the timer waiting for an editor's save
+#: (when_closed_after_saves), "editor" that editor. A second Quit meanwhile -
+#: the menu again, Ctrl+Q in a viewer, the platform's Quit - is that one: two
+#: waits ran quit_windows twice, and the second closed the viewers while the
+#: first still asked about the next tab (review of quit-menu, F2).
+_QUIT: dict = {"asking": False, "wait": None, "editor": None}
+
+def _quit_under_way() -> bool:
+    if _QUIT["asking"]:
+        return True
+    wait = _QUIT["wait"]
+    return wait is not None and not sip.isdeleted(wait) and wait.isActive()
+
+
+def quit_windows() -> bool | None:
+    """Quit for a program of its own made of axross's tools (axross-markdown:
+    File > Quit in its editor, Ctrl+Q in its viewers, and the platform's
+    Quit - routed here by ui.standalone_app). Every editor window closes
+    first, each asking about its unsaved tabs exactly as its own close does
+    (closeEvent). A Cancel stops the quit there: that editor window and every
+    window not closed yet stay open (an editor window closed before it - its
+    tabs saved or discarded - stays closed; axross-markdown has one editor
+    window). Then every other window closes and the program ends.
+
+    True: every window closed and the program ends (QApplication.exit(0));
+    False: a window was kept. None: a Save asked for runs in the background -
+    the window closes once it is written and the quit goes on by itself; a
+    save that fails or is cancelled keeps the window and ends the quit
+    there. None as well for a Quit while one is under way: while it asks it
+    is that one; while it waits for a save that still runs the editor's
+    close offers Close Anyway / Keep Waiting, else the wait is said again
+    in the editor's status bar."""
+    from PyQt6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if app is None:
+        return True
+    if _quit_under_way():
+        editor = _QUIT["editor"]
+        if editor is None or sip.isdeleted(editor) or _QUIT["wait"] is None:
+            return None
+        if not _QUIT["asking"] and editor._busy:  # noqa: SLF001 - its save still runs
+            # A save that hangs (a server that never answers): its close offers
+            # Close Anyway / Keep Waiting (release review 0.15.186, N6-L3) - the
+            # quit's one wait goes on either way and sees it close.
+            editor.close()
+        else:
+            _say_quit_waits(editor)
+        return None
+    _QUIT["asking"] = True
+    try:
+        editors = [w for w in app.topLevelWidgets()
+                   if isinstance(w, EditorWindow) and not sip.isdeleted(w) and w.parentWidget() is None]
+        for editor in editors:
+            if editor.close():
+                continue
+            if editor._close_after_saves:  # noqa: SLF001 - its close waits for its saves
+                _quit_once_closed(editor)
+                return None
+            return False
+        app.closeAllWindows()
+        if any(w.isVisible() for w in app.topLevelWidgets() if not sip.isdeleted(w)):
+            return False  # (a window that asks for something of its own kept itself)
+    finally:
+        _QUIT["asking"] = False
+    # exit(), not quit(): no QEvent.Quit (routed here again) and no round trip
+    # through the platform (macOS: [NSApp terminate:]) that could refuse it.
+    app.exit(0)
+    return True
+
+
+
+def when_closed_after_saves(editor: EditorWindow, then, gave_up=None) -> QTimer:
+    """*then()* once *editor* - whose close waits for the saves it asked for
+    (closeEvent, _close_after_saves) - has closed; *gave_up()* (when given)
+    once it stays open: a save failed, or a Cancel at the next tab's
+    question. A Quit goes on with it: axross's main window
+    (_quit_after_editor) and quit_windows(). It gives up only after two
+    looks 0.1 s apart with no save under way, none waited for and no
+    question open (QApplication.activeModalWidget): between one tab's save
+    and the next tab's question the window is briefly in none of these
+    states, and while that question is open it is in none of them for as
+    long as the user takes - a single look without the question check ended
+    the quit there, and the window closed after a second Save without it."""
+    from PyQt6.QtWidgets import QApplication
+
+    timer = QTimer(QApplication.instance())
+    timer.setInterval(100)
+    idle = [0]
+
+    def stop() -> None:
+        timer.stop()
+        timer.deleteLater()
+
+    def check() -> None:
+        if sip.isdeleted(editor) or not editor.isVisible():
+            stop()
+            then()
+            return
+        waiting = editor._close_after_saves or editor._busy  # noqa: SLF001 - the window's own state
+        idle[0] = 0 if waiting or QApplication.activeModalWidget() is not None else idle[0] + 1
+        if idle[0] >= 2:
+            stop()  # (it stays: its save failed or was cancelled)
+            if gave_up is not None:
+                gave_up()
+
+    timer.timeout.connect(check)
+    timer.start()
+    return timer
+
+
+def _quit_once_closed(editor: EditorWindow) -> None:
+    """quit_windows() again once *editor* has closed after its saves - the
+    one wait of the quit (_QUIT)."""
+    _QUIT["wait"] = when_closed_after_saves(editor, quit_windows)
+    _QUIT["editor"] = editor
+    _say_quit_waits(editor)
+
+
+def _say_quit_waits(editor: EditorWindow) -> None:
+    editor.statusBar().showMessage(
+        tr("{name} quits once the editor has saved…").format(name=program_name()), 10000)

@@ -89,3 +89,126 @@ def test_sad_git_does_not_claim_disk_usage() -> None:
 @pytest.mark.parametrize("proto", ["onedrive", "sharepoint", "gdrive", "dropbox"])
 def test_sad_cloud_backends_declare_their_native_copy(proto) -> None:
     assert br.get(proto).capabilities.can_server_side_copy is True
+
+
+# -- can_create / can_mkdir: what the file pane offers in a folder ------------------------
+#
+# The empty-folder hint, New Folder (F7), New File and Paste refuse where a backend
+# declares it creates nothing (ui.pane_hints.declared_create). A wrong False
+# takes New Folder, uploads and Paste from a backend that has them (PJL
+# re-enables what GOPHER_CAPS switches off); a wrong True offers what only
+# raises.
+
+#: protocol id -> (can_create, can_mkdir), for every backend that is not (True, True).
+CREATE_TABLE = {
+    "cisco-telnet": (False, False),
+    "gopher": (False, False),
+    "ldap": (False, False),
+    "pop3": (False, False),
+    "slp": (False, False),
+    "svn": (False, False),
+    "wmi": (False, False),
+    "nntp": (True, False),   # an article is posted (open_write); groups are the server's
+    "tftp": (True, False),   # files are uploaded; no folders
+}
+
+
+def _class_index() -> dict:
+    """Every class defined in core/ by name: (its AST node, its file), read
+    from the source - no import, so a backend whose SDK is not installed
+    is checked as well."""
+    import ast
+
+    index: dict = {}
+    for path in sorted((Path(__file__).resolve().parents[1] / "core").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef):
+                index.setdefault(node.name, (node, path))
+    return index
+
+
+def _only_raises(index: dict, class_name: str, name: str) -> bool | None:
+    """Whether the method *name* of the core class *class_name* (or the
+    first base, by name, that defines it) is one ``raise`` - a docstring
+    aside. None when it cannot be found in core/."""
+    import ast
+
+    todo, seen = [class_name], set()
+    while todo:
+        current = todo.pop(0)
+        if current in seen or current not in index:
+            continue
+        seen.add(current)
+        node, _path = index[current]
+        for item in node.body:
+            if isinstance(item, ast.FunctionDef) and item.name == name:
+                body = item.body
+                if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value,
+                                                                         ast.Constant):
+                    body = body[1:]
+                return len(body) == 1 and isinstance(body[0], ast.Raise)
+        todo.extend(ast.unparse(base).rsplit(".", 1)[-1] for base in node.bases)
+    return None
+
+
+def _registered():
+    br.ensure_initialized()
+    return br.all_backends()
+
+
+@pytest.mark.parametrize("info", _registered(), ids=lambda i: i.protocol_id)
+def test_happy_can_create_and_can_mkdir_per_backend(info) -> None:
+    """Every registered backend - read from the registry, no import: none
+    is left out because its SDK is missing."""
+    caps = info.capabilities
+    assert (caps.can_create, caps.can_mkdir) == CREATE_TABLE.get(info.protocol_id,
+                                                                 (True, True))
+
+
+def test_happy_the_create_table_names_registered_backends() -> None:
+    known = {info.protocol_id for info in _registered()}
+    assert set(CREATE_TABLE) <= known
+
+
+def test_happy_pjl_keeps_new_folder_upload_and_paste() -> None:
+    """PJL shares GOPHER_CAPS but writes and makes folders on many stacks."""
+    caps = br.get("pjl").capabilities
+    assert caps.can_create is True and caps.can_mkdir is True
+    assert br.GOPHER_CAPS.can_create is False
+
+
+def test_sad_the_create_flags_match_the_code() -> None:
+    """can_create False exactly where mkdir and open_write only raise;
+    can_mkdir False exactly where mkdir only raises. Read from the source
+    of every registered backend (no import): one whose methods cannot be
+    found fails here, by name - it is never skipped."""
+    index = _class_index()
+    wrong, unknown = [], []
+    for info in _registered():
+        mkdir_raises = _only_raises(index, info.class_name, "mkdir")
+        write_raises = _only_raises(index, info.class_name, "open_write")
+        if mkdir_raises is None or write_raises is None:
+            unknown.append(info.protocol_id)
+            continue
+        caps = info.capabilities
+        if caps.can_create != (not (mkdir_raises and write_raises)):
+            wrong.append((info.protocol_id, "can_create", caps.can_create))
+        if caps.can_mkdir != (not mkdir_raises):
+            wrong.append((info.protocol_id, "can_mkdir", caps.can_mkdir))
+    assert unknown == [], f"mkdir / open_write not found in core/ for: {unknown}"
+    assert wrong == []
+
+
+def test_sad_the_file_pane_reads_the_declared_flags() -> None:
+    """ui.pane_hints.declared_create goes by the registry entry of the
+    backend's class (no request to the connection)."""
+    pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
+    from core.ram_fs import RamFsSession
+    from ui.pane_hints import declared_create
+
+    for protocol_id, expected in CREATE_TABLE.items():
+        info = br.get(protocol_id)
+        stand_in = type(info.class_name, (RamFsSession,), {})()
+        assert declared_create(stand_in) == expected, protocol_id
+    assert declared_create(RamFsSession()) == (True, True)

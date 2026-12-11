@@ -412,7 +412,10 @@ def test_happy_e2e_click_asks_the_password_and_opens_a_shell_in_the_folder(
 
 def test_happy_e2e_the_bookmarks_menu_entry_names_the_host(win, monkeypatch) -> None:
     _add(win, _host_bm("menu box"))
-    action = next(a for a in win._bookmarks_menu.actions() if a.text().startswith("menu box"))
+    # (under Bookmarks > Shells: the shell bookmarks apart from the folders)
+    shells = next(a.menu() for a in win._bookmarks_menu.actions()
+                  if a.menu() is not None and a.text().replace("&", "") == "Shells")
+    action = next(a for a in shells.actions() if a.text().startswith("menu box"))
     assert action.text() == "menu box  [Terminal: alice@10.0.0.5:22]"
 
 
@@ -471,6 +474,49 @@ def test_sad_e2e_an_unknown_host_key_is_asked_and_a_no_opens_nothing(win, monkey
         assert _wait(lambda: critical.call_count == 1)
     assert len(questions) == 1 and questions[0].host == "10.0.0.5"
     assert len(win._terminal_panes) == before and fake.live == {}
+
+
+def _changed_key_error():
+    from core.host_key_change import StoredHostKey
+    from core.ssh_client import HostKeyMismatchError
+
+    old = StoredHostKey("~/.ssh/known_hosts", 3, "ssh-ed25519", "OLDFP", b"old")
+    return HostKeyMismatchError("10.0.0.5", "ssh-ed25519", "NEWFP", hostname="10.0.0.5",
+                                port=22, old_keys=(old,), new_key=object())
+
+
+@pytest.mark.parametrize("answer", ["replace", "cancel"])
+def test_e2e_a_changed_host_key_asks_host_key_changed(win, monkeypatch, answer) -> None:
+    """The terminal path asks the same Host Key Changed question as Connect
+    (ui.host_key_dialog via MainWindow._confirm_unknown_host); its answer
+    reaches the connect, Cancel opens nothing."""
+    from core.host_key_change import REPLACE_HOST_KEY
+
+    error = _changed_key_error()
+    fake = _FakeConnections(win._connection_manager, monkeypatch, host_key_error=error)
+    _answers(monkeypatch, "pw")
+    questions: list = []
+
+    def ask(parent, err):
+        questions.append((parent, err))
+        err.declined = answer != "replace"
+        return REPLACE_HOST_KEY if answer == "replace" else False
+
+    monkeypatch.setattr("ui.host_key_dialog.ask_changed_host_key", ask)
+    name = f"changed key {answer}"
+    _add(win, _host_bm(name))
+    before = len(win._terminal_panes)
+    with mock.patch("ui.main_window.QMessageBox.critical"), \
+            mock.patch("ui.main_window.QMessageBox.information"):
+        _click_sidebar(win, name)
+        assert _wait(lambda: len(questions) == 1)
+        if answer == "replace":
+            assert _wait(lambda: len(win._terminal_panes) == before + 1)
+        else:
+            pump(0.3)
+    assert questions == [(win, error)]
+    if answer == "cancel":
+        assert len(win._terminal_panes) == before and fake.live == {}
 
 
 def test_sad_e2e_a_cancelled_password_prompt_connects_nothing(win, monkeypatch) -> None:

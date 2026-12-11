@@ -306,6 +306,17 @@ def _classify(exc: BaseException, subject: str) -> str | None:
     if "RevokedHostKeyError" in names:
         return tr("The host key of {host} is marked revoked in known_hosts. Do not connect; "
                   "ask the server's administrator.").format(host=getattr(exc, "host", host))
+    if "HostKeyChangedAgainError" in names:
+        return tr("{host} showed yet another host key after the old one was replaced. axross "
+                  "did not connect and trusts only the key you confirmed. Check the "
+                  "fingerprint with the server's administrator.").format(
+                      host=getattr(exc, "host", host))
+    if "HostKeyMismatchError" in names and getattr(exc, "declined", False):
+        # Cancel in "Host Key Changed": the question was just asked.
+        return tr("Not connected: the host key of {host} changed and the old key was kept. "
+                  "If you know why it changed (the server was reinstalled, its keys "
+                  "rotated), connect again and replace it.").format(
+                      host=getattr(exc, "host", host))
     if "HostKeyMismatchError" in names or "BadHostKeyException" in names:
         return tr("The host key of {host} has changed since the last connection. That can "
                   "be an attack: check the new fingerprint with the server's administrator "

@@ -16,6 +16,10 @@ import logging
 import sys
 import traceback
 from collections.abc import Callable
+from pathlib import Path
+
+from core import gui_watchdog, log_config
+from core.crash_log import open_crash_log
 
 log = logging.getLogger(__name__)
 
@@ -227,12 +231,115 @@ def fill_theme_menu(menu, app, name: str) -> None:
     group.triggered.connect(chosen)
 
 
+#: Carried by the application while it hands a QEvent.Quit to Qt's own
+#: handling (routed_quit_application's fallback): that one passes through.
+OWN_QUIT = "_ax_own_quit"
+
+
+def routed_quit_application(quit_handler: Callable[[], object]):
+    """A QApplication class whose QEvent.Quit goes to *quit_handler* - the
+    program's own Quit, which asks its windows in order (axross-markdown:
+    ui.editor_window.quit_windows) - instead of Qt's closeAllWindows().
+
+    Qt sends QEvent.Quit to the application for QCoreApplication.quit()
+    (the build's start test too), once the last window has closed, and for
+    the platform's own Quit: on macOS the application menu's Quit while a
+    window without a menu bar is in front and Dock > Quit
+    (applicationShouldTerminate - the event refused cancels the
+    termination). Qt's own handling closed the windows in any order: a
+    Cancel at the editor's question left the viewers closed, and a Save
+    never went on. Here the event is refused and *quit_handler* runs at a
+    later turn; it ends the program itself (QApplication.exit).
+
+    * One at a time: a Quit while the handler runs (its question open) or
+      while one already waits to run is that one - never a second call.
+    * A question open (any application-modal window - the editor's own close
+      asking about a tab): the handler waits until it is answered; run in
+      the middle of it, the quit closed the viewers while the user could
+      still say Cancel.
+    * A handler that raises is logged and Qt's own quit runs instead (the
+      windows' closes still ask); from then on every QEvent.Quit is Qt's
+      own. Without that the program could not be quit at all - each Quit,
+      and each error window closing as the last window, called the broken
+      handler again."""
+    from PyQt6.QtCore import QEvent, QTimer
+    from PyQt6.QtWidgets import QApplication
+
+    class RoutedQuitApplication(QApplication):
+        def __init__(self, *args) -> None:
+            super().__init__(*args)
+            #: pending: a call waits for its turn; running: the handler runs;
+            #: broken: it raised - Qt's own quit from then on.
+            self.ax_quit = {"pending": False, "running": False, "broken": False}
+
+        def event(self, e) -> bool:  # noqa: N802 - Qt
+            if (e.type() == QEvent.Type.Quit and not getattr(self, OWN_QUIT, False)
+                    and not self.ax_quit["broken"]):
+                e.ignore()  # (the platform's termination: cancelled - the handler quits)
+                state = self.ax_quit
+                if not state["pending"] and not state["running"]:
+                    state["pending"] = True
+                    QTimer.singleShot(0, self._ax_quit_now)
+                return True
+            return super().event(e)
+
+        def _ax_quit_now(self) -> None:
+            if QApplication.activeModalWidget() is not None:
+                QTimer.singleShot(100, self._ax_quit_now)  # (once the question is answered)
+                return
+            state = self.ax_quit
+            state["pending"] = False
+            state["running"] = True
+            try:
+                quit_handler()
+            except Exception:  # noqa: BLE001 - never a program that cannot be quit
+                log.exception("The program's Quit failed: Qt's own quit instead")
+                state["broken"] = True
+                setattr(self, OWN_QUIT, True)
+                try:
+                    self.quit()
+                finally:
+                    setattr(self, OWN_QUIT, False)
+            finally:
+                state["running"] = False
+
+    return RoutedQuitApplication
+
+
+def diagnostics(name: str, version: str | None = None, *, debug: bool = False, verbose: bool = False):
+    """What axross has for a hang or a crash, for the standalone program
+    *name*: its log file in its own state folder
+    (``~/.local/state/<name>/logs/<name>.log``, Settings > Logging's levels
+    and size, as axross's), and crash.log beside it - a header line per
+    start, every thread's stack at a fatal signal and on ``kill -USR1 <pid>``
+    (core.crash_log). *debug* / *verbose*: the log on the terminal too
+    (core.log_config.configure), DEBUG with *debug*. The crash.log handle
+    (for core.gui_watchdog), or None."""
+    if version is None:
+        try:
+            from axross._version import __version__ as version
+        except ImportError:
+            version = "?"
+    folder = Path.home() / ".local" / "state" / name / "logs"
+    try:
+        log_config.configure(folder / f"{name}.log", debug=debug, verbose=verbose)
+    except Exception:  # noqa: BLE001 - a start never fails over its log
+        logging.getLogger(__name__).warning("%s: no log file this run", name, exc_info=True)
+    _path, handle = open_crash_log(folder, name, version)
+    return handle
+
+
 def run(name: str, title: str, icon_name: str, build: Callable, argv: list[str] | None = None,
-        *, smoke_ms: int | None = None, multimedia: bool = False) -> int:
+        *, smoke_ms: int | None = None, multimedia: bool = False,
+        quit_handler: Callable[[], object] | None = None, version: str | None = None,
+        debug: bool = False, verbose: bool = False) -> int:
     """Start the program: *build(app, args)* makes and shows its window and
     returns a callable run before the exit (or None). *smoke_ms*: quit after
     that many milliseconds (a start test of a build). *multimedia*: it
-    plays sound (and its frozen build starts itself as the probe's child)."""
+    plays sound (and its frozen build starts itself as the probe's child).
+    *quit_handler*: the program's own Quit, which every QEvent.Quit is
+    routed to (routed_quit_application). *debug* / *verbose*: the log on
+    the terminal too (diagnostics)."""
     argv = list(sys.argv if argv is None else argv)
     # As axross's main(): a frozen build gives the process the environment it
     # started with, so no child (a browser, a file manager, Qt's own) loads
@@ -251,6 +358,7 @@ def run(name: str, title: str, icon_name: str, build: Callable, argv: list[str] 
             return 1
         return _child_main()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    crash_file = diagnostics(name, version, debug=debug, verbose=verbose)
     install_excepthook(title)
     prepare_process(multimedia=multimedia)
     from PyQt6.QtCore import QTimer
@@ -261,7 +369,8 @@ def run(name: str, title: str, icon_name: str, build: Callable, argv: list[str] 
     # tool's own arguments go to build() (main.qt_argv for axross itself).
     from core.qt_start import qt_argv
 
-    app = QApplication(qt_argv(argv[:1], name))
+    app_class = QApplication if quit_handler is None else routed_quit_application(quit_handler)
+    app = app_class(qt_argv(argv[:1], name))
     app.setApplicationName(name)
     app.setOrganizationName("axross")
     app.setDesktopFileName(name)
@@ -277,7 +386,12 @@ def run(name: str, title: str, icon_name: str, build: Callable, argv: list[str] 
         app.aboutToQuit.connect(before_exit)
     if smoke_ms is not None:
         QTimer.singleShot(smoke_ms, app.quit)
+    # A window that stops answering for 10 s writes its stacks to crash.log
+    # (core.gui_watchdog), once its window is up.
+    watchdog = gui_watchdog.start_for(crash_file, app, program=name)
     status = app.exec()
+    if watchdog is not None:
+        watchdog.stop()
     from core.qt_exit import delete_python_owned_qobjects
 
     delete_python_owned_qobjects()
@@ -292,6 +406,6 @@ def smoke_ms_from_env() -> int | None:
     return int(raw) if raw.isdigit() else None
 
 
-__all__ = ["BUNDLE_CHECK_ENV", "PROBE_ARG", "apply_theme", "bundle_check", "fill_theme_menu", "follow_system_scheme",
-           "install_excepthook", "prepare_process", "run", "settings_file", "smoke_ms_from_env", "store_theme",
+__all__ = ["BUNDLE_CHECK_ENV", "OWN_QUIT", "PROBE_ARG", "apply_theme", "bundle_check", "fill_theme_menu", "follow_system_scheme",
+           "install_excepthook", "prepare_process", "routed_quit_application", "run", "settings_file", "smoke_ms_from_env", "store_theme",
            "stored_theme"]

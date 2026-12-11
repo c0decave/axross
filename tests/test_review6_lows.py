@@ -322,3 +322,39 @@ def test_edge_the_tiles_kept_are_fewer_and_the_view_comes_first():
     finally:
         page.shutdown()
         page.deleteLater()
+
+
+_COLLECTED_PAGE_THEN_STYLE = """
+import gc, os, sys
+from PyQt6.QtWidgets import QApplication
+app = QApplication([])
+from ui import rendered_page as RP
+def leak():
+    page = RP.RenderedPage()
+    page.resize(400, 300)
+    page.tiles = [(float(y), 100.0, b"", (400, 100, 1600)) for y in range(0, 3000, 100)]
+    page._ask_tile = [].append
+    page.verticalScrollBar().setRange(0, 3000)
+    page.verticalScrollBar().setValue(1000)
+    page.shutdown()
+    page.deleteLater()
+leak()
+gc.collect()
+app.setStyleSheet("")
+app.setStyleSheet("QScrollBar:vertical { width: 30px; } QAbstractScrollArea { padding: 7px; }")
+for widget in app.allWidgets():
+    widget.ensurePolished()
+print("alive")
+"""
+
+
+def test_sad_a_page_collected_before_its_deferred_delete_survives_a_theme_change():
+    """The test above leaves its page to a deleteLater nobody ran; collected
+    first, its scroll bar's lambda over the page crashed the next test's main
+    window at its first theme (a segmentation fault in the full suite). The
+    scroll bar now calls a method of the page, whose connection ends with it.
+    In a child process: the old code ends it with SIGSEGV."""
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    done = subprocess.run([sys.executable, "-c", _COLLECTED_PAGE_THEN_STYLE], cwd=ROOT, env=env,
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and "alive" in done.stdout, (done.returncode, done.stderr[-2000:])

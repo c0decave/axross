@@ -94,9 +94,11 @@ class _Listener:
 
     def close(self):
         self._stop = True
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.sock.close()
-
-
 # --- Test Connection / home() ---------------------------------------------
 
 

@@ -15,7 +15,9 @@ tests run the real client code without a phone:
   toybox prints), or answers from :attr:`FakeAdbd.shell_hook`;
 * ``sync:`` with STAT, SEND (DATA ... DONE) and RECV;
 * ``localabstract:<name>``: an app's abstract socket, served by
-  :attr:`FakeAdbd.abstract` (the Messages companion's protocol).
+  :attr:`FakeAdbd.abstract` (the Messages companion's protocol);
+* any other service a test serves itself: :attr:`FakeAdbd.services`
+  (an interactive ``shell,v2,...,pty:`` - :class:`PtyShell`).
 
 Each connection has its own thread, as each USB/TCP transport of adbd.
 """
@@ -156,6 +158,12 @@ class FakeAdbd:
         #: ``name`` -> handler(conn: AbstractConn), run on a thread of its own
         #: for each ``localabstract:name`` stream; a name not here is refused.
         self.abstract: dict[str, object] = {}
+        #: ``destination`` -> handler(conn: AbstractConn, destination): a
+        #: service a test serves, matched exactly or, for a key ending in
+        #: ":", as a prefix; before the built-in ones. Every OPEN is noted
+        #: in :attr:`opened`.
+        self.services: dict[bytes, object] = {}
+        self.opened: list[bytes] = []
         self.banners: list[bytes] = []
         self.received_pubkeys: list[bytes] = []
         self.connections = 0
@@ -187,6 +195,10 @@ class FakeAdbd:
     def stop(self) -> None:
         self._stopped = True
         try:
+            try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+                self._sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             self._sock.close()
         except OSError:
             pass
@@ -278,6 +290,21 @@ class FakeAdbd:
                     if not state["authed"]:
                         continue
                     dest = data.rstrip(b"\0")
+                    self.opened.append(dest)
+                    served = self.service_for(dest)
+                    if served is not None:
+                        mine = state["next_id"]
+                        state["next_id"] += 1
+                        send(A_OKAY, mine, a0)
+                        pipe = self._abstract_conn(send, mine, a0, state)
+                        state["streams"][mine] = {"peer": a0, "pipe": pipe}
+                        threading.Thread(target=served, args=(pipe, dest), daemon=True).start()
+                        continue
+                    if dest.startswith(b"shell,"):
+                        # The shell protocol (Android 7+) that no test serves:
+                        # refused as an older adbd refuses it - CLSE, no OKAY.
+                        send(A_CLSE, 0, a0)
+                        continue
                     if dest.startswith(b"localabstract:") and \
                             dest[14:].decode(errors="replace") not in self.abstract:
                         send(A_CLSE, 0, a0)  # as adbd: nothing listens there
@@ -318,6 +345,14 @@ class FakeAdbd:
                 conn.close()
             except OSError:
                 pass
+
+    def service_for(self, dest: bytes):
+        """The handler :attr:`services` has for *dest*, or None."""
+        handler = self.services.get(dest)
+        if handler is None:
+            handler = next((h for key, h in self.services.items()
+                            if key.endswith(b":") and dest.startswith(key)), None)
+        return handler
 
     def _abstract_conn(self, send, mine: int, peer: int, state: dict) -> AbstractConn:
         def write(data: bytes) -> None:
@@ -428,3 +463,102 @@ class FakeAdbd:
                                   "mode": int(mode), "fail": fail}
             else:  # QUIT or unknown
                 return
+
+
+class PtyShell:
+    """An interactive shell for :attr:`FakeAdbd.services`: ``/bin/sh -i`` in a
+    pty, as adbd's ``shell,v2,TERM=...,pty:`` (*v2*: the shell protocol's
+    packets - stdin, stdout, the exit code, window sizes) or the old
+    ``shell:`` (raw bytes). Notes the TERM asked for, the window sizes
+    (rows, cols) and what was typed."""
+
+    def __init__(self, *, v2: bool = True, cwd: str | None = None) -> None:
+        self.v2 = v2
+        self.cwd = cwd
+        self.terms: list[str] = []
+        self.sizes: list[tuple[int, int]] = []
+        self.typed = bytearray()
+        self.children: list = []
+
+    def __call__(self, conn, dest: bytes) -> None:
+        import fcntl
+        import select
+        import signal
+        import struct
+        import termios
+
+        for part in dest.split(b":", 1)[0].split(b","):
+            if part.startswith(b"TERM="):
+                self.terms.append(part[5:].decode())
+        master, slave = os.openpty()
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PS1": "$ ",
+               "TERM": (self.terms or ["dumb"])[-1], "HOME": self.cwd or "/"}
+        child = subprocess.Popen(
+            ["/bin/sh", "-i"], stdin=slave, stdout=slave, stderr=slave, cwd=self.cwd, env=env,
+            start_new_session=True, close_fds=True,
+            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+        os.close(slave)
+        self.children.append(child)
+        inbuf = bytearray()
+        stop = threading.Event()
+
+        def pump_in() -> None:
+            nonlocal inbuf
+            while not stop.is_set():
+                try:
+                    data = conn.recv(65536, timeout=0.2)
+                except TimeoutError:
+                    continue
+                if not data:
+                    break
+                if not self.v2:
+                    self.typed += data
+                    os.write(master, data)
+                    continue
+                inbuf += data
+                while len(inbuf) >= 5:
+                    kind, length = inbuf[0], int.from_bytes(inbuf[1:5], "little")
+                    if len(inbuf) < 5 + length:
+                        break
+                    payload = bytes(inbuf[5:5 + length])
+                    del inbuf[:5 + length]
+                    if kind == 0:
+                        self.typed += payload
+                        os.write(master, payload)
+                    elif kind == 5:
+                        rows, cols = payload.rstrip(b"\0").split(b",")[0].split(b"x")
+                        self.sizes.append((int(rows), int(cols)))
+                        fcntl.ioctl(master, termios.TIOCSWINSZ,
+                                    struct.pack("HHHH", int(rows), int(cols), 0, 0))
+            stop.set()
+
+        threading.Thread(target=pump_in, daemon=True).start()
+        try:
+            while not stop.is_set():
+                ready, _, _ = select.select([master], [], [], 0.2)
+                if not ready:
+                    if child.poll() is not None:
+                        break
+                    continue
+                try:
+                    out = os.read(master, 65536)
+                except OSError:
+                    break
+                if not out:
+                    break
+                conn.sendall(bytes([1]) + len(out).to_bytes(4, "little") + out if self.v2
+                             else out)
+            if self.v2:
+                code = child.poll()
+                conn.sendall(bytes([3, 1, 0, 0, 0, (code or 0) & 0xFF]))
+        except (OSError, ConnectionResetError):
+            pass
+        finally:
+            stop.set()
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            child.wait(5)
+            os.close(master)
+            conn.close()

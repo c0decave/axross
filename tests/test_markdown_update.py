@@ -892,6 +892,53 @@ def test_happy_sign_release_signs_what_the_updater_verifies_and_refuses_an_unpin
         script.sign(b"# a comment\n", loaded, [public])
 
 
+#: The fourteen weak encodings (axross 0.15.189; the release spec, R6): the 8 points of small order and
+#: the 6 non-canonical encodings of small-order points. With one pinned anyone forges a signature (R a small-order
+#: point, S = 0); axross's tests/test_weak_ed25519_keys.py runs the release spec's vectors against every verifier.
+WEAK_KEYS = tuple(bytes.fromhex(h) for h in (
+    "0100000000000000000000000000000000000000000000000000000000000000",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000000000000080",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+    "0100000000000000000000000000000000000000000000000000000000000080",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+))
+
+
+def test_sad_a_weak_key_is_never_loaded_and_verifies_no_forgery(tmp_path):
+    sums = f"{'a' * 64}  axross-markdown-{NEW}-linux-x86_64\n".encode()
+    pinned = base64.b64encode(PUBLIC).decode()
+    script = _sign_release()
+    for key in WEAK_KEYS:
+        b64 = base64.b64encode(key).decode()
+        assert ED.weak_key(key) and script.weak_key(key)
+        assert MU._keys((b64,)) == [] and MU._keys((b64, pinned)) == [PUBLIC]
+        for r in WEAK_KEYS:
+            forged = r + bytes(32)
+            assert not ED.verify(key, sums, forged)
+            with pytest.raises(MU.SignatureError, match="no usable release key"):
+                MU.verify_signature(sums, forged, (b64,))
+            with pytest.raises(MU.SignatureError, match="is not signed"):
+                MU.verify_signature(sums, forged, (b64, pinned))
+        source = tmp_path / "markdown_update.py"
+        source.write_text(f'TRUSTED_KEYS: tuple[str, ...] = (\n    "{_pinned()[0]}",\n    "{b64}",\n)\n',
+                          encoding="utf-8")
+        with pytest.raises(SystemExit, match="weak Ed25519 key"):
+            script.pinned_keys(source)
+    # the real pin is none, and still verifies what its key signs
+    assert not any(ED.weak_key(base64.b64decode(key)) for key in _pinned())
+    assert MU._keys(_pinned()) == [base64.b64decode(key) for key in _pinned()]
+    MU.verify_signature(sums, ED.sign(SECRET, sums), (pinned,))
+
+
 def test_happy_the_release_is_a_draft_with_the_files_the_updater_fetches():
     yaml = pytest.importorskip("yaml")
     path = _repo() / ".github" / "workflows" / "release.yml"

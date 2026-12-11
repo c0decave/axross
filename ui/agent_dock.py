@@ -2771,6 +2771,7 @@ class AgentDock(ExtensionDock):
         if fill is not None:
             # Send to Workspace ▸: detached and laid out there in one step.
             send = menu.addMenu(tr("Send to Workspace"))
+            send.menuAction().setProperty("axCommand", "send-to-workspace")
             fill(send, lambda ws, t=tab: self.send_tab_to_workspace(t, ws))
         menu.addAction(tr("Rename…")).triggered.connect(
             lambda _checked=False, t=tab: self.rename_tab(self.tabs.indexOf(t)))
@@ -2779,7 +2780,10 @@ class AgentDock(ExtensionDock):
         menu.addSeparator()
         menu.addAction(tr("Close")).triggered.connect(
             lambda _checked=False, t=tab: self.close_tab(self.tabs.indexOf(t)))
-        return menu
+        from ui import menu_order
+
+        # Send to Workspace ▸ second, after Detach as Panel (ui.menu_order)
+        return menu_order.install(menu, lead=1, split_top=False)
 
     def _show_tab_menu(self, pos) -> None:
         bar = self.tabs.tabBar()

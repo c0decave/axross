@@ -163,7 +163,11 @@ def test_edge_actions_menu_entries_have_letters_without_a_selection(window):
     actions = window.actions_menu
     actions.aboutToShow.emit()
     texts = [a.text() for a in actions.actions() if not a.isSeparator()]
-    assert texts[:3] == ["Copy to Tar&get Pane", "Mo&ve to Target Pane", "Pac&k…"], texts
+    # New Folder, New File and Send to Workspace first (ui.menu_order), then
+    # Open Terminal Here; the stand-ins for the selection's commands in the
+    # group after them.
+    assert texts[:3] == ["&New Folder", "New &File…", "S&end to Workspace"], texts
+    assert texts[4:7] == ["Copy to Tar&get Pane", "Mo&ve to Target Pane", "Pac&k…"], texts
     assert "Copy to Target" not in [t.replace("&", "") for t in texts]
 
 
@@ -182,9 +186,12 @@ def test_edge_rename_selects_the_name_without_its_extension(name, length):
 # UX review round 6: at 1024x600 the German menu split into two columns
 # ("An Workspace senden" alone in the second), and the Ctrl+C entry was
 # labelled "Copy Path" although Ctrl+C then Ctrl+V copies the files. Now the
-# top level holds at most eighteen entries (Refresh, Copy Path, Links,
-# Metadata, Tags and Send to Workspace live under More) and the Ctrl+C entry
-# is "Copy"; More > Copy Path puts only the paths on the clipboard.
+# top level holds at most eighteen entries (Refresh, Copy Path, Links and
+# Metadata live under More) and the Ctrl+C entry is "Copy"; More >
+# Copy Path puts only the paths on the clipboard. Since New Folder, New File
+# and Send to Workspace came among the first five (ui.menu_order) it holds
+# nineteen: Shell History went under More, and trash / delete and
+# Properties lost their separators, so the height still fits.
 
 #: A 600-pixel screen less a desktop panel of 30 pixels.
 SMALL_SCREEN_HEIGHT = 570
@@ -214,9 +221,14 @@ def test_sad_the_longest_menu_fits_a_600_pixel_screen_in_one_column(
 
     monkeypatch.setattr(i18n, "_ACTIVE", i18n.Translator(language))
     menu = _worst_case_menu(window, tmp_path)
+    from ui import menu_order
+
     commands = [a.property("axCommand") for a in _entries(menu)]
     assert "extract" in commands and "paste" in commands, commands
-    assert len(_entries(menu)) <= 18, [a.text() for a in _entries(menu)]
+    assert menu_order.check(menu) == [], commands
+    # Eighteen before New Folder, New File and Send to Workspace joined the
+    # top level (the height below is what has to hold).
+    assert len(_entries(menu)) <= 19, [a.text() for a in _entries(menu)]
     hint = menu.sizeHint()
     assert hint.height() <= SMALL_SCREEN_HEIGHT, hint
     # One column: every entry starts at the same x.
@@ -235,8 +247,9 @@ def test_happy_ctrl_c_entry_is_copy_and_copy_path_is_its_own_entry(window):
     inside = {a.property("axCommand"): a for a in more.actions() if a.property("axCommand")}
     assert inside["copy-path"].text() == "Copy &Path"
     assert inside["copy-path"].shortcut().isEmpty()
-    for moved in ("refresh", "links-menu", "metadata-menu", "send-to-workspace"):
+    for moved in ("refresh", "links-menu", "metadata-menu"):
         assert moved not in top, moved
+    assert list(top).index("send-to-workspace") < 5  # the user: among the first five
 
 
 def test_edge_copy_path_puts_only_the_paths_on_the_clipboard(window):

@@ -88,9 +88,11 @@ class _HangingUpServer:
             conn.close()
 
     def close(self) -> None:
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.sock.close()
-
-
 @pytest.fixture
 def server():
     srv = _HangingUpServer()

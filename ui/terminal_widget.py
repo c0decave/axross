@@ -5,6 +5,7 @@ from __future__ import annotations
 import atexit
 import codecs
 import logging
+import math
 import os
 import select
 import signal
@@ -310,6 +311,46 @@ _FUNCTION_KEYS: dict[int, bytes] = {
 }
 
 
+def _answer(session, data: bytes) -> None:
+    """*data*, the terminal's own answer, to *session*: as an answer where
+    the session tells answers from typing (a remote shell's login), else as
+    input."""
+    answer = getattr(session, "answer", None)
+    (answer if callable(answer) else session.write)(data)
+
+
+def cursor_rest(terminal: "TerminalEmulator") -> str:
+    """The text of *terminal*'s cursor line from the cursor on: Apply now
+    refuses unless it is blank."""
+    try:
+        return terminal.screen.cursor_rest()
+    except Exception:  # noqa: BLE001 - not known: Apply now refuses
+        log.debug("terminal: no cursor line", exc_info=True)
+        return "?"
+
+
+def program_in_front(session) -> bool | None:
+    """*session*'s ``program_in_front()`` (a local pty), else None - not
+    known (a remote shell, none): see TerminalEmulator.program_in_front."""
+    ask = getattr(session, "program_in_front", None)
+    if not callable(ask):
+        return None
+    try:
+        return ask()
+    except Exception:  # noqa: BLE001 - not known
+        return None
+
+
+def cursor_line(terminal: "TerminalEmulator") -> str:
+    """The text of *terminal*'s cursor line up to the cursor: what Apply now
+    checks for a shell's prompt."""
+    try:
+        return terminal.screen.cursor_text()
+    except Exception:  # noqa: BLE001 - no line: Apply now refuses
+        log.debug("terminal: no cursor line", exc_info=True)
+        return ""
+
+
 class TerminalEmulator(QPlainTextEdit):
     """Terminal widget: shows a :class:`core.vt_screen.VTScreen`.
 
@@ -322,6 +363,11 @@ class TerminalEmulator(QPlainTextEdit):
     """
 
     data_ready = pyqtSignal(bytes)
+    #: The terminal's own answers to the host (a cursor report) when
+    #: :attr:`answers_apart` is set - else they go out on ``data_ready``. A
+    #: remote shell's automatic login must not take them for typing.
+    answer_ready = pyqtSignal(bytes)
+    answers_apart = False
     #: The grid changed size (rows, cols): the pty must follow.
     grid_resized = pyqtSignal(int, int)
 
@@ -375,6 +421,9 @@ class TerminalEmulator(QPlainTextEdit):
         self._frame_timer.timeout.connect(self.flush_render)
         self.document().contentsChange.connect(self._on_contents_change)
         self.verticalScrollBar().valueChanged.connect(self._paint_visible)
+        from ui.terminal_display import apply_default
+
+        apply_default(self)  # (Display > Use for New Shells)
         self._render(full=True)
 
     @property
@@ -394,7 +443,14 @@ class TerminalEmulator(QPlainTextEdit):
         margin = 2 * self.document().documentMargin()
         viewport = self.viewport()
         cell_w = max(1.0, metrics.horizontalAdvance("M"))
-        cell_h = max(1.0, metrics.lineSpacing())
+        # QPlainTextEdit lays each line out on whole pixels (16 px for a
+        # 15.1 px font): rows of the font's spacing made the grid two rows
+        # taller than the view - the shell's last rows hidden, a scrollbar
+        # on a screen with nothing to scroll (the user: "scroll up and down
+        # do not work cleanly"). From the font, never from a line of text:
+        # a first line in another script (Devanagari, an emoji) is laid out
+        # in another font, of another height.
+        cell_h = max(1.0, math.ceil(metrics.lineSpacing()))
         cols = int((viewport.width() - margin) // cell_w)
         rows = int((viewport.height() - margin) // cell_h)
         return max(MIN_GRID_ROWS, rows), max(MIN_GRID_COLS, cols)
@@ -537,11 +593,12 @@ class TerminalEmulator(QPlainTextEdit):
         """Interpret *text* (decoded host output) and show the result -
         with *render* False only on the screen, until render(): a poll that
         took several pieces draws once. Answers the host asked for (a
-        cursor report) go out on ``data_ready`` like typed input, at once."""
+        cursor report) go out at once - on ``answer_ready`` with
+        :attr:`answers_apart`, else on ``data_ready`` like typed input."""
         self._screen.feed(text)
         replies = self._screen.take_replies()
         if replies:
-            self.data_ready.emit(replies)
+            (self.answer_ready if self.answers_apart else self.data_ready).emit(replies)
         if render:
             self.request_render()
 
@@ -663,7 +720,8 @@ class TerminalEmulator(QPlainTextEdit):
 
     def _context_menu(self) -> QMenu:
         """Copy, Paste (to the host) and Select All - no Cut, Delete, Undo:
-        the screen belongs to the host - then what context_menu_hook adds."""
+        the screen belongs to the host - then what context_menu_hook adds;
+        Send to Workspace ▸ right after Select All (ui.menu_order)."""
         menu = QMenu(self)
         copy = menu.addAction(tr("Copy"))
         copy.setEnabled(self.textCursor().hasSelection())
@@ -683,15 +741,228 @@ class TerminalEmulator(QPlainTextEdit):
         hook = self.context_menu_hook
         if hook is not None:
             hook(menu)
-        return menu
+        from ui import menu_order
+
+        return menu_order.install(menu, lead=3)
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802 - Qt override
         menu = self._context_menu()
         menu.exec(event.globalPos())
         menu.deleteLater()
 
+    # -- the caret is the shell's cursor ---------------------------------------
+    # A click put Qt's text cursor - the caret drawn - where the mouse was;
+    # only the next output (after a key) put it back on the shell's cursor.
+
+    def place_caret(self) -> None:
+        """Draw the caret on the screen's cursor (as _render leaves it) -
+        not where a click put Qt's text cursor. A selection stays."""
+        if self.textCursor().hasSelection() or self._shown is None:
+            return
+        screen = self._screen
+        row, col = screen.cursor
+        doc = self.document()
+        rows = self._shown[3]
+        block = doc.findBlockByNumber(doc.blockCount() - rows + row)
+        if not block.isValid():
+            return
+        prefix = "".join(screen._grid[row][:col])  # noqa: SLF001 - text left of the cursor
+        units = len(prefix.encode("utf-16-le", "surrogatepass")) // 2
+        caret = QTextCursor(block)
+        caret.setPosition(block.position() + min(units, max(0, block.length() - 1)))
+        # (setTextCursor scrolls to the caret: a view scrolled back to read
+        # stays where it is - a click, the focus, a hover moving in)
+        bar = self.verticalScrollBar()
+        value = bar.value()
+        self.setTextCursor(caret)
+        bar.setValue(value)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        # Shift+click extends from where the last click was (the caret went
+        # back to the shell's cursor after it), as in a text field.
+        anchor = getattr(self, "_click_anchor", None)
+        if (event.button() == Qt.MouseButton.LeftButton and anchor is not None
+                and event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+            cursor = QTextCursor(self.document())
+            cursor.setPosition(min(anchor, max(0, self.document().characterCount() - 1)))
+            bar = self.verticalScrollBar()
+            value = bar.value()
+            self.setTextCursor(cursor)
+            bar.setValue(value)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().mouseReleaseEvent(event)
+        if not self.textCursor().hasSelection():
+            self._click_anchor = self.cursorForPosition(event.position().toPoint()).position()
+        self.place_caret()  # a click without a drag: the caret back on the cursor
+
+    def focusInEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().focusInEvent(event)
+        self.place_caret()
+
+    # -- scrolling (tests/test_shell_scroll.py) ---------------------------------
+    # The view stays where the user scrolled back while output comes; a key
+    # typed for the shell brings it to the bottom. Shift+PageUp / PageDown /
+    # Home / End scroll the scrollback. On the alternate screen the wheel
+    # sends Up / Down (xterm's alternateScroll); to a program that asked for
+    # the mouse (?1000 ...) it sends wheel events - Shift+wheel scrolls.
+
+    def _scrolled_back_line(self) -> int | None:
+        """The line at the top of the view, counted from the first line the
+        shell ever scrolled off, when the view is scrolled back on the
+        normal screen; None when it is at the bottom (it follows)."""
+        shown = self._shown
+        bar = self.verticalScrollBar()
+        if shown is None or shown[2] or bar.value() >= bar.maximum():
+            return None
+        history = self.document().blockCount() - shown[3]
+        return shown[1] - history + bar.value()
+
+    def _keep_view(self, line: int) -> None:
+        """Put *line* (see _scrolled_back_line) at the top of the view again
+        - the oldest line kept when it went with a full scrollback."""
+        history = self.document().blockCount() - self._shown[3]
+        first = self._screen.scrolled_total - history
+        bar = self.verticalScrollBar()
+        bar.setValue(max(0, min(bar.maximum(), line - first)))
+
+    def scroll_to_bottom(self) -> None:
+        bar = self.verticalScrollBar()
+        bar.setValue(bar.maximum())
+
+    def _scroll_key(self, key: int, mods) -> bool:
+        """Shift+PageUp / PageDown / Home / End on the normal screen: the
+        scrollback moves (a page is the rows less one); True when taken."""
+        if mods != Qt.KeyboardModifier.ShiftModifier or self._screen.alternate:
+            return False
+        bar = self.verticalScrollBar()
+        page = max(1, self._screen.rows - 1)
+        moves = {
+            Qt.Key.Key_PageUp: lambda: bar.setValue(bar.value() - page),
+            Qt.Key.Key_PageDown: lambda: bar.setValue(bar.value() + page),
+            Qt.Key.Key_Home: lambda: bar.setValue(0),
+            Qt.Key.Key_End: lambda: bar.setValue(bar.maximum()),
+        }
+        move = moves.get(key)
+        if move is None:
+            return False
+        move()
+        return True
+
+    #: Who is in front of the shell this widget shows, asked on every wheel
+    #: event: a callable answering True (a program the shell started - less,
+    #: vim, htop), False (the shell itself, at its prompt) or None (not
+    #: known: a remote shell); set by the terminal's owner from its session's
+    #: ``program_in_front()`` (a local pty: its foreground process group).
+    program_in_front = None
+
+    def _wheel_to_host(self) -> str:
+        """Where the wheel goes: "report" (mouse reports to the host) or ""
+        (this view's scrollback). Output can switch the mouse or the
+        alternate screen on behind a shell's back (``cat`` of a hostile
+        file): the wheel would then type at the prompt. So rules that need
+        no guess at prompts:
+
+        * on the main screen the wheel always scrolls here;
+        * mouse reports only when the program asked for the mouse while its
+          alternate screen was already shown (a later write than the one
+          that switched it on: vim, htop - core.vt_screen.VTScreen.
+          mouse_for_program), and never while a local shell is itself in
+          front (its pty's foreground process group);
+        * never Up / Down keys - not for ?1007 (alternate scroll) either:
+          output can always split the screen switch and the mode across
+          reads (pieces of OUTPUT_FEED_BYTES, padding, a slow server), and
+          with ssh, su or a nested shell in front of a local pty Up keys
+          recalled a command at the prompt (0.15.189's confirmation
+          review). Hardly a program asks for ?1007; less, man and a vim
+          without the mouse scroll this view."""
+        screen = self._screen
+        if not screen.alternate:
+            return ""
+        ask = self.program_in_front
+        try:
+            front = ask() if callable(ask) else None
+        except Exception:  # noqa: BLE001 - not known: as a remote shell
+            log.debug("terminal: who is in front not known", exc_info=True)
+            front = None
+        if front is False:
+            return ""
+        return "report" if screen.mouse_for_program else ""
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 - Qt override
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        target = "" if shift else self._wheel_to_host()
+        if not target:
+            if shift:  # (Qt pages with Shift: a line step, as without it)
+                self._scroll_wheel_lines(event)
+                return
+            super().wheelEvent(event)
+            return
+        notches = self._wheel_notches(event)
+        if not notches:
+            return
+        self.data_ready.emit(self._wheel_report(notches, event.position().toPoint(),
+                                                event.modifiers()))
+        event.accept()
+
+    def _wheel_notches(self, event) -> int:
+        """Whole notches of *event* (+ up), the rest of a touchpad's small
+        steps kept for the next."""
+        self._wheel_rest = getattr(self, "_wheel_rest", 0) + event.angleDelta().y()
+        notches = int(self._wheel_rest / 120)
+        self._wheel_rest -= notches * 120
+        return notches
+
+    def _scroll_wheel_lines(self, event) -> None:
+        notches = self._wheel_notches(event)
+        bar = self.verticalScrollBar()
+        bar.setValue(bar.value() - notches * _wheel_lines())
+        event.accept()
+
+    def _wheel_report(self, notches: int, pos, mods=Qt.KeyboardModifier.NoModifier) -> bytes:
+        """Wheel events for a host that asked for the mouse: button 64 (up)
+        or 65 (down) per notch at the cell under the pointer, +16 with Ctrl
+        and +8 with Alt (xterm) - SGR form with ?1006, else ESC [ M and
+        three bytes (cells up to 223). Only the wheel is reported: a click
+        still selects text here."""
+        rows = self._shown[3] if self._shown is not None else self._screen.rows
+        cursor = self.cursorForPosition(pos)
+        doc = self.document()
+        row = cursor.blockNumber() - (doc.blockCount() - rows) + 1
+        row = max(1, min(self._screen.rows, row))
+        # The cell under the pointer by its place (a row's empty cells hold
+        # no text a text cursor could stand on).
+        cell_w = max(1.0, QFontMetricsF(self.font()).horizontalAdvance("M"))
+        x = pos.x() - self.document().documentMargin() + self.horizontalScrollBar().value()
+        col = max(1, min(self._screen.cols, int(x // cell_w) + 1))
+        button = 64 if notches > 0 else 65
+        if mods & Qt.KeyboardModifier.ControlModifier:
+            button += 16
+        if mods & Qt.KeyboardModifier.AltModifier:
+            button += 8
+        if self._screen.mouse_sgr:
+            one = b"\x1b[<%d;%d;%dM" % (button, col, row)
+        else:
+            one = b"\x1b[M" + bytes([32 + button, 32 + min(col, 223), 32 + min(row, 223)])
+        return one * abs(notches)
+
     def clear(self) -> None:  # noqa: D102 - Qt override: the screen goes too
         self._screen.feed("\x1b[H\x1b[2J\x1b[3J")
+        self._render(full=True)
+
+    def reset(self) -> None:
+        """A fresh screen for a new shell (Restart): RIS - every mode the
+        last program left on goes (alternate screen, mouse reporting,
+        application cursor keys, bracketed paste) - and nothing kept."""
+        self._screen.feed("\x1bc")
+        self.clear()
+
+    def reset_modes(self) -> None:
+        """The shell ended or reconnects: the modes its programs left on go
+        (the wheel would write mouse reports or Up keys into the next
+        shell's prompt), the text stays (core.vt_screen.reset_modes)."""
+        self._screen.reset_modes()
         self._render(full=True)
 
     def _render(self, full: bool = False) -> None:
@@ -710,6 +981,9 @@ class TerminalEmulator(QPlainTextEdit):
         alternate = screen.alternate
         shown = self._shown
         doc = self.document()
+        # Scrolled back: the same lines stay in view while output comes
+        # (_keep_view); at the bottom the view follows the cursor.
+        anchor = self._scrolled_back_line()
         # Every edit below is the screen's own: not one to draw over.
         self._rendering = True
         try:
@@ -750,7 +1024,13 @@ class TerminalEmulator(QPlainTextEdit):
         units = len(prefix.encode("utf-16-le", "surrogatepass")) // 2
         caret.setPosition(block.position() + min(units, max(0, block.length() - 1)))
         self.setTextCursor(caret)
-        self.ensureCursorVisible()
+        if anchor is None or alternate:
+            # The rows whole at the bottom (ensureCursorVisible alone left
+            # the last one half under the edge), the cursor in view.
+            self.scroll_to_bottom()
+            self.ensureCursorVisible()
+        else:
+            self._keep_view(anchor)
 
     def _paint(self, screen: VTScreen, lines: list[str], row_runs: list, history: int) -> None:
         """Give the blocks just drawn their colours: the last ``len(lines)``
@@ -935,6 +1215,8 @@ class TerminalEmulator(QPlainTextEdit):
         key = event.key()
         mods = event.modifiers()
         text = event.text()
+        if self._scroll_key(key, mods & ~Qt.KeyboardModifier.KeypadModifier):
+            return
 
         # Font-zoom shortcuts BEFORE the Ctrl+letter forwarder below,
         # otherwise Ctrl+= / Ctrl+- get sent as ASCII to the remote
@@ -972,6 +1254,7 @@ class TerminalEmulator(QPlainTextEdit):
             return  # any other Command key is no input for the host
         data = self._key_bytes(key, mods & ~Qt.KeyboardModifier.KeypadModifier, text)
         if data:
+            self.scroll_to_bottom()  # typing for the shell: back to the prompt
             self.data_ready.emit(data)
 
     def _key_bytes(self, key: int, mods: Qt.KeyboardModifier, text: str) -> bytes:
@@ -1022,6 +1305,13 @@ class TerminalEmulator(QPlainTextEdit):
         if alt and not ctrl and not on_macos():
             return b"\x1b" + text.encode("utf-8")
         return text.encode("utf-8")
+
+
+def _wheel_lines() -> int:
+    """Lines a wheel notch moves (the desktop's setting, Qt's 3 by default)."""
+    from PyQt6.QtWidgets import QApplication
+
+    return max(1, QApplication.wheelScrollLines())
 
 
 def refresh_terminal_settings() -> None:
@@ -1221,6 +1511,19 @@ class LocalTerminalSession:
         # it takes more (made on the GUI thread when first needed).
         self._pending = bytearray()
         self._write_notifier: QSocketNotifier | None = None
+
+    def program_in_front(self) -> bool | None:
+        """Whether a program the shell started has the terminal now (the
+        pty's foreground process group is not the shell's own): the wheel
+        may go to it (TerminalEmulator.program_in_front). None when not
+        known (not running, ConPTY)."""
+        fd, pid = self._master_fd, self._pid
+        if fd is None or pid is None or os.name != "posix":
+            return None
+        try:
+            return os.tcgetpgrp(fd) != pid
+        except OSError:
+            return None
 
     @property
     def is_active(self) -> bool:
@@ -1979,6 +2282,14 @@ class _TerminalTab:
         # Folder a (re)started session begins in: local, or remote via cd.
         self.cwd = cwd
         self.remote_dir = remote_dir
+        #: A Telnet / rlogin / ADB / WinRM entry (core.remote_shell): its
+        #: saved connection and the ConnectionManager its shell holds a
+        #: reference of while it runs (*held*), as a Terminal Pane does.
+        self.profile = None
+        self.manager = None
+        self.held = False
+        #: The history mode / start folder could not be applied - said once.
+        self.warned = False
 
 
 class TerminalDock(QDockWidget):
@@ -2005,6 +2316,10 @@ class TerminalDock(QDockWidget):
         #: The saved connection of each SSH session name (None: none): its
         #: own shell history choice wins, as in a Terminal Pane.
         self._ssh_profiles: dict[str, object] = {}
+        #: The Telnet / rlogin / ADB / WinRM entries (label -> opener): kept
+        #: apart from the SSH names - an SSH pane to the same user@host going
+        #: away never stops one of these.
+        self._remote_tabs: dict[str, object] = {}
         self._setup_ui()
 
     def _setup_ui(self) -> None:
@@ -2076,6 +2391,16 @@ class TerminalDock(QDockWidget):
 
         toolbar.addStretch()
 
+        # Apply now: a remote shell whose prompt was not recognised gets its
+        # history mode and start folder only when the user asks.
+        self._btn_apply = QPushButton(tr("Apply now"))
+        self._btn_apply.setToolTip(tr(
+            "Send this shell its history mode and start folder now – only at an empty "
+            "prompt ending in $, # or %; nothing is typed for you otherwise."))
+        self._btn_apply.clicked.connect(self._apply_start_lines)
+        self._btn_apply.hide()
+        toolbar.addWidget(self._btn_apply)
+
         self._status_label = QLabel(tr("Disconnected"))
         toolbar.addWidget(self._status_label)
 
@@ -2084,7 +2409,10 @@ class TerminalDock(QDockWidget):
         # Terminal emulator
         self._terminal = TerminalEmulator()
         self._terminal.data_ready.connect(self._on_input)
+        self._terminal.answers_apart = True
+        self._terminal.answer_ready.connect(self._on_answer)
         self._terminal.grid_resized.connect(self._on_grid_resized)
+        self._terminal.program_in_front = self._program_in_front
         layout.addWidget(self._terminal, stretch=1)
 
         # In a scroll area (ui.dock_frame): the bottom area sits beside the
@@ -2197,6 +2525,8 @@ class TerminalDock(QDockWidget):
                     if tab and tab.session:
                         tab.session.close()
                         tab.session = None
+                    if tab:
+                        self._release_tab(tab)
                     self._tabs.pop(label, None)
                     if self._active_key == label:
                         self._active_key = None
@@ -2220,6 +2550,8 @@ class TerminalDock(QDockWidget):
 
         # Update button states
         has_active_session = tab.session is not None and tab.session.is_active
+        self._btn_apply.setVisible(
+            bool(getattr(tab.session, "start_lines_dropped", False)) and has_active_session)
         self.refresh_history_choice()
         self._btn_start.setEnabled(not has_active_session)
         self._btn_stop.setEnabled(has_active_session)
@@ -2249,6 +2581,9 @@ class TerminalDock(QDockWidget):
         connection's own choice first (core.shell_history.mode_for), as
         the docs say and a Terminal Pane does - the panel took the default
         for every connection, a profile set to Off got Session only."""
+        tab = self._tabs.get(label)
+        if label in self._remote_tabs and tab is not None:
+            return SH.mode_for(tab.profile, remote=True)
         name = self._ssh_extra.get(label) or label.removeprefix("SSH: ")
         return SH.mode_for(self._ssh_profiles.get(name), remote=True)
 
@@ -2276,18 +2611,30 @@ class TerminalDock(QDockWidget):
 
         if tab.session and tab.session.is_active:
             return  # Already running
+        # A new shell in this tab: nothing of the old program's modes (the
+        # alternate screen, the mouse, bracketed paste, a scroll region).
+        tab.screen.reset_modes()
 
         idx = self._session_combo.currentIndex()
         transport = self._session_combo.itemData(idx)
 
         if transport is not None:
-            # SSH session
+            # SSH session - or a Telnet / rlogin / ADB / WinRM one
+            # (core.remote_shell), its own connection opened in the background
+            from core import remote_shell as RS
+
             try:
                 rows, cols = self._terminal.grid_size()
-                tab.session = SSHTerminalSession(
-                    transport, initial_dir=tab.remote_dir, rows=rows, cols=cols
-                )
-                tab.session.history_mode = self._remote_history_mode(key)
+                if RS.is_opener(transport):
+                    mode = transport.fixed_history or self._remote_history_mode(key)
+                    tab.session = transport.session(
+                        rows=rows, cols=cols, initial_dir=tab.remote_dir, history=mode)
+                    self._hold_tab(tab)
+                else:
+                    tab.session = SSHTerminalSession(
+                        transport, initial_dir=tab.remote_dir, rows=rows, cols=cols
+                    )
+                    tab.session.history_mode = self._remote_history_mode(key)
                 tab.session.start()
                 self._status_label.setText(tr("Connected: {name}").format(name=key))
             except Exception as e:
@@ -2322,12 +2669,69 @@ class TerminalDock(QDockWidget):
         self._terminal.setFocus()
         self._show_history(tab.session)
 
+    def _warn_start_lines_dropped(self, key: str, tab: "_TerminalTab") -> None:
+        """A remote shell whose prompt was not recognised: its history mode
+        and start folder were not applied - the panel's status line and the
+        window's status bar say so (the terminal itself already does)."""
+        tab.warned = True
+        text = tr("{name}: the shell's history mode and start folder were not "
+                  "applied – see the terminal.").format(name=key)
+        if key == self._current_key():
+            self._status_label.setText(text)
+            self._btn_apply.show()
+        status = getattr(self.window(), "statusBar", None)
+        if callable(status) and self.window() is not self:
+            try:
+                status().showMessage(text, 15000)
+            except Exception:  # noqa: BLE001 - the status line says it
+                log.debug("status bar message failed", exc_info=True)
+
+    def _apply_start_lines(self) -> None:
+        """Apply now: the current entry's shell gets its history mode and
+        start folder - the user chose the moment."""
+        tab = self._tabs.get(self._current_key())
+        apply = getattr(getattr(tab, "session", None), "apply_start_lines", None)
+        if not callable(apply):
+            return
+        refused = apply(cursor_line(self._terminal), cursor_rest(self._terminal))
+        if refused:
+            self._status_label.setText(refused)
+            return
+        tab.warned = False  # (a line not confirmed either is said again)
+        self._btn_apply.hide()
+        self._status_label.setText(tr("Connected: {name}").format(name=self._current_key()))
+        self._terminal.setFocus()
+
+    def _hold_tab(self, tab: "_TerminalTab") -> None:
+        """A remote shell's own reference on its saved connection: the
+        connection stays open while the shell runs, even when its file pane
+        closes (as a Terminal Pane's does)."""
+        if tab.held or tab.profile is None or tab.manager is None:
+            return
+        try:
+            tab.held = bool(tab.manager.acquire(tab.profile))
+        except Exception:  # noqa: BLE001 - no reference: the shell runs anyway
+            log.debug("Terminal dock: no reference on the connection", exc_info=True)
+
+    @staticmethod
+    def _release_tab(tab: "_TerminalTab") -> None:
+        """Give the reference back (on a thread: the last one disconnects,
+        which is a goodbye on the network for these protocols)."""
+        if not tab.held:
+            return
+        tab.held = False
+        from ui.terminal_pane import _release_later
+
+        _release_later(tab.manager, tab.profile)
+
     def _stop_session(self) -> None:
         key = self._current_key()
         tab = self._tabs.get(key)
         if tab and tab.session:
             tab.session.close()
             tab.session = None
+        if tab:
+            self._release_tab(tab)
         self._btn_start.setEnabled(True)
         self._btn_stop.setEnabled(False)
         self._status_label.setText(tr("Disconnected"))
@@ -2338,6 +2742,17 @@ class TerminalDock(QDockWidget):
         tab = self._tabs.get(key)
         if tab and tab.session and tab.session.is_active:
             tab.session.write(data)
+
+    def _program_in_front(self) -> bool | None:
+        """(TerminalEmulator.program_in_front) the shown tab's session's answer."""
+        tab = self._tabs.get(self._current_key())
+        return program_in_front(tab.session if tab is not None else None)
+
+    def _on_answer(self, data: bytes) -> None:
+        """The terminal's own answer (a cursor report): not typing."""
+        tab = self._tabs.get(self._current_key())
+        if tab and tab.session and tab.session.is_active:
+            _answer(tab.session, data)
 
     def _poll_output(self) -> None:
         any_active = False
@@ -2351,6 +2766,10 @@ class TerminalDock(QDockWidget):
                           lambda data, tab=tab, shown=shown: self._take_output(tab, data, shown))
                 tab.session.close()
                 tab.session = None
+                self._release_tab(tab)
+                # (no wheel into a dead shell as mouse reports or Up keys, no
+                # paste markers, scroll region or colours for the next one)
+                tab.screen.reset_modes()
                 if key == self._current_key():
                     self._btn_start.setEnabled(True)
                     self._btn_stop.setEnabled(False)
@@ -2368,6 +2787,8 @@ class TerminalDock(QDockWidget):
             taken, waiting = drain_output(
                 tab.session, lambda data, tab=tab, shown=shown: self._take_output(tab, data, shown))
             more = more or waiting
+            if getattr(tab.session, "start_lines_dropped", False) and not tab.warned:
+                self._warn_start_lines_dropped(key, tab)
             if taken:
                 if shown:
                     self._terminal.render()
@@ -2392,7 +2813,7 @@ class TerminalDock(QDockWidget):
             tab.screen.feed(text)
             replies = tab.screen.take_replies()
             if replies:
-                tab.session.write(replies)
+                _answer(tab.session, replies)
 
     def _clear_output(self) -> None:
         self._terminal.clear()
@@ -2403,6 +2824,7 @@ class TerminalDock(QDockWidget):
             if tab.session:
                 tab.session.close()
                 tab.session = None
+            self._release_tab(tab)
         self._tabs.clear()
 
     # ------------------------------------------------------------------
@@ -2506,6 +2928,44 @@ class TerminalDock(QDockWidget):
         self._ssh_extra[label] = name
         log.info("Terminal dock: SSH shell on %s in %s", name, directory)
         return self._open_tab(label, _TerminalTab(remote_dir=directory), transport)
+
+    def open_remote_shell_at(self, name: str, opener, directory: str | None, *,
+                             profile=None, manager=None) -> str | None:
+        """Open a fresh Telnet / rlogin / ADB / WinRM shell (*opener*:
+        core.remote_shell) on connection *name*, sent to *directory* where the
+        protocol has folders. Returns the label, or None - the reason in the
+        status line - when the connection is closed or the folder's name
+        cannot be sent. The entry says "[unencrypted]" for a cleartext
+        connection (how it is protected in its tooltip) and holds a
+        reference on *profile*'s connection in *manager* while it runs."""
+        if opener is None or not opener.is_active():
+            self._status_label.setText(tr("The connection of this pane is closed; reconnect "
+                                          "first."))
+            return None
+        folder = directory if directory and opener.takes_folder else None
+        if folder:
+            problem = opener.folder_problem(folder)
+            if problem:
+                self._status_label.setText(problem)
+                log.warning("Terminal dock: %s", problem)
+                return None
+        where = f" @ {folder}" if folder else ""
+        marker = f" [{tr('unencrypted')}]" if opener.unencrypted() else ""
+        label = self._unique_label(f"{opener.title()}: {name}{where}{marker}")
+        self._remote_tabs[label] = opener
+        tab = _TerminalTab(remote_dir=folder)
+        tab.profile, tab.manager = profile, manager
+        log.info("Terminal dock: %s shell on %s", opener.kind, name)
+        label = self._open_tab(label, tab, opener)
+        info = opener.security()
+        index = self._session_combo.findText(label)
+        if index >= 0:
+            tip = tr(info.title) + " – " + tr(info.summary)
+            if getattr(opener, "preview", False):
+                tip += "\n" + tr("Preview: this terminal has not been tried against a real "
+                                 "server yet.")
+            self._session_combo.setItemData(index, tip, Qt.ItemDataRole.ToolTipRole)
+        return label
 
     def _on_theme_changed(self, theme_name: str) -> None:
         """Live-swap the terminal's colour theme. Affects the visible

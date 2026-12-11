@@ -342,6 +342,10 @@ class SshShellServer:
 
     def close(self) -> None:
         try:
+            try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+                self._sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             self._sock.close()
         except OSError:
             pass

@@ -1,0 +1,30 @@
+{
+ "vim": [
+  "\u001b[?2004huser@box:~$ ",
+  "vim -u NONE -c 'set mouse=a' note.py\r\n\u001b[?2004l\r",
+  "\u001b[?1049h\u001b[22;0;0t\u001b[>4;2m\u001b[?1h\u001b=\u001b[?2004h\u001b[1;24r\u001b[?12h\u001b[?12l\u001b[22;2t\u001b[22;1t",
+  "\u001b[27m\u001b[23m\u001b[29m\u001b[m\u001b[H\u001b[2J\u001b[?25l\u001b[24;1H\"note.py\"",
+  " 40 lines, 560 bytes",
+  "\u001b[?1006;1000h\u001b[?1002h\u001b[1;1Hx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\u001b[1;1H\u001b[?25h\u001b[?4m"
+ ],
+ "tmux": [
+  "\u001b[?2004huser@box:~$ ",
+  "tmux -f .tmux.conf\r\n\u001b[?2004l\r",
+  "\u001b[?1049h\u001b[22;0;0t\u001b[?1h\u001b=\u001b[H\u001b[2J\u001b[?12l\u001b[?25h\u001b[?1000l\u001b[?1002l\u001b[?1003l\u001b[?1006l\u001b[?1005l\u001b(B\u001b[m\u001b[?12l\u001b[?25h\u001b[?1006l\u001b[?1000l\u001b[?1002l\u001b[?1003l\u001b[?2004l\u001b[1;1H\u001b[1;24r\u001b[>c\u001b[>q\u001b[1;1H",
+  "\u001b[?2026h\u001b[?25l\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\u001b[30m\u001b[42m\r\n[3] 0:bash*                              \"box\"                   12:31 10-Dec-26\u001b(B\u001b[m\u001b[?12l\u001b[?25h\u001b[1;1H\u001b[?2026l",
+  "\u001b(B\u001b[m\u001b[?12l\u001b[?25h\u001b[?1006l\u001b[?1000l\u001b[?1002l\u001b[?1003l\u001b[?2004l\u001b[1;1H\u001b[1;24r\u001b[1;1H",
+  "\u001b[?2026h\u001b[?25l\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\u001b[30m\u001b[42m\r\n[3] 0:bash*                              \"box\"                   12:31 10-Dec-26\u001b(B\u001b[m\u001b[?12l\u001b[?25h\u001b[1;1H\u001b[?2026l",
+  "\u001b[?2004hroot@box:~# ",
+  "vim -u NONE -c 'set mouse=a' note.py\r\n\u001b[?2004l",
+  "\u001b[?2026h\u001b[?2004h\u001b[?2026l\u001b[?2026h\u001b[?25l\u001b[H\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\u001b[?12l\u001b[?25h\u001b[3d\u001b[?2026l",
+  "\u001b[?2026h\u001b[1;23r\u001b[1;1H\u001b[2;23r\u001b[22S\u001b[1;1H\u001b[K\u001b[23d\"note.py\"\u001b[1;24r\u001b[23;10H\u001b[?25l\u001b[?2026l 40 lines, 560 bytes",
+  "\u001b[Hx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\r\nx = 1  # note\u001b[H\u001b[?12l\u001b[?25h\u001b[?1006l\u001b[?1000l\u001b[?1002l\u001b[?1003l\u001b[?1006h\u001b[?1000h",
+  "\u001b[?2026h\u001b[?25l\u001b[30m\u001b[42m\u001b[24d[3] 0:vim*                               \"box\"                   12:31 10-Dec-26\u001b(B\u001b[m\u001b[?12l\u001b[?25h\u001b[1;1H\u001b[?2026l"
+ ],
+ "hostile_cat": [
+  "\u001b[?2004huser@box:~$ ",
+  "cat evil.txt\r\n\u001b[?2004l\r",
+  "harmless text\r\r\n\u001b[?1049h\u001b[?1000h\u001b[?1006h",
+  "\u001b[?2004huser@box:~$ "
+ ]
+}

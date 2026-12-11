@@ -41,6 +41,10 @@ if (not os.environ.get("AXROSS_TEST_HOME")
         os.environ[_name] = os.path.join(_home, _sub)
     os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
 
+# The GUI-stall watchdog (core.gui_watchdog) is off in tests and in the
+# programs they start: a test that wants it starts one itself.
+os.environ["AXROSS_GUI_WATCHDOG_SECONDS"] = "0"
+
 
 # -- a network that accepts every connection --------------------------------
 #
@@ -319,6 +323,35 @@ def _markdown_theme_reset():
             open_limits.write_setting(module.AXROSS_SETTING, "auto")
     except Exception:  # noqa: BLE001 - an unreadable settings file: nothing kept to undo
         pass
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _application_theme_restored():
+    """The application's look back to Qt's own after a test module: no style sheet, Fusion (the
+    offscreen platform's style) and its standard palette. A main window applies its theme to the whole
+    application (MainWindow._apply_theme: app.setStyleSheet / setStyle / setPalette - by design, one
+    window a process), and nothing undid it when the window went: the Markdown reader of a later test
+    took the dark palette for "auto" and drew links in Dark's colour (release review 1 of 0.15.189:
+    test_markdown_md4c_bugs29 and test_markdown_full_bugs29 failed after test_settings_matrix or
+    test_open_from_command_line in the same process). Per module, not per test: a module's own window
+    (a module-scoped fixture) keeps its theme for all of its tests; this runs after that fixture's end."""
+    yield
+    module = sys.modules.get("PyQt6.QtWidgets")
+    if module is None:
+        return
+    app = module.QApplication.instance()
+    if not isinstance(app, module.QApplication):  # (none, or a QCoreApplication: no look)
+        return
+    try:
+        if app.styleSheet():
+            app.setStyleSheet("")
+        if app.style().name().lower() != "fusion":
+            app.setStyle("Fusion")
+        standard = app.style().standardPalette()
+        if app.palette() != standard:
+            app.setPalette(standard)
+    except RuntimeError:  # (deleted with the test's application objects)
+        return
 
 
 @pytest.fixture(autouse=True)

@@ -7,7 +7,11 @@ real terminal line discipline. Only what a telnetd does around the shell
 is faked: a login dialogue (``login:`` / ``Password:``, "Login incorrect"
 and a new ``login:`` for a wrong password, an optional message of the
 day), CR LF from the client becoming one line end, and no option
-negotiation at all (a server may decline everything).
+negotiation at all (a server may decline everything) - or, with
+*negotiate*, what telnetd asks a terminal: DO TTYPE (then SB TTYPE SEND),
+DO NAWS, WILL ECHO, WILL SGA; the answers are kept (:attr:`answers`,
+:attr:`terminal_types`, :attr:`window_sizes`), a window size is set on
+the shell's pty and TERM is the type the client named.
 
 POSIX only (pty); the tests that use it skip elsewhere.
 """
@@ -32,7 +36,20 @@ class PtyTelnetServer:
         shell: str = "/bin/sh",
         cwd: str | None = None,
         env: dict | None = None,
+        negotiate: bool = False,
+        issue: str = "",
     ) -> None:
+        self.negotiate = negotiate
+        #: Shown before the first login prompt, as getty shows /etc/issue (in
+        #: a segment of its own, half a second before the prompt).
+        self.issue = issue
+        #: (verb, option) the client answered, e.g. ("WILL", 31).
+        self.answers: list[tuple[str, int]] = []
+        self.terminal_types: list[str] = []
+        #: (cols, rows) of each NAWS the client sent.
+        self.window_sizes: list[tuple[int, int]] = []
+        #: Every byte the shell got after the login (what was typed).
+        self.typed = bytearray()
         self.username = username
         self.password = password
         self.motd = motd
@@ -68,6 +85,10 @@ class PtyTelnetServer:
         except OSError:
             pass
         try:
+            try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+                self._listener.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             self._listener.close()
         except OSError:
             pass
@@ -112,8 +133,7 @@ class PtyTelnetServer:
                 self._socks.append(conn)
             threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
 
-    @staticmethod
-    def _read_line(conn: socket.socket) -> str | None:
+    def _read_line(self, conn: socket.socket) -> str | None:
         data = b""
         while not data.endswith(b"\n") and not data.endswith(b"\r\x00"):
             try:
@@ -122,12 +142,75 @@ class PtyTelnetServer:
                 return None
             if not chunk:
                 return None
+            if chunk == b"\xff" and self.negotiate:
+                if not self._command(conn, None):
+                    return None
+                continue
             data += chunk
         return data.decode("utf-8", "replace").rstrip("\r\n\x00")
+
+    # -- negotiation (negotiate=True) -------------------------------------
+    _VERBS = {251: "WILL", 252: "WONT", 253: "DO", 254: "DONT"}
+
+    def _command(self, conn: socket.socket, master: int | None) -> bool:
+        """The rest of an IAC sequence (after its 0xFF), read here."""
+        def one() -> int | None:
+            try:
+                b = conn.recv(1)
+            except OSError:
+                return None
+            return b[0] if b else None
+
+        cmd = one()
+        if cmd is None:
+            return False
+        if cmd in self._VERBS:
+            opt = one()
+            if opt is None:
+                return False
+            self.answers.append((self._VERBS[cmd], opt))
+            if cmd == 251 and opt == 24:  # WILL TTYPE: ask for it
+                conn.sendall(bytes([255, 250, 24, 1, 255, 240]))
+            return True
+        if cmd == 250:  # SB ... IAC SE
+            body = bytearray()
+            while True:
+                b = one()
+                if b is None:
+                    return False
+                if b == 255:
+                    nxt = one()
+                    if nxt == 240:
+                        break
+                    if nxt is None:
+                        return False
+                    body.append(nxt)
+                    continue
+                body.append(b)
+            if body[:2] == b"\x18\x00":
+                self.terminal_types.append(body[2:].decode("ascii", "replace"))
+            elif body[:1] == b"\x1f" and len(body) == 5:
+                cols, rows = (body[1] << 8) | body[2], (body[3] << 8) | body[4]
+                self.window_sizes.append((cols, rows))
+                if master is not None:
+                    import fcntl
+                    import struct
+                    import termios
+
+                    fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+            return True
+        return True  # (NOP, GA, ...)
 
     def _serve(self, conn: socket.socket) -> None:
         conn.settimeout(60)
         try:
+            if self.negotiate:
+                conn.sendall(bytes([255, 253, 24, 255, 253, 31, 255, 251, 1, 255, 251, 3]))
+            if self.issue:
+                import time
+
+                conn.sendall(self.issue.replace("\n", "\r\n").encode())
+                time.sleep(0.5)
             while True:
                 conn.sendall(b"login: ")
                 user = self._read_line(conn)
@@ -150,10 +233,62 @@ class PtyTelnetServer:
             except OSError:
                 pass
 
+    def _strip_commands(self, conn: socket.socket, data: bytes, master: int) -> bytes:
+        """*data* without its IAC sequences (each handled); an IAC IAC is a
+        0xFF byte. A sequence cut at the end of *data* is read on."""
+        out = bytearray()
+        rest = bytearray(data)
+        while rest:
+            b = rest.pop(0)
+            if b != 255:
+                out.append(b)
+                continue
+            if rest and rest[0] == 255:
+                rest.pop(0)
+                out.append(255)
+                continue
+            # Hand the rest of the sequence to _command through a tiny reader.
+            pending = bytes(rest)
+            rest.clear()
+
+            class _Feed:
+                def __init__(self, first: bytes) -> None:
+                    self.buf = bytearray(first)
+
+                def recv(self, n: int) -> bytes:
+                    if self.buf:
+                        b, self.buf = bytes(self.buf[:1]), self.buf[1:]
+                        return b
+                    conn.setblocking(True)
+                    try:
+                        return conn.recv(1)
+                    finally:
+                        conn.setblocking(False)
+
+                def sendall(self, payload: bytes) -> None:
+                    conn.setblocking(True)
+                    try:
+                        conn.sendall(payload)
+                    finally:
+                        conn.setblocking(False)
+
+            feed = _Feed(pending)
+            self._command(feed, master)  # type: ignore[arg-type]
+            rest = bytearray(feed.buf)
+        return bytes(out)
+
     def _relay(self, conn: socket.socket) -> None:
         master, slave = os.openpty()
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.cwd or "/",
-               "PS1": "$ ", "TERM": "vt100", **(self.env or {})}
+               "PS1": "$ ", "TERM": (self.terminal_types or ["vt100"])[-1],
+               **(self.env or {})}
+        if self.window_sizes:
+            import fcntl
+            import struct
+            import termios
+
+            cols, rows = self.window_sizes[-1]
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         child = subprocess.Popen(
             [self.shell, "-i"], stdin=slave, stdout=slave, stderr=slave,
             cwd=self.cwd, env=env, start_new_session=True, close_fds=True,
@@ -194,6 +329,9 @@ class PtyTelnetServer:
                         return
                     if not data:
                         return
+                    if self.negotiate and b"\xff" in data:
+                        data = self._strip_commands(conn, data, master)
+                    self.typed += data
                     # telnetd: CR LF (or CR NUL) from the client is ONE line end.
                     if pending_cr and data[:1] in (b"\n", b"\x00"):
                         data = data[1:]

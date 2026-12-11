@@ -117,7 +117,8 @@ def test_happy_e2e_a_large_local_copy_keeps_a_bounded_list_and_copies_everything
         rows = [dock._model.get_job(r).job_id for r in range(dock._model.rowCount())]
         assert rows == [j.job_id for j in mgr.all_jobs()]
         dock._update_overall()
-        assert dock._overall_progress.format() == "Done"
+        assert dock._overall_progress.format().startswith("Done – ")
+        assert dock._overall_progress.value() == 100
     finally:
         mgr.shutdown()
         dock.deleteLater()

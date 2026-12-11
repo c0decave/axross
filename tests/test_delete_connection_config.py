@@ -129,9 +129,9 @@ def test_happy_the_right_click_menu_offers_delete_after_edit(win) -> None:
     # (Connect itself reuses an untouched target pane).
     assert _labels(sub) == [
         "Connect", "Connect in Background", "Connect in New Pane", "Edit Config…",
-        "Delete Connection Config…",
+        "Clone Config…", "Delete Connection Config…",
     ]
-    assert sub.actions()[4].isSeparator()  # set apart from the harmless entries
+    assert sub.actions()[5].isSeparator()  # set apart from the harmless entries
     menu.close()
 
 

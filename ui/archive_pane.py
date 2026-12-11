@@ -852,7 +852,7 @@ class ArchivePaneWidget(QWidget):
         "open": "open-text",
         "open-hex": "open-hex",
         "open-text": "open-text",
-        "open-with": "open-with",
+        "open-system": "open-system",
         "open-archive": "preview-archive",
         "extract-selected": "extract",
         "extract-selected-to": "extract",
@@ -891,7 +891,7 @@ class ArchivePaneWidget(QWidget):
                   lambda m=member: self.open_member_as.emit(m, "text"))
             # The desktop's application: asks first for anything but a
             # recognised document (ui.file_pane._open_with_system_app).
-            entry("open-with", tr("Open with the S&ystem Application…"),
+            entry("open-system", tr("Open with the S&ystem Application…"),
                   lambda m=member: self.open_member_as.emit(m, "system"))
             menu.addSeparator()
         if items:
@@ -908,7 +908,9 @@ class ArchivePaneWidget(QWidget):
             menu.addSeparator()
             member = items[0].data(Qt.ItemDataRole.UserRole)
             entry("properties", tr("&Properties…"), lambda m=member: self.show_properties(m))
-        return menu
+        from ui import menu_order
+
+        return menu_order.install(menu, split_top=False)  # Properties last, as in the file pane
 
     def _show_context_menu(self, pos) -> None:
         menu = self.build_context_menu()

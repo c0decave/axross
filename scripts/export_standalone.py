@@ -184,6 +184,15 @@ def release_keys(source: Path | None = None) -> list[str]:
     if not keys or any(len(base64.b64decode(key, validate=True)) != 32 for key in keys):
         # (SystemExit: APPS calls this before ExportError is defined)
         raise SystemExit("export: core/markdown_update.py pins no Ed25519 release key (TRUSTED_KEYS)")
+    sys.path.insert(0, str(ROOT))
+    try:
+        from core.ed25519_pure import weak_key
+    finally:
+        sys.path.remove(str(ROOT))
+    weak = [key for key in keys if weak_key(base64.b64decode(key, validate=True))]
+    if weak:
+        raise SystemExit(f"export: core/markdown_update.py TRUSTED_KEYS pins a weak Ed25519 key ({', '.join(weak)}: "
+                         "small order or non-canonical - anyone forges its signature)")
     return keys
 
 
@@ -358,8 +367,10 @@ Bluetooth needs BlueZ on the system bus (Linux) or a supported USB stick.
               "core/xdg_dirs.py",
               # (0.17.0: the themes, the window's theme menu, the updates of the one-file programs)
               "core/markdown_themes.py", "core/markdown_settings.py", "core/markdown_update.py",
-              "core/ed25519_pure.py", "ui/markdown_theme_ui.py", "ui/markdown_update_ui.py", "ui/markdown_about.py"),
-        version="0.17.5",
+              "core/ed25519_pure.py", "ui/markdown_theme_ui.py", "ui/markdown_update_ui.py", "ui/markdown_about.py",
+              # (0.17.6: from a terminal the window goes to the background, as axross's)
+              "core/startup_guard.py"),
+        version="0.17.6",
         third_party=True,
         slim_catalogues=True,
         package_data=("*.json", LICENCES),
@@ -396,7 +407,7 @@ Bluetooth needs BlueZ on the system bus (Linux) or a supported USB stick.
 
 ```sh
 pip install axross-markdown                    # or: pipx install axross-markdown
-axross-markdown README.md docs/*.md            # a window for each
+axross-markdown README.md docs/*.md            # a window for each (the prompt comes back; -F keeps it)
 axross-mdcat README.md                         # in the terminal, in colour (no Qt needed)
 axross-markdown --html notes.md > notes.html   # the page for a web browser
 ```
@@ -472,6 +483,7 @@ beside the text, following the typing. A link to another Markdown file opens it;
 link opens in the browser only after a question that shows its real address.
 
 - [The window: keys](#the-window-keys)
+- [Started from a terminal](#started-from-a-terminal)
 - [Export and print](#export-and-print)
 - [Themes](#themes)
 - [In the terminal: axross-mdcat](#in-the-terminal-axross-mdcat)
@@ -500,10 +512,31 @@ link opens in the browser only after a question that shows its real address.
 | Alt+V | The View menu: the page's theme, the window's theme |
 | Alt+H | The Help menu: Check for Updates…, Updates |
 | Ctrl+M | Maximise the window, or back |
+| Ctrl+Q | Quit: every window closes - the editor asks about unsaved changes first, Cancel keeps all (in the editor: *File → Quit*; *File → Close Window* is Ctrl+Shift+W) |
 
 A right click on a code block copies the block as written; on a heading, a link to it as
 GitHub writes it (`#the-heading`). The outline (the button *Outline*) jumps to a heading;
 a window narrower than 700 pixels hides it until asked for.
+
+## Started from a terminal
+
+`axross-markdown README.md` in a shell gives the prompt back at once: the window starts
+itself again in a session of its own (closing the terminal does not close it); its messages
+go to its log file (`~/.local/state/axross-markdown/logs/`), nothing to the terminal. The
+terminal waits until the window is shown; a window that cannot start at all (no display,
+a library missing) starts again in the terminal, where its error is said. It stays in the
+terminal:
+
+- with `--foreground` (`-F`), `--debug` (debug messages, on the terminal too) or
+  `--verbose` (the log on the terminal too);
+- when neither the output nor the errors go to a terminal (a desktop entry, a file
+  manager, a script reading what it says), and on Linux without `DISPLAY`,
+  `WAYLAND_DISPLAY` or `QT_QPA_PLATFORM` (an SSH login without X forwarding);
+- on Windows, where the one-file program is a windowed program the console does not
+  wait for.
+
+`--term`, `--html`, `--help`, `--version` and the update options never start a window and
+never go to the background.
 
 ## Export and print
 
@@ -2165,13 +2198,88 @@ def pytest_runtest_call(item):
 '''
 
 
+def _local_test_imports(text: str, folder: Path) -> list[str]:
+    """The modules of tests/ (*folder*) that a test's source *text* imports, at any depth (a function's own
+    import too): ``import tests.x``, ``from tests import x``, ``from tests.x import y`` and the relative
+    ``from . import x`` / ``from .x import y`` - as file names ("x.py"). A name ``from tests import``
+    takes that is no file of *folder* is listed as one all the same: the export then stops on it."""
+    found: list[str] = []
+    for node in ast.walk(ast.parse(text)):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [a.name.split(".")[1] for a in node.names if a.name.startswith("tests.")]
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if (node.level == 0 and module == "tests") or (node.level == 1 and not module):
+                names = [a.name for a in node.names]
+            elif node.level == 0 and module.startswith("tests."):
+                names = [module.split(".")[1]]
+            elif node.level == 1:
+                names = [module.split(".")[0]]
+        for name in names:
+            if f"{name}.py" not in found:
+                found.append(f"{name}.py")
+    return found
+
+
+#: The public mirror's own rules (scripts/export-public.py), loaded once; False where the tree has no such
+#: script - the public tree itself, every file of which is published.
+_MIRROR_RULES: list = []
+
+
+def mirror_publishes(rel: str) -> bool:
+    """Whether the public mirror publishes *rel* (a path of this tree): not in export-public.py's
+    MIRROR_EXCLUDE_PREFIXES (its ``mirror_excluded``) and no operator-only file by name (``is_private_path``,
+    which the mirror refuses). The one list is the mirror's: a standalone project publishes no file the
+    mirror keeps private."""
+    if not _MIRROR_RULES:
+        path = ROOT / "scripts" / "export-public.py"
+        module = None
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location("_export_public_rules", path)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = module  # (its dataclasses look their module up)
+            spec.loader.exec_module(module)
+        _MIRROR_RULES.append(module)
+    rules = _MIRROR_RULES[0]
+    return rules is None or not (rules.mirror_excluded(rel) or rules.is_private_path(rel))
+
+
+def exported_tests(app: App, folder: Path | None = None, published=None) -> list[str]:
+    """The files of tests/ (*folder*) the export of *app* carries: App.tests and every helper they import from
+    tests/ (_local_test_imports), and the helpers' own in turn: tests/test_markdown_editor_bugs29.py imports
+    tests/bg_wait.py, which App.tests did not name, and the exported test failed to import. A local import of a
+    file that is not there stops the export (ExportError), and so does one the public mirror does not publish
+    (*published*, default mirror_publishes, asked for "tests/<name>"): an operator-only test or helper never
+    reaches a public standalone repository through a test's import."""
+    folder = ROOT / "tests" if folder is None else folder
+    published = mirror_publishes if published is None else published
+    files: list[str] = []
+    todo = list(app.tests)
+    while todo:
+        name = todo.pop(0)
+        if name in files:
+            continue
+        path = folder / name
+        if not path.is_file():
+            raise ExportError(f"export: tests/{name} is not there (App.tests or a test's import names it)")
+        if not published(f"tests/{name}"):
+            raise ExportError(f"export: tests/{name} is not published by the public mirror (export-public.py "
+                              "MIRROR_EXCLUDE_PREFIXES or an operator-only name): App.tests or a test's import "
+                              "names it - a standalone project carries only what the mirror publishes")
+        files.append(name)
+        todo.extend(module for module in _local_test_imports(path.read_text(encoding="utf-8"), folder)
+                    if module not in files)
+    return files
+
+
 def _copy_tests(app: App, tests: Path) -> None:
-    """axross's tests of *app* (App.tests) into the export's *tests*, their
-    imports renamed (rewrite_imports), with the data they read and a
-    conftest (TESTS_CONFTEST)."""
+    """axross's tests of *app* (App.tests) and the helpers of tests/ they import (exported_tests) into the
+    export's *tests*, their imports renamed (rewrite_imports), with the data they read and a conftest
+    (TESTS_CONFTEST)."""
     if not app.tests:
         return
-    for name in app.tests:
+    for name in exported_tests(app):
         text = (ROOT / "tests" / name).read_text(encoding="utf-8")
         if app.layout == "rewrite":  # (and the module names in its strings: a child's code, a patch's target)
             text = rewrite_string_imports(rewrite_imports(text, app.package), app.package)
@@ -2257,7 +2365,7 @@ def tests_text(app: App) -> str:
         return command
     # (test files counted as such: the helpers they share - a heartbeat, the timing marks - are no tests;
     # "48 files" stood over 47 tests/test_*.py)
-    count = sum(1 for name in app.tests if name.startswith("test_"))
+    count = sum(1 for name in exported_tests(app) if name.startswith("test_"))
     text = (command + f"The tool's own tests from axross - {count} test files and the helpers they share, their "
             "imports renamed as the code's - and a test that the program starts and ends cleanly; Qt's "
             "offscreen platform, no display needed.\n\n")

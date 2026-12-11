@@ -56,8 +56,11 @@ class FakeIos:
             self.listener.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self.listener.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.listener.close()
-
     def _accept(self) -> None:
         while True:
             try:

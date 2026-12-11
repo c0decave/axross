@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 from html import escape
 
-from PyQt6.QtCore import QRect, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QItemSelectionModel, QRect, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -40,11 +40,22 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QTreeWidget,
     QTreeWidgetItem,
+    QTreeWidgetItemIterator,
     QVBoxLayout,
     QWidget,
 )
 
-from core.bookmarks import KIND_TERMINAL, LOCAL_SHELL, Bookmark, BookmarkGroup, BookmarkManager
+from core.bookmarks import (
+    KIND_TERMINAL,
+    LOCAL_SHELL,
+    SECTION_FOLDERS,
+    SECTION_SHELLS,
+    Bookmark,
+    BookmarkGroup,
+    BookmarkManager,
+    in_section,
+    section_nodes,
+)
 from core.i18n import tr, tr_n
 from ui.bookmark_edit_dialog import BookmarkEditDialog, GroupEditDialog
 from ui.file_pane import TRANSFER_MIME_TYPE, _drop_action, decode_transfer_payload
@@ -60,6 +71,8 @@ def _html_escape(text: str) -> str:
     return escape(defused(text))
 
 _NODE_ROLE = Qt.ItemDataRole.UserRole
+#: The row of a section heading (Shells): its section's name, no node.
+_SECTION_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
 def _count_bookmarks(group: BookmarkGroup) -> int:
@@ -141,8 +154,8 @@ class _BookmarkTree(QTreeWidget):
         def walk(parent) -> None:
             for i in range(parent.childCount()):
                 child = parent.child(i)
-                if child.isSelected():
-                    out.append(child.data(0, _NODE_ROLE))
+                if child.isSelected() and child.data(0, _NODE_ROLE) is not None:
+                    out.append(child.data(0, _NODE_ROLE))  # (not a section heading)
                 walk(child)
 
         walk(self.invisibleRootItem())
@@ -337,22 +350,44 @@ class BookmarkTreeEditing:
     ``navigate_requested``, ``changed``, ``bookmark_drop_requested`` and
     ``transfer_drop_requested`` (PyQt signals live on the QObject class)."""
 
+    #: Shells (the heading of the terminal bookmarks) is unfolded.
+    _shells_expanded = True
+
     def rebuild(self) -> None:
-        """Rebuild the tree from the manager."""
+        """Rebuild the tree from the manager: the folder bookmarks, then the
+        shell bookmarks under a heading of their own, **Shells** - one tree
+        in the store (core.bookmarks.in_section), two sections on screen."""
         self._rebuilding = True
         try:
             self._tree.clear()
             nodes = self._manager.tree()
             self._hint.setVisible(not nodes)
             self._tree.setVisible(bool(nodes))
-            self._add_nodes(self._tree.invisibleRootItem(), nodes)
+            root = self._tree.invisibleRootItem()
+            self._add_nodes(root, section_nodes(nodes, SECTION_FOLDERS), SECTION_FOLDERS)
+            shells = section_nodes(nodes, SECTION_SHELLS)
+            if shells:
+                heading = QTreeWidgetItem(root)
+                heading.setText(0, tr("Shells"))
+                heading.setIcon(0, icon("terminal", 32))
+                heading.setData(0, _SECTION_ROLE, SECTION_SHELLS)
+                heading.setToolTip(0, tr("Shell bookmarks: ☆ in a terminal pane's header, or "
+                                         "Bookmark this Shell… in its right-click menu"))
+                # A heading takes a drop (onto the top level), it is not dragged.
+                heading.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsDropEnabled)
+                font = heading.font(0)
+                font.setBold(True)
+                heading.setFont(0, font)
+                self._add_nodes(heading, shells, SECTION_SHELLS)
+                heading.setExpanded(self._shells_expanded)
         finally:
             self._rebuilding = False
 
     def _decorate_item(self, item: QTreeWidgetItem, node) -> None:
         """More columns for *node*'s row; the sidebar shows the name only."""
 
-    def _add_nodes(self, parent_item: QTreeWidgetItem, nodes: list) -> None:
+    def _add_nodes(self, parent_item: QTreeWidgetItem, nodes: list,
+                   section: str | None = None) -> None:
         for node in nodes:
             item = QTreeWidgetItem(parent_item)
             item.setData(0, _NODE_ROLE, node)
@@ -364,7 +399,9 @@ class BookmarkTreeEditing:
                 # Rich text like the other tooltips, so the escaped name is
                 # read back as typed (alone it was shown with its entities).
                 item.setToolTip(0, f"<qt>{_html_escape(node.name)}</qt>")
-                self._add_nodes(item, node.children)
+                children = node.children if section is None else section_nodes(
+                    node.children, section)
+                self._add_nodes(item, children, section)
                 item.setExpanded(node.expanded)
             elif node.is_smart_folder:
                 from core.file_search import describe_saved_search
@@ -452,7 +489,7 @@ class BookmarkTreeEditing:
         ):
             return  # Ctrl/Shift+click selects; it neither opens nor folds
         node = item.data(0, _NODE_ROLE)
-        if isinstance(node, BookmarkGroup):
+        if isinstance(node, BookmarkGroup) or item.data(0, _SECTION_ROLE):
             item.setExpanded(not item.isExpanded())  # persisted by itemExpanded/Collapsed
         elif isinstance(node, Bookmark):
             self.navigate_requested.emit(node)
@@ -463,13 +500,16 @@ class BookmarkTreeEditing:
         if not self._tree.key_activation:
             return  # the mouse: its click already opened or folded the row
         node = item.data(0, _NODE_ROLE)
-        if isinstance(node, BookmarkGroup):
+        if isinstance(node, BookmarkGroup) or item.data(0, _SECTION_ROLE):
             item.setExpanded(not item.isExpanded())
         elif isinstance(node, Bookmark):
             self.navigate_requested.emit(node)
 
     def _on_expanded(self, item: QTreeWidgetItem, expanded: bool) -> None:
         if self._rebuilding:
+            return
+        if item.data(0, _SECTION_ROLE) == SECTION_SHELLS:
+            type(self)._shells_expanded = expanded  # (for this run: no store change)
             return
         node = item.data(0, _NODE_ROLE)
         if isinstance(node, BookmarkGroup):
@@ -479,8 +519,31 @@ class BookmarkTreeEditing:
     # Menu
     # ------------------------------------------------------------------
     def _siblings_of(self, node) -> list:
+        """*node*'s siblings as shown: in the section of its row (Shells, or
+        the folders) - Move Up / Down / to Top act on what the user sees."""
         parent = self._manager.parent_of(node)
-        return self._manager.tree() if parent is None else parent.children
+        siblings = self._manager.tree() if parent is None else parent.children
+        section = self._section_of(node)
+        return [s for s in siblings if s is node or in_section(s, section)]
+
+    def _section_of(self, node) -> str:
+        """The section of *node*'s row: the current row's when it shows
+        *node* (a group may be shown in both), else its first row's."""
+        tree = self._tree
+        item = tree.currentItem()
+        if item is None or item.data(0, _NODE_ROLE) is not node:
+            item = None
+            it = QTreeWidgetItemIterator(tree)
+            while it.value():
+                if it.value().data(0, _NODE_ROLE) is node:
+                    item = it.value()
+                    break
+                it += 1
+        while item is not None:
+            if item.data(0, _SECTION_ROLE):
+                return SECTION_SHELLS
+            item = item.parent()
+        return SECTION_FOLDERS
 
     def _selection_for(self, node) -> list:
         """What a menu opened on *node* acts on: the selection when *node*
@@ -604,6 +667,10 @@ class BookmarkTreeEditing:
             self._tree.clearSelection()
             self._tree.setCurrentItem(item)
             item.setSelected(True)
+        elif item is not None:
+            # (the row clicked is the current one - its section is the one
+            # Move Up / Down act in - the selection stays)
+            self._tree.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
         menu = self._build_menu(node)
         try:
             menu.exec(self._tree.viewport().mapToGlobal(pos))
@@ -618,11 +685,11 @@ class BookmarkTreeEditing:
         self.changed.emit()
 
     def _move_by(self, node, delta: int) -> None:
-        if self._manager.move_by(node, delta):
+        if self._manager.move_by(node, delta, self._section_of(node)):
             self._after_change()
 
     def _move_to_top(self, node) -> None:
-        if self._manager.move_to_top(node):
+        if self._manager.move_to_top(node, self._section_of(node)):
             self._after_change()
 
     def _move_nodes(self, nodes: list, group: BookmarkGroup | None) -> None:

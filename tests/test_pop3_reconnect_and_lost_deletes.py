@@ -46,8 +46,11 @@ class Pop3d:
 
     def close(self):
         self.kill()
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.sock.close()
-
     def _accept(self):
         while True:
             try:

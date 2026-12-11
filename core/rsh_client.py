@@ -27,8 +27,8 @@ Security notes:
 * Authentication is host-based (``.rhosts`` / ``hosts.equiv``) so
   passwords never traverse the wire — they aren't part of the
   protocol. The ``password`` profile field is ignored.
-* For interactive shell sessions, prefer rlogin (handled by
-  :class:`ui.terminal_pane.TerminalPaneWidget` with ``mode="rlogin"``).
+* An interactive shell is rlogin (port 513) through the system ``rlogin``
+  program, for the same privileged source port: core.remote_shell.
 
 Requires the ``rsh`` system binary on PATH (Debian package:
 ``rsh-client`` — provides ``/usr/bin/rsh``).
@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import errno
 import logging
+import os
 import posixpath
 import re
 import secrets
@@ -121,6 +122,15 @@ def _ensure_rsh_available() -> str:
         raise ImportError(
             "rsh backend requires the system ``rsh`` binary. "
             "Install via your distro's ``rsh-client`` / ``netkit-rsh`` package.",
+        )
+    real = os.path.basename(os.path.realpath(which)).lower()
+    if real in ("ssh", "slogin") or real.startswith("ssh"):
+        # OpenSSH registers itself as the rsh alternative on some systems
+        # (update-alternatives): an SSH session, not the rsh the profile
+        # names - and one that waits for a host-key answer nobody gives.
+        raise ImportError(
+            "the rsh of this system is OpenSSH's (an alternative for rsh), not rsh. "
+            "Install your distro's ``rsh-client`` / ``netkit-rsh`` package.",
         )
     return which
 
@@ -210,8 +220,11 @@ class RshSession(SessionLifecycle):
     def connected(self) -> bool:
         return True  # stateless — every op spawns a fresh rsh.
 
+    #: close() was called (an rlogin terminal is no longer opened from it).
+    _closed = False
+
     def close(self) -> None:
-        pass
+        self._closed = True  # (nothing else: every operation is its own rsh)
 
     def disconnect(self) -> None:
         self.close()

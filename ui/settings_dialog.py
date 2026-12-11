@@ -654,10 +654,11 @@ class FilesPage(_FormPage):
         self.parallel_transfers_spin.setValue(TP.parallel_transfers())
         transfers_form.addRow(tr("Parallel transfers"), self.parallel_transfers_spin)
         transfers_form.addRow("", _note(tr(
-            "Copy and move jobs that run at the same time; 1 runs them one after the "
-            "other. Hides the round trips of many small files on a slow link. A "
-            "connection that cannot carry two jobs at once (FTP, WebDAV, S3, ...) "
-            "still runs its jobs one by one. Applies to jobs that start after the change.")))
+            "Copy and move jobs that run at the same time, at most; 1 runs them one "
+            "after the other. Jobs on different connections run side by side; jobs that "
+            "share a connection follow its own limit (SFTP 3, SMB, WebDAV and S3 4, FTP "
+            "and ADB 2, MTP, SCP and the cloud services 1). Applies to jobs that start "
+            "after the change.")))
         self.layout_.addWidget(transfers)
 
         from core import sqlite_settings as SS

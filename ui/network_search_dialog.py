@@ -46,6 +46,7 @@ from core import remote_sweep as RS
 from core.i18n import tr, tr_n
 from core.net_helpers import TargetError, parse_targets
 from core.thread_relay import GuiCall
+from ui.column_fit import enable_horizontal_scroll
 from ui.close_corner import add_close_corner
 from ui.icon_provider import set_window_icon
 from ui.screen_fit import fit_size
@@ -205,6 +206,8 @@ class NetworkSearchDialog(QDialog):
             table.verticalHeader().setVisible(False)
             table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
             table.horizontalHeader().setStretchLastSection(True)
+            # Narrower than its columns: scrolls sideways, Shift+wheel too.
+            enable_horizontal_scroll(table)
         self.results_table.setSortingEnabled(True)
         # A to Z by UNC path (Qt's own start is Z to A).
         self.results_table.sortByColumn(0, Qt.SortOrder.AscendingOrder)

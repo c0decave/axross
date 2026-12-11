@@ -736,7 +736,7 @@ def test_happy_sign_release_run_as_a_program_against_a_draft_signs_what_the_upda
     assert out.returncode == 1 and "others may read the release key" in out.stderr
     key.chmod(0o600)
     other = tmp_path / "other.py"
-    other.write_text('TRUSTED_KEYS: tuple[str, ...] = (\n    "' + base64.b64encode(bytes(32)).decode() + '",\n)\n')
+    other.write_text('TRUSTED_KEYS: tuple[str, ...] = (\n    "' + base64.b64encode(bytes(range(1, 33))).decode() + '",\n)\n')
     out = run(pinned_from=other)
     assert out.returncode == 1 and "not pinned in the updater" in out.stderr
     assert not (release / "SHA256SUMS.sig").exists()

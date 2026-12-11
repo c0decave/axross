@@ -328,7 +328,7 @@ def test_edge_a_failed_spawn_falls_back_to_the_foreground(monkeypatch):
     def refuse(*_a, **_k):
         raise OSError("fork failed")
 
-    monkeypatch.setattr(main.subprocess, "Popen", refuse)
+    monkeypatch.setattr(subprocess, "Popen", refuse)
     assert main.detach_from_terminal() is False
 
 
@@ -344,7 +344,7 @@ def test_edge_the_child_command_is_the_same_start(monkeypatch):
         def wait(self, timeout=None):
             raise subprocess.TimeoutExpired(cmd="axross", timeout=timeout)
 
-    monkeypatch.setattr(main.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(subprocess, "Popen", FakePopen)
     monkeypatch.setattr(sys, "orig_argv", [sys.executable, "-X", "utf8", "main.py", "/srv"])
     assert main.detach_from_terminal() is True
     assert seen["cmd"] == [sys.executable, "-X", "utf8", "main.py", "/srv"]
@@ -369,7 +369,7 @@ def test_edge_a_frozen_child_extracts_itself_again(monkeypatch):
         def wait(self, timeout=None):
             raise subprocess.TimeoutExpired(cmd="axross", timeout=timeout)
 
-    monkeypatch.setattr(main.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(subprocess, "Popen", FakePopen)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "argv", ["/opt/axross-full"])
     monkeypatch.setenv("_PYI_APPLICATION_HOME_DIR", "/tmp/_MEIparent")
@@ -394,7 +394,7 @@ def test_sad_a_child_that_dies_at_once_is_not_hidden(monkeypatch, capsys):
         def wait(self, timeout=None):
             return 1
 
-    monkeypatch.setattr(main.subprocess, "Popen", DeadPopen)
+    monkeypatch.setattr(subprocess, "Popen", DeadPopen)
     assert main.detach_from_terminal() is False
     assert "foreground" in capsys.readouterr().err
 
@@ -409,7 +409,7 @@ def test_edge_a_child_that_ends_cleanly_at_once_counts_as_started(monkeypatch):
         def wait(self, timeout=None):
             return 0
 
-    monkeypatch.setattr(main.subprocess, "Popen", QuickPopen)
+    monkeypatch.setattr(subprocess, "Popen", QuickPopen)
     assert main.detach_from_terminal() is True
 
 

@@ -39,6 +39,16 @@ def _matrix():
     return module
 
 
+def _usable_cpus() -> int:
+    """The CPUs this process may run on (a container's share), not the
+    host's: os.cpu_count() saw 64 in a 4-CPU sandbox - 128 hogs for 10
+    minutes slowed every other test of a parallel run."""
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 2
+
+
 def _spin(end: float) -> None:
     while time.time() < end:
         pass
@@ -54,7 +64,7 @@ def test_sad_the_app_exits_cleanly_while_its_warm_up_parses_the_handbook_under_l
     ids = XM.bundled_ids()
     end = time.time() + 600
     hogs = [multiprocessing.Process(target=_spin, args=(end,), daemon=True)
-            for _ in range(2 * max(2, os.cpu_count() or 2))]
+            for _ in range(2 * max(2, _usable_cpus()))]
     for hog in hogs:
         hog.start()
     try:
@@ -65,6 +75,8 @@ def test_sad_the_app_exits_cleanly_while_its_warm_up_parses_the_handbook_under_l
     finally:
         for hog in hogs:
             hog.terminate()
+        for hog in hogs:  # (reaped: no zombies left for the rest of the run)
+            hog.join(5)
     assert all(code == 0 and window for code, window, _out in results), results
 
 

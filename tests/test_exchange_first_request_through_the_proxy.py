@@ -53,9 +53,11 @@ class _Listener:
             conn.close()
 
     def close(self) -> None:
+        try:  # (wakes the accept() blocked on it: close alone does not on Linux)
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.sock.close()
-
-
 def test_sad_the_auth_type_probe_goes_through_the_proxy() -> None:
     server, proxy = _Listener(), _Listener()
     try:

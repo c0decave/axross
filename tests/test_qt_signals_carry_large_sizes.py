@@ -44,6 +44,7 @@ REVIEWED_INT_SIGNALS = {
     "core/chat.py:room_list_done",  # the room list request's id: a counter
     "ui/markdown_view.py:zoom_changed",  # the zoom level in per cent, clamped to the zoom range
     "ui/sqlite_grid.py:edit_requested",  # the row and column of a grid cell
+    "ui/file_pane.py:_writable_probed",  # a writability probe's stamp: a counter, one a second at most
 }
 
 

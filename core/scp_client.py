@@ -44,10 +44,9 @@ from core.read_spool import new_spool
 from core.redaction import redact_text
 from core.ssh_client import (
     CleanEnvProxyCommand,
-    HostKeyMismatchError,
-    RevokedHostKeyError,
     UnknownHostKeyError,
     _read_limited_stream,
+    _RetryWithPinnedHostKey,
     _transport_watch,
     agent_with_keys,
     append_known_host,
@@ -60,6 +59,7 @@ from core.ssh_client import (
     prefer_host_key_algorithms,
     transport_answers,
     transport_suspect,
+    verify_server_host_key,
 )
 from core.ssh_config import expand_proxy_command, require_confirmed_proxy_command
 from models.file_item import FileItem
@@ -450,8 +450,11 @@ class SCPSession(SessionLifecycle):
         # download held up every pane on the host (the connection manager
         # shares the session) until it ended.
         self._known_hosts_path = Path.home() / ".ssh" / "known_hosts"
-        # Read at connect; the host key policy consults its @revoked keys.
+        # Read at connect; the host key policy checks the key against it.
         self._known_hosts = None
+        #: The one host key a connect accepts after the user replaced a
+        #: changed one (ssh_client.verify_server_host_key); None otherwise.
+        self._pinned_host_key = None
 
     # -- Properties ----------------------------------------------------------
 
@@ -503,7 +506,21 @@ class SCPSession(SessionLifecycle):
         on_unknown_host: Callable[[UnknownHostKeyError], bool] | None = None,
         resolve_profile: object | None = None,
     ) -> None:
-        """Establish SSH connection (no SFTP channel needed)."""
+        """Establish SSH connection (no SFTP channel needed).
+
+        A changed host key the user replaced (core.host_key_change) is
+        connected to once more, accepting only that key."""
+        self._pinned_host_key = None
+        try:
+            self._connect_once(password, key_passphrase, on_unknown_host, resolve_profile)
+        except _RetryWithPinnedHostKey as retry:
+            self._pinned_host_key = retry.key
+            try:
+                self._connect_once(password, key_passphrase, on_unknown_host, resolve_profile)
+            finally:
+                self._pinned_host_key = None
+
+    def _connect_once(self, password, key_passphrase, on_unknown_host, resolve_profile) -> None:
         profile = self._profile
 
         try:
@@ -553,16 +570,19 @@ class SCPSession(SessionLifecycle):
             self._client.set_missing_host_key_policy(_HostKeyPolicy(self, on_unknown_host))
 
             # Load known hosts line by line (marker lines, revoked keys);
-            # SSHClient.load_host_keys raised InvalidHostKey on them.
+            # SSHClient.load_host_keys raised InvalidHostKey on them. They
+            # stay out of the SSHClient: it then hands every key to
+            # _HostKeyPolicy, which checks it as SFTP does
+            # (ssh_client.verify_server_host_key) - a changed key included.
             self._known_hosts = load_known_hosts(self._known_hosts_path)
-            client_keys = self._client.get_host_keys()
-            for host in self._known_hosts.keys():
-                for key_type, key in self._known_hosts.lookup(host).items():
-                    client_keys.add(host, key_type, key)
-                    if not host.startswith("|") and host != host.lower():
-                        # Stored as typed (axross did): found under the
-                        # lower-case name SSHClient looks up (host_key_aliases).
-                        client_keys.add(host.lower(), key_type, key)
+            for host in list(self._known_hosts.keys()):
+                if not host.startswith("|") and host != host.lower():
+                    # Stored as typed (axross did): found under the
+                    # lower-case name it is looked up by (host_key_aliases).
+                    for key_type, key in self._known_hosts.lookup(host).items():
+                        known = self._known_hosts.lookup(host.lower())
+                        if known is None or key_type not in known:
+                            self._known_hosts.add(host.lower(), key_type, key)
 
             # Build auth kwargs
             auth_kw: dict = {
@@ -1457,26 +1477,10 @@ class _HostKeyPolicy(paramiko.MissingHostKeyPolicy):
         hostname: str,
         key: paramiko.PKey,
     ) -> None:
-        key_type = key.get_name()
-        fingerprint = self._session._fingerprint_sha256(key)
-        alias = self._session._host_key_aliases()[0]
-
+        # SSHClient holds no known keys (SCPSession.connect): every key
+        # comes here and is checked as SFTP checks it.
         known_hosts = getattr(self._session, "_known_hosts", None)
-        if known_hosts is not None and known_hosts.is_revoked(key):
-            raise RevokedHostKeyError(alias, key_type, fingerprint)
-
-        # Check for mismatch against loaded keys
-        host_keys = client.get_host_keys()
-        known = host_keys.lookup(hostname)
-        if known is not None:
-            if key_type in known and known[key_type] != key:
-                raise HostKeyMismatchError(alias, key_type, fingerprint)
-
-        error = UnknownHostKeyError(alias, key_type, fingerprint)
-        if self._on_unknown_host and self._on_unknown_host(error):
-            # Accept and persist the key
-            self._session.trust_current_host_key()
-            log.info("Trusted new host key for %s (SCP)", alias)
-            return
-
-        raise error
+        if known_hosts is None:
+            known_hosts = load_known_hosts(self._session._known_hosts_path)
+        verify_server_host_key(
+            self._session, key, known_hosts, self._on_unknown_host, protocol="SCP")

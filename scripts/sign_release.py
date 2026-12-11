@@ -79,6 +79,25 @@ class Refused(Exception):
     """Signing is refused; the text says why (never key material)."""
 
 
+def weak_pins(keys) -> list[str]:
+    """The entries of *keys* (base64 of the raw 32 bytes) that are no usable
+    Ed25519 key: not 32 bytes of base64, or weak (core.ed25519_pure.weak_key:
+    a point of small order or a non-canonical encoding - anyone forges a
+    signature for it). The updater skips such a pin; the signer refuses a
+    tree that holds one (the release spec, R6)."""
+    from core.ed25519_pure import weak_key
+
+    bad = []
+    for key in keys:
+        try:
+            raw = base64.b64decode(key, validate=True) if isinstance(key, str) else b""
+        except ValueError:
+            raw = b""
+        if weak_key(raw):
+            bad.append(key if isinstance(key, str) else repr(key))
+    return bad
+
+
 def read_key_file(path: Path) -> bytes:
     """The bytes of *path*, refused when it is not a regular file of its
     own or when group or others can read it (checked on the open file)."""
@@ -191,6 +210,11 @@ def sign_release(key_path: Path, sums_path: Path, *, allow_unpinned: bool = Fals
     """Sign *sums_path* with the key in *key_path* (or *private_key*, already
     loaded from it: an encrypted key asks for its passphrase once); returns
     the .sig path."""
+    weak = weak_pins(tuple(SU.TRUSTED_KEYS) + FIELD_KEYS)
+    if weak:
+        raise Refused(f"core/self_update.py TRUSTED_KEYS or FIELD_KEYS pins a weak or malformed "
+                      f"Ed25519 key ({', '.join(weak)}): a point of small order or a "
+                      "non-canonical encoding lets anyone forge a signature - remove it")
     key = private_key if private_key is not None else load_private_key(read_key_file(key_path))
     public = public_key_b64(key)
     pinned = public in SU.TRUSTED_KEYS

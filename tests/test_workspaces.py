@@ -826,7 +826,7 @@ def test_edge_a_terminal_bookmark_opens_in_the_shown_workspace(window, home):
 def test_edge_open_shell_in_a_terminal_only_workspace_opens_there(window):
     first, ws, term = _terminal_only_workspace(window)
     before = list(window._terminal_panes)
-    window._open_shell_pane()  # only the local shell is offered: opens at once
+    _local_shell_on_host_menu(window)  # only the local shell is offered: opens at once
     pump()
     (new,) = [t for t in window._terminal_panes if t not in before]
     assert window.workspace_of(new) is ws
@@ -871,3 +871,10 @@ def test_sad_markup_in_a_workspace_name_is_not_rendered_in_the_close_question(
     (text,) = asked
     assert "<b>Loud</b> & Co" in text and not _renders_as_rich_text(text)
     assert "1 panes" in text or "1 pane" in text
+
+
+def _local_shell_on_host_menu(window) -> None:
+    """Terminal Pane on Host ▸ Local Shell (the toolbar arrow, the Pane menu)."""
+    menu = window._terminal_on_host_menu
+    menu.aboutToShow.emit()
+    next(a for a in menu.actions() if a.text().replace("&", "") == "Local Shell").trigger()

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import collections
 import logging
+import re
 import threading
 import time
 
@@ -349,6 +350,27 @@ def open_stream(session, destination: str, *, timeout: float | None = None) -> S
     if not isinstance(destination, str) or not destination.isascii() or \
             not destination.replace(":", "").replace("-", "").replace("_", "").replace(".", "").isalnum():
         raise ValueError("an ADB stream's destination such as localabstract:name")
+    return _open_service(session, destination.encode(), timeout)
+
+
+#: A terminal type as adbd takes it in ``TERM=``.
+_TERM_RE = re.compile(r"[A-Za-z0-9._+-]{1,64}")
+
+
+def open_shell(session, *, term: str = "xterm-256color", v2: bool = True,
+               timeout: float | None = None) -> Stream:
+    """An interactive shell on the phone of *session*, in a pty: the shell
+    protocol (``shell,v2,TERM=<term>,pty:`` - packets for stdin, stdout,
+    stderr, the exit code and window sizes, core.remote_shell) or, with
+    *v2* False, the old ``shell:`` (raw bytes, no window size). A phone
+    without shell v2 refuses the first: ConnectionRefusedError."""
+    if not isinstance(term, str) or not _TERM_RE.fullmatch(term):
+        raise ValueError("a terminal type such as xterm-256color")
+    service = f"shell,v2,TERM={term},pty:" if v2 else "shell:"
+    return _open_service(session, service.encode("ascii"), timeout)
+
+
+def _open_service(session, service: bytes, timeout: float | None) -> Stream:
     _quiet_adb_shell()
     wait = float(timeout or OPEN_TIMEOUT)
     if session.__dict__.get("_closed"):
@@ -356,7 +378,7 @@ def open_stream(session, destination: str, *, timeout: float | None = None) -> S
     device = session.__dict__.get("_device")
     if session.__dict__.get("_server_mode") and hasattr(device, "_service"):
         try:
-            conn = device._service(destination.encode(), wait)
+            conn = device._service(service, wait)
         except OSError as exc:
             detail = getattr(exc, "detail", "") or str(exc)
             if "closed" in detail.lower() or "refused" in detail.lower() or \
@@ -370,11 +392,11 @@ def open_stream(session, destination: str, *, timeout: float | None = None) -> S
         with session._conn_lock:
             device = session._main()
         log.debug("ADB stream opened on the session's USB connection")
-        return PacketStream(device, destination.encode(), own=False, open_timeout=wait)
+        return PacketStream(device, service, own=False, open_timeout=wait)
     device = session._open_device(interactive=False)
     log.debug("ADB stream opened on a connection of its own")
-    return PacketStream(device, destination.encode(), own=True, open_timeout=wait)
+    return PacketStream(device, service, own=True, open_timeout=wait)
 
 
 __all__ = ["OPEN_TIMEOUT", "PacketStream", "ServerStream", "Stream", "StreamClosed",
-           "open_stream"]
+           "open_shell", "open_stream"]

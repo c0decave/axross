@@ -297,7 +297,12 @@ class RenderedPage(QScrollArea):
         self._poll = QTimer(self)
         self._poll.setInterval(POLL_MS)
         self._poll.timeout.connect(self._check)
-        self.verticalScrollBar().valueChanged.connect(lambda _v: self._want_visible())
+        # A method, not a lambda over self: a page collected before its
+        # deferred delete ran left the lambda on its scroll bar, and the next
+        # style sheet change (a theme switch, a window's first theme) moved
+        # the bar and called it - a segmentation fault. A method's connection
+        # ends with the page.
+        self.verticalScrollBar().valueChanged.connect(self._scrolled)
         # The page gone - collected, or deleted with its window - ends the
         # child drawing and the decoder too. Not a Python slot on its own
         # destroyed signal: that ran inside the deletion and crashed axross
@@ -514,6 +519,10 @@ class RenderedPage(QScrollArea):
         self._asked_tiles.add(index)
         self._decoder.ask(self._shown_generation, index, self.tiles[index], self._dpr)
         self._poll.start()
+
+    def _scrolled(self, _value: int) -> None:
+        """The view moved: ask for what is in view now."""
+        self._want_visible()
 
     def _want_visible(self) -> None:
         """Ask for the tiles in view, a view behind and two ahead in the way
