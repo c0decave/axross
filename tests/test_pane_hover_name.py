@@ -79,10 +79,18 @@ class HoverNameTest(unittest.TestCase):
                 self.assertEqual(self._tip(proxy.index(r, 0)), "The parent folder")
 
     def test_hovering_the_row_pops_the_box_up(self) -> None:
+        """With the info card off (Edit > Settings > General > Info card):
+        while it is on, the card carries the name instead (ui.hover_info,
+        tests/test_hover_info_card.py)."""
         from PyQt6.QtCore import QEvent, QPoint
         from PyQt6.QtGui import QHelpEvent
         from PyQt6.QtWidgets import QApplication, QToolTip
 
+        from core import hover_info as HI
+
+        patcher = mock.patch.object(HI, "cached", lambda: (False, 2000))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         table = self.pane._table
         pos = table.visualRect(self._index(LONG)).center()
         QToolTip.hideText()

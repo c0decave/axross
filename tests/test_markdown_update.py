@@ -221,6 +221,47 @@ def test_happy_the_distribution_marker_is_read_at_call_time(monkeypatch, tmp_pat
     assert MU.checks_allowed({})[0] is False and MU.detect_install(frozen=False).kind == "distro"
 
 
+def test_happy_a_distribution_build_keeps_the_checks_off_without_the_marker(monkeypatch):
+    """core.build_config.DISTRIBUTION_BUILD (set by a distribution's build, PACKAGING.md) counts as the
+    marker file: no checks, the package manager named; a one-file program still checks on its own."""
+    from core import build_config
+
+    assert MU.checks_allowed({}) == (True, "") and MU.detect_install(frozen=False).kind == "pip"
+    monkeypatch.setattr(build_config, "DISTRIBUTION_BUILD", True)
+    allowed, why = MU.checks_allowed({})
+    assert allowed is False and "distribution build" in why
+    assert MU.packaged_by_distribution() is True and MU.detect_install(frozen=False).kind == "distro"
+    with monkeypatch.context() as patched:
+        patched.setattr(sys, "frozen", True, raising=False)
+        assert MU.checks_allowed({}) == (True, "")
+
+
+def test_security_no_marker_on_windows(monkeypatch, tmp_path):
+    """On Windows /etc/... is C:\\etc\\..., a folder any local user may create: the marker is not read there."""
+    marker = tmp_path / "no-update-check"
+    marker.write_text("")
+    monkeypatch.setattr(MU, "DISTRIBUTION_MARKER", str(marker))
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert MU.packaged_by_distribution() is False and MU.checks_allowed({}) == (True, "")
+
+
+def test_happy_the_documented_sed_line_switches_the_build_on():
+    """PACKAGING.md's sed line matches exactly one line of core/build_config.py and turns it on."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    module = next(path for path in (root / "src" / "axross_markdown" / "_ax" / "core" / "build_config.py",
+                                    root / "core" / "build_config.py") if path.is_file())
+    text = module.read_text(encoding="utf-8")
+    switched, count = re.subn(r"^DISTRIBUTION_BUILD = False$", "DISTRIBUTION_BUILD = True", text, flags=re.M)
+    namespace: dict = {}
+    exec(compile(switched, "build_config.py", "exec"), namespace)
+    assert count == 1 and namespace["DISTRIBUTION_BUILD"] is True
+    sed = "sed -i 's/^DISTRIBUTION_BUILD = False$/DISTRIBUTION_BUILD = True/'"
+    assert sed in (root / "PACKAGING.md").read_text(encoding="utf-8")
+
+
 def test_happy_each_build_gets_its_own_version_bound_file(tmp_path):
     linux = MU.detect_install(frozen=True, executable="/opt/axross-markdown", environ={}, platform="linux",
                               machine="x86_64")

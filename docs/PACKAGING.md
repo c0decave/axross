@@ -47,7 +47,9 @@ it must carry for installed binaries to update.
 ## Distribution packages (Debian, Fedora)
 
 A package for apt or dnf is built from the sdist against the **system's** Python libraries; nothing is bundled
-(distributions refuse a venv inside a package). What a packager needs, all in the sdist:
+(distributions refuse a venv inside a package). The short guide for a packager is
+[PACKAGING.md](../PACKAGING.md) (files to install, the build-time update switch `core/build_config.py`, the
+test command without network, `AXROSS_TEST_OFFLINE=1`). What a packager needs, all in the sdist:
 
 - `pyproject.toml` declares the **security floors** for pip - the first releases free of the known
   advisories (`core/dep_floors.py` `ADVISORY_FLOORS`; Pillow 13.0.0, paramiko 5.0, cryptography 50.0.0,
@@ -704,7 +706,7 @@ it).
 
 ```bash
 export GH_HOST=github.com   # gh must talk to github.com, whatever its default host is
-VERSION=0.15.189
+VERSION=0.15.190
 ```
 
 1. **maintainer** - prepare the commit. `axross/_version.py` says
@@ -894,7 +896,7 @@ VERSION=0.15.189
 
 8. **maintainer** - assemble, sign and check the release, with the
    **field key**: a key of `FIELD_KEYS` in `scripts/sign_release.py`, the
-   key the binaries in use pin (for 0.15.189 that is still the first key,
+   key the binaries in use pin (for 0.15.190 that is still the first key,
    `rJX0yymA5/...`; see "Key rotation" below):
 
    ```bash

@@ -61,8 +61,8 @@ def test_happy_the_project_has_its_command_and_only_what_the_tool_needs(exported
     # 0.17.0's themes, their menu, the settings file, the updater, its Ed25519 and its menu: six more;
     # 84 - the editor's saves in the background, ui.background_task, and the children's secrets out of
     # /proc, core.env_scrub: two more; 87 - its crash.log and the GUI-stall watchdog, core.crash_log
-    # and core.gui_watchdog: two more)
-    assert len(files) < {"amp": 77, "markdown": 87}.get(name, 47), len(files)
+    # and core.gui_watchdog: two more; 88 - core.build_config, a distribution build's update switch)
+    assert len(files) < {"amp": 77, "markdown": 88}.get(name, 47), len(files)
 
 
 def test_happy_no_exported_module_imports_axross_directly(exported):

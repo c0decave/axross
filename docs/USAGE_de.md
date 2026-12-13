@@ -507,6 +507,28 @@ die lokale Shell in Terminal-Lesezeichen und gespeicherten Layouts.
   3 s ein (*Wenn die Maus … s darauf ruht*), oder **Beim Anklicken**.
   Der Tastaturfokus folgt nur aus der Dateiliste eines anderen Panes,
   nie aus einem Textfeld.
+- **Infokarte**: Ruht die Maus 2 s auf einem Eintrag – in der
+  Detailliste, den Vorschaubildern oder einem Archiv –, zeigt eine kleine
+  Karte neben dem Mauszeiger seinen Namen (in der Mitte gekürzt, wenn er
+  sehr lang ist) mit Symbol, die Art (Datei, Ordner, Link → Ziel), die
+  Größe (lesbar und in Bytes), Änderungs- und Erstellungszeit, die Rechte
+  (rwx und oktal), Eigentümer und Gruppe. *Erstellt* steht dort, wo System
+  und Dateisystem es festhalten (eine lokale Datei); SFTP und andere ohne
+  diese Angabe zeigen „—“. Zeiten stehen so da, wie deine Locale sie
+  schreibt. Wechselst du bei offener Karte auf einen anderen Eintrag,
+  kommt die nächste nach einer Viertelsekunde. Eine Taste, ein Klick,
+  Scrollen, das Rechtsklickmenü, ein Dialog oder ein anderes Fenster
+  schließen sie; sie öffnet nie während eines Ziehens oder Umbenennens,
+  bei offenem Menü oder in einem Fenster, in dem du nicht arbeitest, und
+  nimmt nie die Tastatur. Was sie erst lesen muss (die Erstellungszeit
+  einer lokalen Datei, das Ziel eines Links), wird im Hintergrund
+  gelesen: bis dahin zeigt die Karte „…“ und hält das Fenster nie auf.
+  Solange die Karte an ist, ersetzt sie den Tooltip der Namenszelle; ein
+  Screenreader liest sie als Beschreibung der Liste.
+  **Bearbeiten → Einstellungen… → Allgemein → Infokarte** schaltet sie
+  ein oder aus und stellt die Verzögerung ein (0,5, 1, 2, 3 oder 5 s);
+  im Rechtsklickmenü schaltet **Weitere ▸ Infokarte unter der Maus** sie
+  ebenfalls. Terminal-Panes haben keine.
 - Quelle und Ziel wechseln nur durch dich: ein Klick, der Mauszeiger in
   ein Pane bewegt (im Fenster, in dem du arbeitest), Tab, die
   Tastaturbefehle, ◎. Zurück ins Fenster – aus einem anderen Programm,

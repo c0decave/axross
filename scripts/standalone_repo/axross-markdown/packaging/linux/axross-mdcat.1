@@ -1,0 +1,85 @@
+.TH AXROSS\-MDCAT 1 "" "axross\-mdcat" "User Commands"
+.SH NAME
+axross\-mdcat \- show Markdown files in the terminal
+.SH SYNOPSIS
+axross\-mdcat [\-h] [\-w WIDTH] [\-\-color {auto,always,never,truecolor,256,16}] [\-\-theme NAME] [\-\-list\-themes] [\-\-background {auto,on,off}] [\-\-images {auto,kitty,iterm,blocks,none}] [\-\-image\-width IMAGE_WIDTH] [\-\-no\-links] [\-\-pager] [\-\-no\-pager] [\-\-toc] [\-\-watch] [\-\-version] [\-\-check\-update] [\-\-update] [\-\-update\-mode {off,notify,auto}] [files ...]
+.SH DESCRIPTION
+Show Markdown files in the terminal, in colour.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+show this help and exit
+.TP
+\fIfiles\fR
+Markdown files (\- for standard input)
+.TP
+\fB\-w\fR \fIWIDTH\fR, \fB\-\-width\fR \fIWIDTH\fR
+columns (default: the terminal's, at most 100; at least 20)
+.TP
+\fB\-\-color\fR \fI{auto,always,never,truecolor,256,16}\fR, \fB\-\-colour\fR \fI{auto,always,never,truecolor,256,16}\fR
+colours: auto (a terminal's, NO_COLOR / FORCE_COLOR / COLORTERM), always, never, or a depth (default: auto)
+.TP
+\fB\-\-theme\fR \fINAME\fR
+the colours: auto (the terminal's own ground \(en COLORFGBG says dark or light, else dark) or a theme (\-\-list\-themes), its ground painted; default: $AXROSS_MDCAT_THEME, else terminal_theme in ~/.config/axross\-markdown/settings.json, else auto
+.TP
+\fB\-\-list\-themes\fR
+list the themes, with their contrast, and exit
+.TP
+\fB\-\-background\fR \fI{auto,on,off}\fR
+paint the theme's ground behind the text (default: auto \(en for a theme, not for auto)
+.TP
+\fB\-\-images\fR \fI{auto,kitty,iterm,blocks,none}\fR
+pictures with kitty's or iTerm2's protocol, in coloured half\-blocks, or none (default: auto \(en the terminal's)
+.TP
+\fB\-\-image\-width\fR \fIIMAGE_WIDTH\fR
+columns an image may take
+.TP
+\fB\-\-no\-links\fR
+no terminal hyperlinks (OSC 8)
+.TP
+\fB\-\-pager\fR
+always page with less \-R
+.TP
+\fB\-\-no\-pager\fR
+never page (default: less \-R when the text is longer than the screen)
+.TP
+\fB\-\-toc\fR
+list the headings only
+.TP
+\fB\-\-watch\fR
+draw the file anew whenever it changes (Ctrl+C ends)
+.TP
+\fB\-\-version\fR
+show the version and exit
+.TP
+\fB\-\-check\-update\fR
+ask GitHub whether a newer release is out, and exit (asked for here, so also with AXROSS_MARKDOWN_NO_UPDATE_CHECK=1: that stops the window's own checks only)
+.TP
+\fB\-\-update\fR
+install a newer release (the one\-file programs; pip: says the command), and exit
+.TP
+\fB\-\-update\-mode\fR \fI{off,notify,auto}\fR
+the window's checks for updates: off, notify (the default) or auto (install), kept
+.SH FILES
+.TP
+.I ~/.config/axross\-markdown/settings.json
+The window's and the terminal's settings (theme, update checks), written only by the user's choice.
+.TP
+.I /etc/axross\-markdown/no\-update\-check
+An empty file a distribution package installs: the window's update checks stay off; the update
+window names the package manager. A distribution build can set the same at build time instead
+(PACKAGING.md, "Update check").
+.SH ENVIRONMENT
+.TP
+.B AXROSS_MARKDOWN_NO_UPDATE_CHECK=1
+The window does not check for new releases.
+.TP
+.B AXROSS_MDCAT_THEME
+axross\-mdcat's theme when \fB\-\-theme\fR is not given.
+.TP
+.BR NO_COLOR ", " FORCE_COLOR ", " COLORTERM ", " COLORFGBG
+axross\-mdcat's colours (\fB\-\-color auto\fR).
+.SH SEE ALSO
+.BR axross\-markdown (1)
+.PP
+https://github.com/c0decave/axross\-markdown

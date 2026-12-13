@@ -7408,5 +7408,18 @@
   "Click to sort: newest first, then oldest first, the folders on top; the third and fourth click mix the folders in with the files (the label gets a *), so the newest or oldest entries come first, whatever they are.": "Klicken zum Sortieren: neueste zuerst, dann älteste zuerst, die Ordner oben; der dritte und vierte Klick mischen die Ordner unter die Dateien (die Beschriftung bekommt ein *) – so stehen die neuesten oder ältesten Einträge oben, ob Ordner oder Datei.",
   "Click to sort: biggest first, then smallest first, the folders on top; the third and fourth click mix the folders in with the files (the label gets a *), so the biggest or smallest files come first (folders without a calculated size go last).": "Klicken zum Sortieren: größte zuerst, dann kleinste zuerst, die Ordner oben; der dritte und vierte Klick mischen die Ordner unter die Dateien (die Beschriftung bekommt ein *) – so stehen die größten oder kleinsten Dateien oben (Ordner ohne berechnete Größe stehen am Ende).",
   "Now: {how}.": "Jetzt: {how}.",
-  "Sorted by {how}": "Sortiert nach {how}"
+  "Sorted by {how}": "Sortiert nach {how}",
+  "Link → {target}": "Link → {target}",
+  "File information": "Dateiinformationen",
+  "Tags: {tags}": "Tags: {tags}",
+  "Attributes unreadable: {error}": "Attribute nicht lesbar: {error}",
+  "&Info Card on Hover": "&Infokarte unter der Maus",
+  "Rest the mouse on an entry to see its size, times and permissions (Edit → Settings… → General)": "Lass die Maus auf einem Eintrag ruhen, um Größe, Zeiten und Rechte zu sehen (Bearbeiten → Einstellungen… → Allgemein)",
+  "Show an info card when the mouse rests on an entry": "Infokarte zeigen, wenn die Maus auf einem Eintrag ruht",
+  "Name, kind, size, modified and created time, permissions and owner of a file or folder, beside the pointer. The right-click menu's More ▸ Info Card on Hover switches it too.": "Name, Art, Größe, Änderungs- und Erstellungszeit, Rechte und Eigentümer einer Datei oder eines Ordners, neben dem Mauszeiger. Im Rechtsklickmenü schaltet Weitere ▸ Infokarte unter der Maus sie ebenfalls.",
+  "After {n} s": "Nach {n} s",
+  "Info card": "Infokarte",
+  "info card": "Infokarte",
+  "tooltip": "Tooltip",
+  "file info": "Dateiinfo"
 }

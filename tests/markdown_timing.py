@@ -304,6 +304,10 @@ BY_HAND = {
     "test_markdown_reader_bugs18::test_sad_a_pdf_of_a_big_page_is_whole":
         "the PDF of a page parsed against markdown_doc's parse deadline (PARSE_SECONDS): on a runner about twice "
         "as slow a part past it is shown as written - sections missing by elapsed time",
+    "test_markdown_reader_bugs2::test_sad_rendering_never_holds_up_the_window":
+        "the GUI thread's longest hold-up is measured in a child process (_gui_block)",
+    "test_markdown_reader_bugs2::test_sad_qts_own_parser_never_holds_up_the_window_either":
+        "the GUI thread's longest hold-up is measured in a child process (_gui_block)",
     "test_markdown_regex_audit::test_sad_the_audit_flags_the_patterns_review_24_found":
         "times the patterns in a child process (their growth at doubling lengths)",
 }

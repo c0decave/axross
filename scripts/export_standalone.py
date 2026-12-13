@@ -149,6 +149,8 @@ class App:
     #: (scripts/standalone_licences.py: the licence texts of its lock's packages, the source code) and a
     #: NOTICE beside LICENSE, the texts in its package as well (Help > About shows them, the binaries carry them)
     third_party: bool = False
+    #: Trove classifiers beyond the common ones (the program's topic, its audience)
+    classifiers: tuple[str, ...] = ()
 
 
 def _child_path_rewrites(package: str) -> tuple[tuple[str, str, str], ...]:
@@ -337,6 +339,7 @@ Bluetooth needs BlueZ on the system bus (Linux) or a supported USB stick.
              'log.debug("Backend registry initialized: %d backends"'),),
         repo="https://github.com/c0decave/axross-markdown",
         repo_files="scripts/standalone_repo/axross-markdown",
+        classifiers=("Topic :: Text Processing :: Markup :: Markdown", "Topic :: Utilities"),
         start="ui/markdown_app.py",
         title="axross-markdown",
         summary="axross's Markdown viewer on its own: GitHub Markdown with an outline, "
@@ -759,6 +762,8 @@ author), ported to PyQt6 and axross's backends.
         package="axross_headless_mcp",
         repo="https://github.com/c0decave/axross-headless-mcp",
         repo_files="scripts/standalone_repo/axross-headless-mcp",
+        classifiers=("Intended Audience :: Developers", "Intended Audience :: System Administrators",
+                     "Topic :: System :: Filesystems", "Topic :: Scientific/Engineering :: Artificial Intelligence"),
         start="core/mcp_cli.py",
         title="axross-headless-mcp",
         summary="axross's headless MCP server: file tools on the local disk and on SFTP, SMB, "
@@ -1508,6 +1513,7 @@ def _pyproject(app: App, version: str) -> str:
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
+        *app.classifiers,
     ))
     return f'''[build-system]
 requires = [{", ".join(json.dumps(r) for r in BUILD_REQUIRES)}]
@@ -1519,7 +1525,7 @@ version = "{version}"
 description = "{app.summary}"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = [{'"LICENSE", "NOTICE"' if app.third_party else '"LICENSE"'}]
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 classifiers = [
 {classifiers}
@@ -1531,6 +1537,8 @@ dependencies = [
 [project.urls]
 Homepage = "{app.repo or AXROSS_URL}"
 Source = "{app.repo or AXROSS_URL}"
+Issues = "{app.repo or AXROSS_URL}/issues"
+Changelog = "{app.repo or AXROSS_URL}/blob/main/CHANGELOG.md"
 axross = "{AXROSS_URL}"
 
 {extras}[project.scripts]
@@ -2038,6 +2046,13 @@ def export(name: str, out: Path) -> Path:
         # says: the build's scripts, its locks and the tests - setuptools put in only the package and its
         # metadata; packaging/reproducible_sdist.py --check holds the release to it)
         (out / "MANIFEST.in").write_text(MANIFEST, encoding="utf-8")
+    else:
+        # (LICENSE is Apache-2.0's text as published - GitHub and the distributions detect it by that -
+        # the copyright line is NOTICE's; a distribution builds from the sdist: the man page and the tests
+        # are in it)
+        (out / "NOTICE").write_text(f"{app.dist}\n(written out from axross, {AXROSS_URL})\n\n{_notice_head()}\n",
+                                    encoding="utf-8")
+        (out / "MANIFEST.in").write_text(MANIFEST_PLAIN, encoding="utf-8")
     if app.repo_files:
         shutil.copytree(ROOT / app.repo_files, out, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -2061,7 +2076,7 @@ def export(name: str, out: Path) -> Path:
 MANIFEST = """\
 # What the sdist holds beside the package (scripts/export_standalone.py): the one-file programs' complete
 # corresponding source - the build's scripts, its hashed locks, the tests and the licences.
-include LICENSE NOTICE THIRD_PARTY_LICENSES.txt CHANGELOG.md README.md
+include LICENSE NOTICE THIRD_PARTY_LICENSES.txt CHANGELOG.md README.md PACKAGING.md
 include requirements.lock.txt supply-chain-gate.toml
 graft .github
 graft packaging
@@ -2070,6 +2085,21 @@ graft tests
 graft docs
 global-exclude __pycache__ *.py[cod]
 """
+
+
+#: MANIFEST.in of an export without one-file programs: what a distribution's package needs besides the
+#: package - the man page and desktop files (packaging/linux), PACKAGING.md and the tests.
+MANIFEST_PLAIN = """\
+include LICENSE NOTICE CHANGELOG.md README.md PACKAGING.md
+graft packaging/linux
+graft tests
+global-exclude __pycache__ *.py[cod]
+"""
+
+
+def _notice_head() -> str:
+    """axross's NOTICE without its third-party part: the copyright and licence lines."""
+    return (ROOT / "NOTICE").read_text(encoding="utf-8").split("=" * 20)[0].strip()
 
 
 #: The conftest of an export with axross's tests: a home of its own for the
@@ -2121,6 +2151,8 @@ def _own_configuration(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     monkeypatch.setenv("XDG_STATE_HOME", str(home / ".local" / "state"))
+    # (a distribution's /etc/axross-markdown/no-update-check is no test's: the tests that want one make their own)
+    monkeypatch.setattr("axross_markdown._ax.core.markdown_update.DISTRIBUTION_MARKER", str(home / "no-update-check"))
     yield
     _reset_theme()
 
@@ -2419,7 +2451,7 @@ def _write_licences(app: App, name: str, version: str, lock: str | None, out: Pa
     spec = importlib.util.spec_from_file_location("standalone_licences", ROOT / "scripts" / "standalone_licences.py")
     licences = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(licences)
-    head = (ROOT / "NOTICE").read_text(encoding="utf-8").split("=" * 20)[0].strip()
+    head = _notice_head()
     notice = (f"{app.dist}\n(written out from axross, {AXROSS_URL})\n\n{head}\n\n"
               "The one-file programs of its releases contain PyQt6 (GPL-3.0-only) and Qt\n"
               "(LGPL-3.0-only): each is a combined work, distributed under the GPL-3.0.\n"

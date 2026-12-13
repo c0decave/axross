@@ -39,6 +39,7 @@ def convert(data: bytes, max_edge: int, fmt: str, quality: int = 88) -> bytes:
     reader = QImageReader(source)
     reader.setAutoTransform(True)
     image = reader.read()
+    reader.setDevice(None)  # (before the buffer goes: an image handler - TIFF's - closes its device as it is deleted)
     source.close()
     if image.isNull():
         raise ValueError("not an image Qt can read")

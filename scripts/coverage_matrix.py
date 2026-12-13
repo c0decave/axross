@@ -1479,7 +1479,7 @@ FEATURES: tuple[Feature, ...] = (
         "System",
         "self-update",
         "Self-update",
-        ["core/self_update.py", "ui/update_ui.py", "core/frozen_archive.py"],
+        ["core/self_update.py", "ui/update_ui.py", "core/frozen_archive.py", "core/build_config.py"],
         [("tests/test_self_update_ui.py::test_happy_e2e_notice_download_install_restart", "ui")],
     ),
     _f(

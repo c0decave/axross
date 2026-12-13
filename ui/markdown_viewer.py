@@ -1516,15 +1516,14 @@ def _image_sources(doc) -> list[str]:
 def _embedded(images: dict) -> dict[str, str]:
     """The images the page read, as ``data:`` addresses ({name: address})
     for a page of its own."""
-    from PyQt6.QtCore import QBuffer, QByteArray, QIODevice
+    from PyQt6.QtCore import QBuffer, QIODevice
 
     found = {}
     for name, image in images.items():
-        data = QByteArray()
-        buffer = QBuffer(data)
+        buffer = QBuffer()  # (its own bytes: a QBuffer on a QByteArray of ours held a pointer the loop freed)
         buffer.open(QIODevice.OpenModeFlag.WriteOnly)
         if image.save(buffer, "PNG"):
-            found[name] = "data:image/png;base64," + bytes(data.toBase64()).decode("ascii")
+            found[name] = "data:image/png;base64," + bytes(buffer.data().toBase64()).decode("ascii")
     return found
 
 

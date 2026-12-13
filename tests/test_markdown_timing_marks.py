@@ -303,6 +303,8 @@ def test_sad_a_budget_is_a_warning_in_the_blocking_job_and_fails_elsewhere(monke
 def test_sad_the_blocking_job_runs_the_security_tests_and_makes_budgets_warnings(tmp_path):
     """Under ``-m "not timing"`` the formerly timing security tests are collected (they block), and a
     budget missed there is a warning (SOFT set by the conftest)."""
+    if os.environ.get("AXROSS_MARKDOWN_TEST_INSTALLED"):
+        pytest.skip("checks this checkout's own CI set-up (pytest on its tests/): not an installed package's")
     pytest.importorskip("PyQt6.QtWidgets")
     wanted = {"test_markdown_image_safety.py": ["test_safety_a_use_bomb_is_refused_at_once"],
               "test_markdown_reader_bugs15.py": ["test_hostile_a_folders_readme_is_checked_as_a_link"],

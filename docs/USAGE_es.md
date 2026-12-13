@@ -480,6 +480,28 @@ layouts guardados.
   **When clicked**. El foco del
   teclado solo sigue desde la lista de archivos de otro panel, nunca
   desde un campo de texto.
+- **Tarjeta de información** (*Info card*): deja el ratón 2 s sobre una
+  entrada - en la lista de detalles, las miniaturas o un archivo
+  comprimido - y una pequeña tarjeta junto al puntero muestra su nombre
+  (recortado por el medio si es muy largo) con su icono, su tipo
+  (archivo, carpeta, enlace → destino), el tamaño (legible y en bytes),
+  la fecha de modificación y de creación, los permisos (rwx y octal), el
+  propietario y el grupo. *Creado* aparece donde el sistema y el sistema
+  de archivos lo guardan (un archivo local); SFTP y otros sin ese dato
+  muestran "—". Las fechas se escriben como las escribe tu configuración
+  regional. Si pasas a otra entrada con la tarjeta abierta, la siguiente
+  aparece tras un cuarto de segundo. Una tecla, un clic, desplazarse, el
+  menú del botón derecho, un diálogo u otra ventana la cierran; nunca se
+  abre durante un arrastre o un cambio de nombre, con un menú abierto o
+  en una ventana en la que no trabajas, y nunca toma el teclado. Lo que
+  tiene que leer (la fecha de creación de un archivo local, el destino de
+  un enlace) se lee en segundo plano: hasta entonces la tarjeta muestra
+  "…" y nunca bloquea la ventana. Mientras está activa sustituye la
+  información emergente de la celda del nombre; un lector de pantalla la
+  lee como descripción de la lista. **Edit → Settings… → General → Info
+  card** la activa o desactiva y fija el retardo (0,5, 1, 2, 3 o 5 s); en
+  el menú del botón derecho, **More ▸ Info Card on Hover** también la
+  cambia. Los paneles de terminal no tienen ninguna.
 - Origen y destino cambian solo por tu mano: un clic, el puntero movido
   a un panel (en la ventana en la que trabajas), Tab, los comandos de
   teclado, ◎. Al volver a la ventana - desde otro programa, un diálogo,

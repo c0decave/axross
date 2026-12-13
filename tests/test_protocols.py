@@ -6555,6 +6555,7 @@ def test_proxy_protocol_http_connect_raw_tcp_via_docker():
     assert b" 200 " in status, status
 
 
+@pytest.mark.network
 @pytest.mark.skipif(
     not _internet_proxy_smokes_enabled(),
     reason="set AXROSS_LIVE_INTERNET_PROXY_TESTS=1 to run internet proxy smokes",
@@ -6571,6 +6572,7 @@ def test_proxy_protocol_socks4_raw_tcp_via_internet():
     assert b" 200 " in status, status
 
 
+@pytest.mark.network
 @pytest.mark.skipif(
     not _internet_proxy_smokes_enabled(),
     reason="set AXROSS_LIVE_INTERNET_PROXY_TESTS=1 to run internet proxy smokes",
@@ -6587,6 +6589,7 @@ def test_proxy_protocol_socks5_raw_tcp_via_internet():
     assert b" 200 " in status, status
 
 
+@pytest.mark.network
 @pytest.mark.skipif(
     not _internet_proxy_smokes_enabled(),
     reason="set AXROSS_LIVE_INTERNET_PROXY_TESTS=1 to run internet proxy smokes",

@@ -4,12 +4,12 @@ What changed in each release of axross-markdown. The code is axross's
 Markdown viewer (https://github.com/c0decave/axross), written out by axross's
 `scripts/export_standalone.py markdown`.
 
-## 0.17.6 - 2026-12-10
+## 0.17.6 - 2026-12-13
 
 Quit and Close Window in the editor, Ctrl+Q in every window; the prompt
 back at once when the window is started from a terminal; no weak
-Ed25519 key is ever trusted by the update check; the packages of Debian 13
-and Fedora 44 / 45.
+Ed25519 key is ever trusted by the update check; a TIFF picture no longer
+crashes the viewer; the packages of Debian 13 and Fedora 44 / 45.
 
 ### The window
 
@@ -42,6 +42,18 @@ and Fedora 44 / 45.
   0: off). A stack names modules and functions, never a file's contents;
   no log message is longer than 64 KiB.
 
+### Pictures
+
+- **A TIFF picture no longer crashes the viewer.** The viewer read a
+  picture through a `QImageReader` on a `QBuffer`, both local to the
+  decode: the buffer could be freed first (Python 3.14 and 3.15 in the
+  distributions' builds), and Qt's TIFF plugin then closed the freed
+  device as the reader was deleted - a crash for every TIFF where Qt's
+  image format plugins are installed. The reader now owns its buffer for
+  as long as it reads and lets go of it first. A test decodes a TIFF in a
+  child process with every reader kept past the decode (skipped, with the
+  reason, where Qt has no TIFF plugin).
+
 ### Updates
 
 - **No weak Ed25519 key is ever trusted.** The update check of the one-file
@@ -71,6 +83,15 @@ and Fedora 44 / 45.
   `/etc/axross-markdown/no-update-check` (the package manager updates the
   program). Check for Updates still asks, and says the package manager is the
   way to update.
+- **A distribution's build can keep them off instead:** one line sets
+  `DISTRIBUTION_BUILD = True` in `core/build_config.py` before the build
+  (PACKAGING.md); the marker file is then not needed. Our releases keep it off.
+- **`PACKAGING.md`** says what a distribution's package builds and installs:
+  the desktop entry, the AppStream file, the icons, the man pages
+  (`packaging/linux/axross-markdown.1`, `axross-mdcat.1`, written from
+  `--help`), the update switch and the test command without network.
+- **`LICENSE` is the Apache-2.0 text as published** (two sentences had
+  drifted from it, so GitHub showed no licence); the copyright is in `NOTICE`.
 
 ## 0.17.5 - 2026-11-25
 

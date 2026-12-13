@@ -268,6 +268,17 @@ def decode_image(data: bytes, max_side: int, cancel=None) -> QImage | None:
     if not buffer.open(QIODevice.OpenModeFlag.ReadOnly):
         return None
     reader = QImageReader(buffer, kind.encode())
+    try:
+        return _read_scaled(reader, kind, max_side, cancel)
+    finally:
+        # (the reader lets go of the buffer while both are here: an image handler closes its device as it
+        # is deleted - as two locals the buffer could be freed first; ui.markdown_view.image_reader)
+        reader.setDevice(None)
+        buffer.close()
+
+
+def _read_scaled(reader, kind: str, max_side: int, cancel):
+    """(decode_image) the picture *reader* reads (on its buffer, as *kind*), within the limits."""
     reader.setDecideFormatFromContent(False)
     reader.setAutoDetectImageFormat(False)
     reader.setAutoTransform(True)

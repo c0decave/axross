@@ -77,6 +77,7 @@ from PyQt6.QtWidgets import (  # noqa: E402
 from core import analysis_settings as ANS  # noqa: E402
 from core import audio_settings as AS  # noqa: E402
 from core import extensions as EX  # noqa: E402
+from core import hover_info as HI  # noqa: E402
 from core import i18n  # noqa: E402
 from core import metadata_tools as MT  # noqa: E402
 from core import shell_history as SH  # noqa: E402
@@ -266,6 +267,44 @@ def effect_activation(ctx, win, value) -> None:
         assert pane._hover_timer.isActive()
         assert pane._hover_timer.interval() == int(value * 1000)
     pane._hover_timer.stop()
+
+
+def _arm_hover_info(ctx, win):
+    """The pointer onto an entry of the active pane: the info card's timer."""
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtGui import QMouseEvent
+
+    HI.forget_cached()  # (a hand-edited file is read again at once)
+    _listing(ctx, win)  # (a folder with an entry to rest on)
+    pane = win._active_pane
+    controller = pane._hover_info
+    controller.dismiss()
+    controller._armed = None
+    table, proxy = pane._table, pane._proxy
+    row = next(r for r in range(proxy.rowCount())
+               if proxy.data(proxy.index(r, 0)) not in (".", ".."))
+    pos = table.visualRect(proxy.index(row, 0)).center()
+    viewport = table.viewport()
+    APP.sendEvent(viewport, QMouseEvent(
+        QEvent.Type.MouseMove, QPointF(pos), QPointF(viewport.mapToGlobal(pos)),
+        Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+    return controller
+
+
+def effect_hover_info(ctx, win, value) -> None:
+    """Resting on an entry arms the info card only while it is on."""
+    controller = _arm_hover_info(ctx, win)
+    assert controller.timer.isActive() is value
+    controller.dismiss()
+
+
+def effect_hover_info_delay(ctx, win, value) -> None:
+    """The card's timer runs for the delay chosen."""
+    controller = _arm_hover_info(ctx, win)
+    controller._closed_at = float("-inf")  # (no chaining from an earlier card)
+    assert controller.timer.isActive()
+    assert controller.timer.interval() == int(value * 1000)
+    controller.dismiss()
 
 
 def effect_tour_offer(ctx, win, value) -> None:
@@ -1197,6 +1236,17 @@ ROWS = [
         lambda c: PA.activation(),
         lambda c, v: _edit_settings(c, PA.SETTING, v), (7, "x", True, 2.0, None),
         effect_activation),
+    Row("hover_info", "general", "settings.json hover_info", (False,), True,
+        _set_check("general", "hover_info_check"), _page_attr("general", "hover_info_check"),
+        lambda c: HI.enabled(),
+        lambda c, v: _edit_settings(c, HI.SETTING, v), ("no", 0, None, [True]),
+        effect_hover_info),
+    Row("hover_info_delay", "general", "settings.json hover_info_delay", (0.5, 5), 2,
+        _set_combo("general", "hover_info_delay_combo"),
+        _combo_shown("general", "hover_info_delay_combo"),
+        lambda c: HI.delay(),
+        lambda c, v: _edit_settings(c, HI.DELAY_SETTING, v), (7, "x", True, 2.0, None),
+        effect_hover_info_delay),
     Row("offer_tour_at_start", "general", "settings.json offer_tour_at_start", (False,), True,
         _set_check("general", "tour_offer_check"), _page_attr("general", "tour_offer_check"),
         lambda c: TO.offer_at_start(),
@@ -1498,6 +1548,8 @@ _ROW_WIDGETS = {
     "language": ("general.language_combo",),
     "restore_layout_on_start": ("general.restore_check",),
     "pane_activation": ("general.activation_combo",),
+    "hover_info": ("general.hover_info_check",),
+    "hover_info_delay": ("general.hover_info_delay_combo",),
     "offer_tour_at_start": ("general.tour_offer_check",),
     "theme": ("appearance.theme_combo",),
     "compact": ("appearance.compact_check",),

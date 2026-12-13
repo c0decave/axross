@@ -423,6 +423,26 @@ local shell's name in terminal bookmarks and saved layouts.
   (*When the mouse rests on it for … s*), or **When clicked**. Keyboard
   focus follows only from another pane's file list, never out of a text
   field.
+- **Info card**: rest the mouse on an entry for 2 s - in the details
+  list, the thumbnails or an archive - and a small card beside the
+  pointer shows its name (cut in the middle when very long) with its
+  icon, its kind (file, folder, link → target), size (human and in
+  bytes), modified and created time, permissions (rwx and octal), owner
+  and group. *Created* is there where the system and the file system
+  record it (a local file); SFTP and others without it show "—". Times
+  are written as your locale writes them. Moving on to another entry
+  while the card is open shows the next one after a quarter of a second.
+  A key, a click, a scroll, the right-click menu, a dialog or another
+  window closes it; it never opens during a drag or a rename, while a
+  menu is open or in a window you are not working in, and it never takes
+  the keyboard. What it has to read (a local file's creation time, a
+  link's target) is read in the background: the card shows "…" until
+  then and never holds the window. While the card is on it replaces the
+  name cell's tooltip; a screen reader reads it as the list's
+  description. **Edit → Settings… → General → Info card** switches it
+  on or off and sets the delay (0.5, 1, 2, 3 or 5 s); the right-click
+  menu's **More ▸ Info Card on Hover** switches it too. Terminal panes
+  have none.
 - Source and target change only by your hand: a click, the pointer
   moved into a pane (in the window you work in), Tab, the keyboard
   commands, ◎. Coming back to the window - from another program, a
@@ -1316,7 +1336,7 @@ archives, is axross' own Find Files (`core.file_search`,
   folder with the folder just left selected, so Return goes back into it;
   invisible characters in names (zero width space, line separators, tag
   characters) are shown as �, right-to-left marks stay; hovering a name
-  shows it in full; dragging from
+  shows it in full (in the info card while that is on); dragging from
   empty space draws a selection box (Ctrl adds); dragging a column
   header moves the column, and every pane opened later shows the new
   order; the divider right of *Name* moves space between *Name* and the

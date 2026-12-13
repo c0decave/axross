@@ -107,6 +107,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
+from core import build_config
 from core import open_limits as OL
 from core.mcp_catalog import clean_text
 
@@ -1448,10 +1449,20 @@ def record_check(text: str, when: float | None = None) -> None:
 DISTRIBUTION_MARKER = "/etc/axross/no-update-check"
 
 
+def _distribution_source(marker: str | None = None) -> str:
+    """What says a distribution package installed axross: its build or the marker file."""
+    if marker is None and build_config.DISTRIBUTION_BUILD:
+        return "a distribution build: core.build_config"
+    return DISTRIBUTION_MARKER if marker is None else marker
+
+
 def packaged_by_distribution(marker: str | None = None) -> bool:
-    """True when a distribution package installed axross (its marker file exists). Not on
+    """True when a distribution package installed axross: its build said so
+    (core.build_config.DISTRIBUTION_BUILD) or its marker file exists. The marker not on
     Windows: there /etc/... is C:\\etc\\..., a folder any local user may create - it switched
     the update check off for everybody's pip install."""
+    if marker is None and build_config.DISTRIBUTION_BUILD:
+        return True
     if marker is None and sys.platform == "win32":
         return False
     try:
@@ -1466,7 +1477,7 @@ def start_check_allowed(environ=None, marker: str | None = None) -> tuple[bool, 
     if (environ.get(NO_CHECK_ENV) or "").strip().lower() in _TRUTHY:
         return False, f"{NO_CHECK_ENV} is set"
     if not getattr(sys, "frozen", False) and packaged_by_distribution(marker):   # (a bundle is not the package's)
-        return False, f"installed by a distribution package ({DISTRIBUTION_MARKER if marker is None else marker})"
+        return False, f"installed by a distribution package ({_distribution_source(marker)})"
     if not check_at_start():
         return False, "switched off in Settings > Updates"
     from core.security_mode import is_paranoid

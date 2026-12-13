@@ -158,6 +158,7 @@ CONTEXT_COMMANDS: dict[str, tuple[str | None, str | None]] = {
     # this folder
     "refresh": ("refresh", "Ctrl+R"),
     "view-mode": ("thumbnails", "Ctrl+Shift+G"),
+    "hover-info": ("file", None),
     "media-view": ("media-view", None),
     # F8 as in View → Bookmarks; Ctrl+D in the file list does the same.
     "bookmark": ("bookmark", "F8"),
@@ -1983,6 +1984,14 @@ class FilePaneWidget(QWidget):
         self._hover_timer = QTimer(self)
         self._hover_timer.setSingleShot(True)
         self._hover_timer.timeout.connect(self._activate_by_hover)
+        # Edit > Settings > General > Info card: resting the mouse on an
+        # entry opens a card of what it is (ui.hover_info) - in the table
+        # and in the thumbnails (attached when they are made).
+        from ui.hover_info import HoverInfoController
+
+        self._hover_info = HoverInfoController(self, self._hover_entry_info,
+                                               suppressed=self._hover_info_suppressed)
+        self._hover_info.attach(self._table)
 
         status_layout.addStretch()
 
@@ -2473,6 +2482,8 @@ class FilePaneWidget(QWidget):
         self._drop_own_cut()
         self._nav_job.abandon()
         self._hover_timer.stop()
+        if getattr(self, "_hover_info", None) is not None:
+            self._hover_info.stop()
         if getattr(self, "_size_job", None) is not None:
             self._size_job.abandon()
         if getattr(self, "_checksum_job", None) is not None:
@@ -5099,6 +5110,14 @@ class FilePaneWidget(QWidget):
                                lambda _checked=False: self.toggle_view_mode())
         view_mode.setCheckable(True)
         view_mode.setChecked(self.view_mode == "thumbnails")
+        from core import hover_info as _HI
+
+        hover_info = more_entry("hover-info", tr("&Info Card on Hover"),
+                                lambda checked=False: self._toggle_hover_info(checked))
+        hover_info.setCheckable(True)
+        hover_info.setChecked(_HI.enabled())
+        hover_info.setToolTip(tr("Rest the mouse on an entry to see its size, times and "
+                                 "permissions (Edit → Settings… → General)"))
         more_entry("media-view", tr("View Media…"), lambda _checked=False: self.view_media())
         # The name of View → Bookmarks → Bookmark This Folder (F8).
         more_entry("bookmark", tr("&Bookmark This Folder"), self._add_bookmark)
@@ -8050,6 +8069,86 @@ class FilePaneWidget(QWidget):
             view = self._thumbs if self.view_mode == "thumbnails" else self._table
             view.setFocus()
 
+    # -- the info card (ui.hover_info) -------------------------------------
+    def _hover_info_suppressed(self) -> bool:
+        return self._shutting_down or self._loading
+
+    def _hover_entry_info(self, view, index):
+        """What the info card shows of the entry at *index* (of the table
+        or the thumbnails: both show the pane's proxy): the listing's own
+        data, and what is read off the GUI thread - a local file's birth
+        time, a link's target the listing did not carry."""
+        from core import hover_info as HI
+        from ui.format_utils import measured_bytes
+        from ui.hover_info import EntryInfo
+
+        if not index.isValid() or index.model() is not self._proxy:
+            return None
+        item = self._model.get_item(self._proxy.mapToSource(index).row())
+        if item is None or item.is_nav:
+            return None
+        backend = self._backend
+        kind = "link" if item.is_link else "folder" if item.is_dir else "file"
+        size = None if item.is_dir or item.stat_error else item.size
+        measured = self._model._computed.get(item.name) if item.is_dir else None
+        known = not item.stat_error
+        info = EntryInfo(
+            name=item.name, kind=kind, is_dir=item.is_dir,
+            link_target=item.link_target or None, size=size,
+            size_text=measured_bytes(*measured) if measured else None,
+            modified=item.modified if known else None, created=item.created,
+            # (0 from a backend that has no modes - a cloud store - is no mode)
+            permissions=item.permissions if known and (item.permissions or item.owner)
+            else None,
+            owner=item.owner, group=item.group,
+        )
+        tags = self._tags_of_item(item)
+        if tags:
+            info.notes.append(tr("Tags: {tags}").format(tags=", ".join(tags)))
+        if item.stat_error:
+            info.notes.append(tr("Attributes unreadable: {error}").format(
+                error=item.stat_error))
+        path = self._safe_item_path(item, warn=False)
+        if path is None:
+            return info
+        from core.local_fs import LocalFS
+
+        local = type(backend) is LocalFS
+        wanted = set()
+        if local and item.created is None and known:
+            wanted.add("created")
+        if item.is_link and not item.link_target and callable(getattr(backend, "readlink", None)):
+            from core import transfer_pool
+
+            # A remote session is asked only where it carries two calls at
+            # once: the card never queues behind a copy or a listing.
+            if local or transfer_pool.parallel_safe(backend):
+                wanted.add("link_target")
+        if wanted:
+            def fetch(wanted=frozenset(wanted)) -> dict:
+                found = {}
+                if "created" in wanted:
+                    found["created"] = HI.birth_time(path)
+                if "link_target" in wanted:
+                    try:
+                        found["link_target"] = backend.readlink(path)
+                    except (OSError, ValueError):
+                        found["link_target"] = None
+                return found
+            info.fetch = fetch
+            info.pending = wanted
+        return info
+
+    def _toggle_hover_info(self, on: bool) -> None:
+        from core import hover_info as HI
+
+        try:
+            HI.set_enabled(bool(on))
+        except OSError as exc:
+            self._feedback(tr("Could not save the setting: {error}").format(error=exc))
+        if not on:
+            self._hover_info.dismiss()
+
     def _key_views(self) -> tuple:
         views = (self._table, self._table.viewport())
         thumbs = getattr(self, "_thumbs", None)
@@ -8077,6 +8176,7 @@ class FilePaneWidget(QWidget):
             layout.insertWidget(layout.indexOf(self._table) + 1, thumbs, 1)
             for widget in (thumbs, thumbs.viewport()):
                 widget.installEventFilter(self)
+            self._hover_info.attach(thumbs)
             self._thumbs = thumbs
         return self._thumbs
 

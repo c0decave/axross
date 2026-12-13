@@ -419,6 +419,7 @@ def _online(host: str) -> bool:
         return False
 
 
+@pytest.mark.network
 def test_live_the_real_list_and_the_real_registry(tmp_path):
     if not (_online("raw.githubusercontent.com") and _online("registry.modelcontextprotocol.io")):
         pytest.skip("offline")

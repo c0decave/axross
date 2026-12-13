@@ -591,6 +591,12 @@ class ArchivePaneWidget(QWidget):
 
         self._columns = ColumnFitter(self._tree, fill=0)
         layout.addWidget(self._tree, stretch=1)
+        # The info card of the member the mouse rests on (ui.hover_info).
+        from ui.hover_info import HoverInfoController
+
+        self._entry_by_name: dict[str, ArchiveEntry] | None = None
+        self._hover_info = HoverInfoController(self, self._hover_entry_info)
+        self._hover_info.attach(self._tree)
 
         btn_row = QHBoxLayout()
         self._btn_all = QPushButton(tr("Extract All"))
@@ -707,6 +713,7 @@ class ArchivePaneWidget(QWidget):
         """Show *entries*; *rows* are their tree's rows when the worker
         made them (:func:`archive_rows`)."""
         self._entries = list(entries)
+        self._entry_by_name = None
         basename = self.display_name()
         model = _tree_model(rows) if rows is not None else build_archive_tree(self._entries)
         self._tree.setModel(model)
@@ -782,6 +789,7 @@ class ArchivePaneWidget(QWidget):
         return False
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt
+        self._hover_info.dismiss()
         if self._list_job is not None:
             self._list_job.abandon()  # a tar listing stops at its next header; the answer is dropped
         super().closeEvent(event)
@@ -921,6 +929,44 @@ class ArchivePaneWidget(QWidget):
 
     def member_entry(self, member: str) -> ArchiveEntry | None:
         return next((e for e in self._entries if e.name == member), None)
+
+    def _hover_entry_info(self, view, index):
+        """What the info card shows of the member at *index*: its listing
+        entry (an archive keeps no birth time and no owner names here)."""
+        from datetime import datetime
+
+        from ui.hover_info import EntryInfo
+
+        name_index = index.siblingAtColumn(COL_NAME)
+        member = name_index.data(Qt.ItemDataRole.UserRole)
+        if not member:
+            return None
+        by_name = self._entry_by_name
+        if by_name is None:
+            # (a dict once per listing: a member looked up per hover in a
+            # list of 50,000 took a scan each time)
+            by_name = self._entry_by_name = {e.name: e for e in self._entries}
+        entry = by_name.get(member)
+        is_dir = entry.is_dir if entry is not None else member.endswith("/")
+        label = member.rstrip("/").rsplit("/", 1)[-1] or member
+        if entry is None:
+            return EntryInfo(name=label, kind="folder" if is_dir else "file", is_dir=is_dir)
+        kind = {"dir": "folder", "symlink": "link", "hardlink": "hardlink",
+                "other": "other"}.get("dir" if is_dir else entry.kind, "file")
+        modified = None
+        if entry.mtime is not None:
+            try:
+                modified = datetime.fromtimestamp(entry.mtime)
+            except (ValueError, OverflowError, OSError):
+                modified = None
+        info = EntryInfo(name=label, kind=kind, is_dir=is_dir,
+                         size=None if is_dir else max(0, entry.size),
+                         modified=modified, permissions=entry.mode)
+        if not is_dir:
+            info.extra.append((tr("Compressed"), _fmt_size(entry.compressed)))
+            if is_supported_archive(entry.name):
+                info.notes.append(tr("An archive: double-click opens it here"))
+        return info
 
     def properties_rows(self, member: str) -> list[tuple[str, str]]:
         """What Properties shows for *member*: its listing entry, or for a

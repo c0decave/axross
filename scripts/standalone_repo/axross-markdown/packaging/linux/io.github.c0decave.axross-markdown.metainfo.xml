@@ -54,9 +54,9 @@
     </screenshot>
   </screenshots>
   <releases>
-    <release version="0.17.6" date="2026-12-10">
+    <release version="0.17.6" date="2026-12-13">
       <description>
-        <p>Quit (Ctrl+Q) and Close Window in the editor, Ctrl+Q in every viewer; the update check never trusts a weak Ed25519 key; installs with the Python libraries of Debian 13 and Fedora 44 and 45.</p>
+        <p>Quit (Ctrl+Q) and Close Window in the editor, Ctrl+Q in every viewer; the update check never trusts a weak Ed25519 key; a TIFF picture no longer crashes the viewer; installs with the Python libraries of Debian 13 and Fedora 44 and 45.</p>
       </description>
       <url type="details">https://github.com/c0decave/axross-markdown/releases/tag/v0.17.6</url>
     </release>

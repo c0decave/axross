@@ -1,0 +1,66 @@
+.TH AXROSS\-MARKDOWN 1 "" "axross\-markdown" "User Commands"
+.SH NAME
+axross\-markdown \- Markdown viewer
+.SH SYNOPSIS
+axross\-markdown [\-h] [\-t] [\-\-html FILE] [\-\-version] [\-\-check\-update] [\-\-update] [\-\-update\-mode {off,notify,auto}] [\-F] [\-\-debug] [\-v] [FILE ...]
+.SH DESCRIPTION
+Show Markdown files rendered in a window: an outline, footnotes, highlighted code, images beside the file \- shown, never run.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+show this help message and exit
+.TP
+\fIFILE\fR
+Markdown files, each in a window of its own
+.TP
+\fB\-t\fR, \fB\-\-term\fR, \fB\-\-cat\fR
+show the files in the terminal (axross\-mdcat)
+.TP
+\fB\-\-html\fR \fIFILE\fR
+write FILE's page for a web browser to standard output
+.TP
+\fB\-\-version\fR
+show program's version number and exit
+.TP
+\fB\-\-check\-update\fR
+ask GitHub whether a newer release is out, and exit (no window; asked for here, so also with AXROSS_MARKDOWN_NO_UPDATE_CHECK=1 \- that stops the window's own checks only)
+.TP
+\fB\-\-update\fR
+install a newer release \- the one\-file programs (pip: says the command) \- and exit
+.TP
+\fB\-\-update\-mode\fR \fI{off,notify,auto}\fR
+the window's checks for updates: off, notify (the default) or auto (install), kept
+.TP
+\fB\-F\fR, \fB\-\-foreground\fR
+keep the terminal: started from one, the window otherwise goes to the background and the prompt returns at once
+.TP
+\fB\-\-debug\fR
+debug messages, in the log file and on the terminal (stays in the foreground)
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+the log on the terminal as well as in its file (stays in the foreground)
+.SH NOTES
+\-\-term FILE ... shows them in the terminal instead (the options of axross\-mdcat: axross\-markdown \-\-term \-\-help); \-\-html FILE writes the page for a web browser to standard output (\- for standard input). Neither starts Qt.
+.SH FILES
+.TP
+.I ~/.config/axross\-markdown/settings.json
+The window's and the terminal's settings (theme, update checks), written only by the user's choice.
+.TP
+.I /etc/axross\-markdown/no\-update\-check
+An empty file a distribution package installs: the window's update checks stay off; the update
+window names the package manager. A distribution build can set the same at build time instead
+(PACKAGING.md, "Update check").
+.SH ENVIRONMENT
+.TP
+.B AXROSS_MARKDOWN_NO_UPDATE_CHECK=1
+The window does not check for new releases.
+.TP
+.B AXROSS_MDCAT_THEME
+axross\-mdcat's theme when \fB\-\-theme\fR is not given.
+.TP
+.BR NO_COLOR ", " FORCE_COLOR ", " COLORTERM ", " COLORFGBG
+axross\-mdcat's colours (\fB\-\-color auto\fR).
+.SH SEE ALSO
+.BR axross\-mdcat (1)
+.PP
+https://github.com/c0decave/axross\-markdown

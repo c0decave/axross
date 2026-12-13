@@ -236,7 +236,8 @@ class _FormPage(QWidget):
 
 
 class GeneralPage(_FormPage):
-    """Language, restore the layout on start, pane activation, the tour offer."""
+    """Language, restore the layout on start, pane activation, the info
+    card, the tour offer."""
 
     def __init__(self, window, parent: QWidget | None = None) -> None:
         super().__init__(window, parent)
@@ -276,6 +277,32 @@ class GeneralPage(_FormPage):
         )
         form.addRow(tr("Activate a pane"), self.activation_combo)
 
+        # The info card of the entry the mouse rests on (core.hover_info).
+        from core import hover_info as HI
+
+        self.hover_info_check = QCheckBox(tr("Show an info card when the mouse rests on an entry"))
+        self.hover_info_check.setToolTip(
+            tr("Name, kind, size, modified and created time, permissions and owner of a file "
+               "or folder, beside the pointer. The right-click menu's More ▸ Info Card on Hover "
+               "switches it too."))
+        self.hover_info_check.setChecked(HI.enabled())
+        self.hover_info_delay_combo = QComboBox()
+        for seconds in HI.DELAYS:
+            self.hover_info_delay_combo.addItem(
+                tr("After {n} s").format(n=_decimal(seconds)), seconds)
+        current_delay = HI.delay()
+        self.hover_info_delay_combo.setCurrentIndex(
+            next(i for i in range(self.hover_info_delay_combo.count())
+                 if self.hover_info_delay_combo.itemData(i) == current_delay)
+        )
+        self.hover_info_delay_combo.setEnabled(self.hover_info_check.isChecked())
+        self.hover_info_check.toggled.connect(self.hover_info_delay_combo.setEnabled)
+        hover_row = QHBoxLayout()
+        hover_row.addWidget(self.hover_info_check)
+        hover_row.addWidget(self.hover_info_delay_combo)
+        hover_row.addStretch(1)
+        form.addRow(tr("Info card"), hover_row)
+
         from core import tour_offer
 
         self.tour_offer_check = QCheckBox(tr("Offer the Getting Started tour at the next start"))
@@ -293,6 +320,8 @@ class GeneralPage(_FormPage):
             "language": self.language_combo.currentData(),
             "restore": self.restore_check.isChecked(),
             "activation": self.activation_combo.currentData(),
+            "hover_info": self.hover_info_check.isChecked(),
+            "hover_info_delay": self.hover_info_delay_combo.currentData(),
             "tour_offer": self.tour_offer_check.isChecked(),
         }
 
@@ -306,6 +335,13 @@ class GeneralPage(_FormPage):
             self._window.set_restore_on_start(changed["restore"])
         if "activation" in changed:
             PA.set_activation(changed["activation"])
+        if "hover_info" in changed or "hover_info_delay" in changed:
+            from core import hover_info as HI
+
+            if "hover_info" in changed:
+                HI.set_enabled(changed["hover_info"])
+            if "hover_info_delay" in changed:
+                HI.set_delay(changed["hover_info_delay"])
         if "tour_offer" in changed:
             from core import tour_offer
 
@@ -1080,7 +1116,7 @@ def _agent_sub_pages() -> tuple[tuple[str, str], ...]:
 _BUILTIN: dict[str, tuple[str, Callable, tuple[str, ...], Callable | None]] = {
     "general": ("General", lambda p, w: GeneralPage(w, p),
                 ("language", "restore", "layout", "start", "activate", "hover", "click",
-                 "tour", "getting started"), None),
+                 "tour", "getting started", "info card", "tooltip", "file info"), None),
     "appearance": ("Appearance", lambda p, w: AppearancePage(w, p),
                    ("theme", "compact", "monochrome", "icons", "icon colours", "title bar", "frameless", "window manager", "font", "zoom", "hidden", "colour",
                     "color", "dark", "light"), None),

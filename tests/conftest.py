@@ -115,6 +115,75 @@ if os.environ.get("AXROSS_TEST_LAB") != "1" and _network_accepts_everything():
     socket.socket.connect_ex = _lab_aware_connect_ex
 
 
+# A build without network (a Linux distribution's buildd, PACKAGING.md "Tests"):
+# AXROSS_TEST_OFFLINE=1 refuses every connection that would leave the machine
+# at once and resolves no name but localhost - as a buildd's empty network
+# namespace does, but without waiting for a timeout - and skips the tests
+# marked ``network`` (they need the internet). Loopback, Unix sockets and
+# binding stay as they are: the suite's own servers listen on 127.0.0.1.
+OFFLINE = os.environ.get("AXROSS_TEST_OFFLINE") == "1"
+_LOCAL_NAMES = ("localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback")
+
+
+def _offline_allowed(host) -> bool:
+    if host is None or host in ("", b""):
+        return True
+    host = host.decode() if isinstance(host, bytes) else str(host)
+    host = host.strip("[]").split("%", 1)[0].lower()
+    if host in _LOCAL_NAMES or host.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_unspecified
+
+
+if OFFLINE:
+    import errno as _errno
+
+    _off_create_connection = socket.create_connection
+    _off_connect = socket.socket.connect
+    _off_connect_ex = socket.socket.connect_ex
+    _off_getaddrinfo = socket.getaddrinfo
+
+    def _offline_error(host):
+        return OSError(_errno.ENETUNREACH, f"{host}: no network in this test run (AXROSS_TEST_OFFLINE=1)")
+
+    def _offline_inet(self, address) -> bool:
+        return (self.family in (socket.AF_INET, socket.AF_INET6) and isinstance(address, tuple)
+                and not _offline_allowed(address[0]))
+
+    def _offline_create_connection(address, *args, **kwargs):
+        if not _offline_allowed(address[0]):
+            raise _offline_error(address[0])
+        return _off_create_connection(address, *args, **kwargs)
+
+    def _offline_connect(self, address):
+        if _offline_inet(self, address):
+            raise _offline_error(address[0])
+        return _off_connect(self, address)
+
+    def _offline_connect_ex(self, address):
+        if _offline_inet(self, address):
+            return _errno.ENETUNREACH
+        return _off_connect_ex(self, address)
+
+    def _offline_getaddrinfo(host, *args, **kwargs):
+        if not _offline_allowed(host):
+            try:  # a numeric address needs no resolver: the connect decides
+                ipaddress.ip_address(str(host.decode() if isinstance(host, bytes) else host).strip("[]"))
+            except ValueError:
+                raise socket.gaierror(socket.EAI_NONAME, f"{host}: no name resolution in this test run "
+                                                         "(AXROSS_TEST_OFFLINE=1)") from None
+        return _off_getaddrinfo(host, *args, **kwargs)
+
+    socket.create_connection = _offline_create_connection
+    socket.socket.connect = _offline_connect
+    socket.socket.connect_ex = _offline_connect_ex
+    socket.getaddrinfo = _offline_getaddrinfo
+
+
 import pytest  # noqa: E402
 import unittest  # noqa: E402
 import unittest.case  # noqa: E402
@@ -154,6 +223,12 @@ def pytest_configure(config):
     from tests.markdown_timing import configure
 
     configure(config)  # (the markers timing and budgets; under -m "not timing" a budget missed is a warning)
+
+
+def pytest_runtest_setup(item):
+    """AXROSS_TEST_OFFLINE=1: a test that needs the internet (marker ``network``) is skipped."""
+    if OFFLINE and item.get_closest_marker("network") is not None:
+        pytest.skip("needs the internet (AXROSS_TEST_OFFLINE=1)")
 
 
 def pytest_collection_modifyitems(config, items):

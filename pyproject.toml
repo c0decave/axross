@@ -96,6 +96,7 @@ Homepage = "https://github.com/c0decave/axross"
 Repository = "https://github.com/c0decave/axross"
 Issues = "https://github.com/c0decave/axross/issues"
 Documentation = "https://github.com/c0decave/axross#readme"
+Changelog = "https://github.com/c0decave/axross/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 smb = ["smbprotocol>=1.13"]
@@ -294,6 +295,13 @@ pythonpath = ["scripts", "."]
 # /tmp is often a tmpfs (RAM): the tmp_path folders of the last three runs
 # held 1.5 GiB of memory. Only a failed test's folder is kept.
 tmp_path_retention_policy = "failed"
+# What a test needs beyond the machine it runs on (PACKAGING.md "Tests"): a build
+# without network runs ``AXROSS_TEST_OFFLINE=1 python -m pytest -m "not network"``.
+# Tests of the podman lab, of containers and of real devices skip themselves when
+# those are not there; tests/conftest.py registers timing, budgets and long_turn.
+markers = [
+    "network: needs the internet (a real host outside the machine); skipped under AXROSS_TEST_OFFLINE=1",
+]
 
 [tool.mypy]
 # We don't gate CI on mypy yet — the codebase has structural typing

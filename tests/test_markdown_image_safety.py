@@ -111,18 +111,82 @@ def test_safety_a_pdf_is_no_picture():
     assert image is None and why
 
 
-def test_happy_raster_pictures_are_still_read():
-    from PyQt6.QtCore import QBuffer, QByteArray, QIODevice
+def _encoded(picture: QImage, fmt: str) -> bytes:
+    from PyQt6.QtCore import QBuffer, QIODevice
 
+    buffer = QBuffer()  # (its own bytes: no QByteArray of ours it points at)
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert picture.save(buffer, fmt), fmt
+    return bytes(buffer.data())
+
+
+def _tiff_plugin() -> bool:
+    """Whether Qt's TIFF image format plugin is installed (it reads and writes TIFF)."""
+    from PyQt6.QtGui import QImageReader, QImageWriter
+
+    return all(b"tiff" in {bytes(f).lower() for f in kind.supportedImageFormats()}
+               for kind in (QImageReader, QImageWriter))
+
+
+TIFF_ABSENT = "Qt's TIFF image format plugin is not installed (qt6-image-formats-plugins, qt6-qtimageformats)"
+
+
+def test_happy_raster_pictures_are_still_read():
     picture = QImage(30, 10, QImage.Format.Format_RGB32)
     picture.fill(0x336699)
-    for fmt in ("PNG", "BMP", "JPG", "TIFF", "PPM"):
-        data = QByteArray()
-        buffer = QBuffer(data)
-        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-        assert picture.save(buffer, fmt)
-        image, why = MDV.decode(bytes(data))
+    for fmt in ("PNG", "BMP", "JPG", "PPM") + (("TIFF",) if _tiff_plugin() else ()):
+        image, why = MDV.decode(_encoded(picture, fmt))
         assert why is None and (image.width(), image.height()) == (30, 10), fmt
+
+
+#: (test_sad_a_tiff_pictures_reader_lets_go_of_its_buffer_first) a child: TIFF pictures decoded, every
+#: QImageReader decode() made kept past it - as a Python that frees decode()'s locals, the buffer first,
+#: leaves it - then deleted. A reader still on its buffer: Qt's TIFF handler closes a freed QBuffer, SIGSEGV.
+_READERS_KEPT = """
+import gc, importlib, sys
+from PyQt6.QtCore import QBuffer, QIODevice
+from PyQt6.QtGui import QGuiApplication, QImage, QImageReader
+app = QGuiApplication(sys.argv[:1])
+MDV = importlib.import_module(sys.argv[1])
+kept = []
+class Kept(QImageReader):
+    def __init__(self, *args):
+        super().__init__(*args)
+        kept.append(self)
+MDV.QImageReader = Kept
+picture = QImage(30, 10, QImage.Format.Format_RGB32)
+picture.fill(0x336699)
+out = QBuffer()
+out.open(QIODevice.OpenModeFlag.WriteOnly)
+assert picture.save(out, "TIFF")
+data = bytes(out.data())
+del out
+for _ in range(20):
+    image, why = MDV.decode(data)
+    assert why is None and (image.width(), image.height()) == (30, 10), why
+gc.collect()
+print("readers", len(kept), "on a device", sum(reader.device() is not None for reader in kept), flush=True)
+kept.clear()
+gc.collect()
+print("deleted", flush=True)
+"""
+
+
+def test_sad_a_tiff_pictures_reader_lets_go_of_its_buffer_first():
+    """A TIFF picture crashed the viewer (SIGSEGV in Qt's TIFF plugin, seen in the distributions' builds
+    with Python 3.14 and 3.15): decode()'s QBuffer was freed before its QImageReader, whose TIFF handler
+    then closed the freed device. decode() now owns the buffer as long as the reader reads and has the
+    reader let go of it first (ui.markdown_view.image_reader) - also when the reader lives on."""
+    import subprocess
+
+    if not _tiff_plugin():
+        pytest.skip(TIFF_ABSENT)
+    out = subprocess.run([sys.executable, "-X", "faulthandler", "-c", _READERS_KEPT, MDV.__name__],
+                         capture_output=True, text=True, timeout=120,
+                         env=dict(os.environ, QT_QPA_PLATFORM="offscreen",
+                                  PYTHONPATH=os.pathsep.join(p for p in sys.path if p)))
+    assert out.returncode == 0, (out.returncode, out.stdout[-1000:], out.stderr[-2000:])
+    assert "readers 20 on a device 0\ndeleted" in out.stdout, out.stdout
 
 
 # -- the terminal ---------------------------------------------------------------------------

@@ -4399,6 +4399,24 @@ def _draw_svg(plain: bytes, budget: dict | None):
     return image, None
 
 
+@contextlib.contextmanager
+def image_reader(data: bytes):
+    """A QImageReader of *data* (on a QBuffer of its own), let go of its buffer as the block ends: the
+    buffer lives as long as the reader reads, and the reader's image handler is deleted while it still
+    does. A handler closes its device as it is deleted - Qt's TIFF plugin does (TIFFClose): as two locals
+    of decode() the buffer could be freed first (seen with Python 3.14 and 3.15), and every TIFF picture
+    crashed the viewer (SIGSEGV) where Qt's image format plugins are installed."""
+    buffer = QBuffer()
+    buffer.setData(QByteArray(data))
+    buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+    reader = QImageReader(buffer)
+    try:
+        yield reader
+    finally:
+        reader.setDevice(None)  # (its handler deleted now: the buffer is still there)
+        buffer.close()
+
+
 def decode(data: bytes, budget: dict | None = None):
     """``(QImage, None)`` of *data*, or ``(None, why)``: never more than
     IMAGE_PIXELS pixels are decoded - nor more than ``budget["left"]`` (the
@@ -4413,22 +4431,22 @@ def decode(data: bytes, budget: dict | None = None):
             return None, tr("too big")
         if not looks_like_svg(plain):
             return None, tr("not an image")
-    svg = plain is not data or looks_like_svg(data)
-    reader = None
-    if not svg:
-        buffer = QBuffer()
-        buffer.setData(QByteArray(data))
-        buffer.open(QIODevice.OpenModeFlag.ReadOnly)
-        reader = QImageReader(buffer)
-        found_format = _reader_format(reader)
-        if found_format in SVG_FORMATS:
-            svg = True  # (Qt's reader took it for one: never asked for more)
-        elif found_format not in RASTER_FORMATS:
-            return None, tr("not an image")
-        else:
-            # (that format's decoder only: what the content was found to be)
-            reader.setFormat(found_format)
-            reader.setAutoDetectImageFormat(False)
+    if plain is data and not looks_like_svg(data):
+        with image_reader(data) as reader:
+            found_format = _reader_format(reader)
+            if found_format not in SVG_FORMATS:  # (else Qt's reader took it for one: never asked for more)
+                if found_format not in RASTER_FORMATS:
+                    return None, tr("not an image")
+                # (that format's decoder only: what the content was found to be)
+                reader.setFormat(found_format)
+                reader.setAutoDetectImageFormat(False)
+                return _decoded(None, reader, budget)
+    return _decoded(plain, None, budget)
+
+
+def _decoded(plain: bytes | None, reader: QImageReader | None, budget: dict | None):
+    """(decode) the SVG *plain* drawn, or the raster picture *reader* reads (its format set)."""
+    svg = reader is None
     if svg and svg_refers(plain):
         return None, tr("refers to other files")
     if svg:

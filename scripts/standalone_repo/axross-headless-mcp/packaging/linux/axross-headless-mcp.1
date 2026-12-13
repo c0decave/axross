@@ -1,0 +1,65 @@
+.TH AXROSS\-HEADLESS\-MCP 1 "" "axross\-headless\-mcp" "User Commands"
+.SH NAME
+axross\-headless\-mcp \- headless MCP server with axross's file tools
+.SH SYNOPSIS
+axross\-headless\-mcp [\-h] [\-\-version] [\-\-debug] [\-v] [\-\-mcp\-server] [\-\-mcp\-write] [\-\-mcp\-allow\-scripts] [\-\-mcp\-allow\-exec] [\-\-mcp\-tools GROUP[,GROUP...]] [\-\-mcp\-list\-tools] [\-\-mcp\-allow\-secret\-reads] [\-\-mcp\-root MCP_ROOT] [\-\-mcp\-http MCP_HTTP] [\-\-mcp\-cert MCP_CERT] [\-\-mcp\-key MCP_KEY] [\-\-mcp\-ca MCP_CA]
+.SH DESCRIPTION
+axross's headless MCP server: its file tools for an LLM client, on stdio (the default) or over HTTP (\-\-mcp\-http HOST:PORT). No GUI, no Qt.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+show this help message and exit
+.TP
+\fB\-\-version\fR
+show program's version number and exit
+.TP
+\fB\-\-debug\fR
+Debug logging (to the log file and stderr; stdout is MCP's)
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Log to stderr as well as to the log file
+.TP
+\fB\-\-mcp\-server\fR
+Serve MCP on stdio \- the default (\-\-mcp\-http: over HTTP); accepted for the command lines written for axross \-\-mcp\-server.
+.TP
+\fB\-\-mcp\-write\fR
+When running as an MCP server, expose the nine write tools (write_file, restore_file_version, create_directory, delete_path, move_path, copy_file, copy_tree, create_link, set_permissions) and the mutating tools of the \-\-mcp\-tools groups. Needs \-\-mcp\-root. Off by default \(em read\-only is safe.
+.TP
+\fB\-\-mcp\-allow\-scripts\fR
+Expose the list_scripts, get_script_api, read_script, write_script, run_script and delete_script tools to the MCP client. run_script executes arbitrary Python as you (in a child process), so this is gated behind its own opt\-in (separate from \-\-mcp\-write). stdio only: refused together with \-\-mcp\-http.
+.TP
+\fB\-\-mcp\-allow\-exec\fR
+Serve the exec group (run_backend_command: a command or a script): commands and scripts on remote hosts over SSH, SCP, Telnet, rsh, ADB, WinRM and Cisco (show only). Needs \-\-mcp\-tools exec (or all); its own opt\-in, separate from \-\-mcp\-write. Refused in the paranoid security mode.
+.TP
+\fB\-\-mcp\-tools\fR \fIGROUP[,GROUP...]\fR
+Add optional MCP capability groups on top of the file tools; repeatable or comma\-separated, also via AXROSS_MCP_TOOLS. Groups: metadata, duplicates, archive (also as packer), crypto, index, filetype, transfer, remote, adb (Android devices on an ADB profile), exec, agent, extensions; 'all' is every group but adb (a device group: name it, e.g. 'all,adb'). Mutating tools of a group additionally need \-\-mcp\-write (exec: \-\-mcp\-allow\-exec). Default: no group (the file tools only).
+.TP
+\fB\-\-mcp\-list\-tools\fR
+Print a JSON manifest of the MCP tools that \-\-mcp\-server with the same \-\-mcp\-tools / \-\-mcp\-write / \-\-mcp\-allow\-scripts / \-\-mcp\-allow\-exec flags (and their AXROSS_MCP_* variables) would serve \- name, group, read\-only or mutating, required flags, input schema, timeout class, description \- and exit without starting a server. docs/mcp\-tools.json is this output for '\-\-mcp\-tools all,adb \-\-mcp\-write \-\-mcp\-allow\-scripts \-\-mcp\-allow\-exec'.
+.TP
+\fB\-\-mcp\-allow\-secret\-reads\fR
+Let MCP tools read the contents of secret files: axross's own tokens and keys (cloud OAuth tokens, the MCP HTTP token, chat and Bluetooth keys, its ADB key) and the private keys in ~/.ssh and ~/.gnupg. Off by default: read_file, grep, checksum, preview, copies and the groups refuse them, whatever \-\-mcp\-root says (their names are still listed). stdio only: refused together with \-\-mcp\-http.
+.TP
+\fB\-\-mcp\-root\fR \fIMCP_ROOT\fR
+Filesystem root exposed to MCP file tools. Defaults to the backend home directory.
+.TP
+\fB\-\-mcp\-http\fR \fIMCP_HTTP\fR
+Run the MCP server as HTTP on HOST:PORT (e.g. 127.0.0.1:7331, [::1]:7331) instead of stdio; implies \-\-mcp\-server. Non\-loopback hosts require TLS flags; without TLS every request needs the bearer token printed at start.
+.TP
+\fB\-\-mcp\-cert\fR \fIMCP_CERT\fR
+Server certificate file for mTLS (PEM).
+.TP
+\fB\-\-mcp\-key\fR \fIMCP_KEY\fR
+Server private\-key file for mTLS (PEM).
+.TP
+\fB\-\-mcp\-ca\fR \fIMCP_CA\fR
+CA bundle that signs valid client certificates. mTLS is enabled when all three of \-\-mcp\-cert / \-\-mcp\-key / \-\-mcp\-ca are supplied.
+.SH FILES
+.TP
+.I ~/.config/axross/
+axross's settings and saved connection profiles (credentials in the system keyring), shared
+with axross; the audit log of the tools.
+.PP
+The server never checks for updates.
+.SH SEE ALSO
+https://github.com/c0decave/axross\-headless\-mcp

@@ -1,1 +1,15 @@
-{}
+{
+  "Link → {target}": "Enlace → {target}",
+  "File information": "Información del archivo",
+  "Tags: {tags}": "Etiquetas: {tags}",
+  "Attributes unreadable: {error}": "Atributos ilegibles: {error}",
+  "&Info Card on Hover": "Tarjeta de &información al pasar el ratón",
+  "Rest the mouse on an entry to see its size, times and permissions (Edit → Settings… → General)": "Deja el ratón sobre una entrada para ver su tamaño, fechas y permisos (Editar → Preferencias… → General)",
+  "Show an info card when the mouse rests on an entry": "Mostrar una tarjeta de información cuando el ratón se detiene sobre una entrada",
+  "Name, kind, size, modified and created time, permissions and owner of a file or folder, beside the pointer. The right-click menu's More ▸ Info Card on Hover switches it too.": "Nombre, tipo, tamaño, fecha de modificación y de creación, permisos y propietario de un archivo o carpeta, junto al puntero. En el menú del botón derecho, Más ▸ Tarjeta de información al pasar el ratón también la activa.",
+  "After {n} s": "Tras {n} s",
+  "Info card": "Tarjeta de información",
+  "info card": "tarjeta de información",
+  "tooltip": "información emergente",
+  "file info": "información del archivo"
+}

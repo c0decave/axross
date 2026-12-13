@@ -29,6 +29,7 @@ include docs/releases/RELEASE-NOTES-0.15.186.md
 include docs/releases/RELEASE-NOTES-0.15.187.md
 include docs/releases/RELEASE-NOTES-0.15.188.md
 include docs/releases/RELEASE-NOTES-0.15.189.md
+include docs/releases/RELEASE-NOTES-0.15.190.md
 include docs/mcp-tools.json docs/scripting-api.json
 include llms.txt
 # Belt and braces should a glob come back above.
@@ -78,6 +79,7 @@ recursive-include resources/i18n *.json
 recursive-include resources/chat_servers *.json
 recursive-include resources/tours *.json
 # Linux distribution packaging: menu entry and AppStream data (sources of the distros' packages).
-include packaging/linux/*.desktop packaging/linux/*.metainfo.xml packaging/linux/*.svg
+include packaging/linux/*.desktop packaging/linux/*.metainfo.xml packaging/linux/*.svg packaging/linux/*.1
+include PACKAGING.md
 # The test of the distribution packages: the system's Python libraries only (tools/distro-test.sh).
 include tools/distro-test.sh tools/distro_check.py tools/distro-tests.txt

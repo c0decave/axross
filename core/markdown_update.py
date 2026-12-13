@@ -87,6 +87,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from core import build_config
+
 log = logging.getLogger(__name__)
 
 PROGRAM = "axross-markdown"
@@ -1185,9 +1187,19 @@ def seen_newer(current: str, path=None) -> str:
 DISTRIBUTION_MARKER = "/etc/axross-markdown/no-update-check"
 
 
+def _distribution_source(marker: str | None = None) -> str:
+    """What says a distribution package installed this program: its build or the marker file."""
+    if marker is None and build_config.DISTRIBUTION_BUILD:
+        return "a distribution build: core.build_config"
+    return DISTRIBUTION_MARKER if marker is None else marker
+
+
 def packaged_by_distribution(marker: str | None = None) -> bool:
-    """True when a distribution package installed this program (its marker file exists). Not on
+    """True when a distribution package installed this program: its build said so
+    (core.build_config.DISTRIBUTION_BUILD) or its marker file exists. The marker not on
     Windows: there /etc/... is C:\\etc\\..., a folder any local user may create."""
+    if marker is None and build_config.DISTRIBUTION_BUILD:
+        return True
     if marker is None and sys.platform == "win32":
         return False
     marker = DISTRIBUTION_MARKER if marker is None else marker
@@ -1203,7 +1215,7 @@ def checks_allowed(environ=None, marker: str | None = None) -> tuple[bool, str]:
     if (environ.get(NO_CHECK_ENV) or "").strip().lower() in _TRUTHY:
         return False, f"{NO_CHECK_ENV} is set"
     if not getattr(sys, "frozen", False) and packaged_by_distribution(marker):   # (a one-file program is not the package's)
-        return False, f"installed by a distribution package ({DISTRIBUTION_MARKER if marker is None else marker})"
+        return False, f"installed by a distribution package ({_distribution_source(marker)})"
     return True, ""
 
 

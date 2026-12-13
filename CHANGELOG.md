@@ -4,6 +4,49 @@ What changed in each axross release, for the people who use it. The full
 notes of a release, with every fix, are on its
 [GitHub release page](https://github.com/c0decave/axross/releases).
 
+## 0.15.190 - 2026-12-13
+
+An info card when the mouse rests on an entry; the Markdown viewer no
+longer crashes on a TIFF picture; what Linux distributions need to package
+axross. No dependency was added or changed.
+
+- **Info card on hover.** Rest the mouse on an entry for 2 s - in a file
+  pane's list or thumbnails, local or remote, or in an archive - and a
+  small card beside the pointer shows its name (cut in the middle when
+  very long) with its icon, its kind (file, folder, link → target), size
+  (human and in bytes), modified and created time, permissions (rwx and
+  octal), owner and group. *Created* is shown where the system and the
+  file system record it - for a local file also on Linux, read with
+  `statx` in the background; SFTP and others without it show "—". Times
+  are in your locale's format. Moving on to the next entry while a card
+  is open shows its card after a quarter of a second. A key, a click, a
+  scroll, the right-click menu, a dialog or another window closes it; it
+  never opens during a drag, a rename, with a menu open or in a window
+  you are not working in, never takes the keyboard and never holds the
+  window - what the listing lacks (a creation time, a link target) is
+  read in the background, with a short timeout, and a late answer for
+  another entry is dropped. It follows the theme and the list's font,
+  replaces the name cell's tooltip while it is on, and a screen reader
+  reads it. **Edit → Settings… → General → Info card** switches it on or
+  off and sets the delay (0.5-5 s); the right-click menu's *More ▸ Info
+  Card on Hover* switches it too. Terminal panes have none.
+
+- **A TIFF picture no longer crashes the Markdown viewer.** Where Qt's
+  image format plugins are installed (the distributions' Python 3.14/3.15
+  builds), every TIFF in a page could end the program: the picture's
+  reader outlived the buffer it read from. The reader now lets go of the
+  buffer first - in the viewer, the Messages window's pictures and the
+  image batch extension.
+- **For Linux distributions.** `LICENSE` is the Apache-2.0 text as
+  published (GitHub showed no licence; the copyright is in `NOTICE`);
+  `PACKAGING.md` says what a package builds and installs; man pages for
+  `axross`, `axross-markdown`, `axross-mdcat` and `axross-headless-mcp`
+  (`packaging/linux/`, written from `--help`); a distribution's build can
+  keep the update checks off with one line (`DISTRIBUTION_BUILD` in
+  `core/build_config.py`, as the marker `/etc/axross/no-update-check`
+  does); `AXROSS_TEST_OFFLINE=1` runs the tests without network (marker
+  `network`). Our own releases are unchanged.
+
 ## 0.15.189 - 2026-12-10
 
 Terminals over every remote protocol of axross that can give a shell -

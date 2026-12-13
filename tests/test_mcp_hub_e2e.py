@@ -277,6 +277,7 @@ def _assert_hardened(container: str, network: str) -> None:
 
 
 @live
+@pytest.mark.network
 @pytest.mark.parametrize("name", sorted(SERVERS))
 def test_live_the_hub_server_works_with_axross(name, podman, live_entries, tmp_path):
     spec = SERVERS[name]
