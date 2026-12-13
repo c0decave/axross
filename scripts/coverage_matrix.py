@@ -490,6 +490,8 @@ FEATURES: tuple[Feature, ...] = (
         "Multi-pane file panes (listing, navigation, path bar, drag & drop)",
         [
             "ui/file_pane.py",
+            "ui/hover_info.py",
+            "core/hover_info.py",
             "ui/main_window.py",
             "ui/column_fit.py",
             "ui/column_prefs.py",

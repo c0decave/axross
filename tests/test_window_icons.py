@@ -5,6 +5,7 @@ tabbed panel. The axross icon only where a window has none of its own."""
 from __future__ import annotations
 
 import ast
+import re
 import os
 import sys
 from pathlib import Path
@@ -64,7 +65,7 @@ def _window_classes(trees: dict[str, ast.Module]) -> list[tuple[str, ast.ClassDe
             if not isinstance(node, ast.ClassDef):
                 continue
             own_window = any(
-                _name(c.func) == "__init__" and "WindowType.Window" in ast.unparse(c)
+                _name(c.func) == "__init__" and re.search(r"WindowType\.Window(?!\w)", ast.unparse(c))
                 for c in _calls(node)
             )
             if own_window or any(is_window(_name(b)) for b in node.bases):

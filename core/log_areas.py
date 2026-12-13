@@ -193,7 +193,7 @@ AREAS: tuple[Area, ...] = (
         "core.env_scrub",
     )),
     Area("update", "Update and packs", (
-        *_core("self_update", "packs", "units", "dep_floors", "distro_packages"),
+        *_core("self_update", "packs", "units", "dep_floors", "distro_packages", "build_config"),
         *_ui("update_ui", "packs_dialog"))),
     Area("security", "Security / Credentials", (
         *_core("credentials", "secure_storage", "security_mode", "sudo_password", "redaction",
@@ -215,13 +215,13 @@ AREAS: tuple[Area, ...] = (
     Area("ui", "User Interface", (
         "ui", "models",
         *_core("bookmarks", "visit_history", "guide_text", "handbook", "tour_offer", "tour_videos",
-               "lex_worker", "text_search", "whats_new"),
+               "hover_info", "lex_worker", "text_search", "whats_new"),
         *_ui("bookmark_edit_dialog", "bookmark_manager_dialog", "bookmark_sidebar",
              "about_dialog", "close_corner", "code_editor", "column_fit", "column_prefs", "dock_fit",
              "dock_frame", "dock_titlebar", "drag_autoscroll", "editor_text", "editor_window",
              "elided_label",
              "features_dialog",
-             "file_pane",
+             "file_pane", "hover_info",
              "format_utils", "hex_editor", "icon_provider", "layout_presets", "layout_utils",
              "log_dock", "logging_settings_page", "main_window", "markup_guard", "mnemonics",
              "off_gui",

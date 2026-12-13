@@ -27,25 +27,48 @@ axross. No dependency was added or changed.
   read in the background, with a short timeout, and a late answer for
   another entry is dropped. It follows the theme and the list's font,
   replaces the name cell's tooltip while it is on, and a screen reader
-  reads it. **Edit → Settings… → General → Info card** switches it on or
+  reads it. *Edit → Settings… → General → Info card* switches it on or
   off and sets the delay (0.5-5 s); the right-click menu's *More ▸ Info
   Card on Hover* switches it too. Terminal panes have none.
 
-- **A TIFF picture no longer crashes the Markdown viewer.** Where Qt's
-  image format plugins are installed (the distributions' Python 3.14/3.15
-  builds), every TIFF in a page could end the program: the picture's
-  reader outlived the buffer it read from. The reader now lets go of the
-  buffer first - in the viewer, the Messages window's pictures and the
-  image batch extension.
-- **For Linux distributions.** `LICENSE` is the Apache-2.0 text as
-  published (GitHub showed no licence; the copyright is in `NOTICE`);
-  `PACKAGING.md` says what a package builds and installs; man pages for
-  `axross`, `axross-markdown`, `axross-mdcat` and `axross-headless-mcp`
-  (`packaging/linux/`, written from `--help`); a distribution's build can
-  keep the update checks off with one line (`DISTRIBUTION_BUILD` in
-  `core/build_config.py`, as the marker `/etc/axross/no-update-check`
-  does); `AXROSS_TEST_OFFLINE=1` runs the tests without network (marker
-  `network`). Our own releases are unchanged.
+- **A TIFF picture no longer crashes the Markdown viewer.** The viewer
+  read a picture through a `QImageReader` on a `QBuffer`, both local to
+  the decode: the buffer could be freed first (seen with Python 3.14 and
+  3.15 in the distributions' axross-markdown builds), and Qt's TIFF plugin
+  then closed the freed device as the reader was deleted - a crash for
+  every TIFF where Qt's image format plugins are installed. The reader
+  now owns its buffer for as long as it reads and lets go of it first.
+  The same order in the Messages window's pictures and in the image batch
+  extension. A test decodes a TIFF in a child process with every reader
+  kept past the decode (it crashed before; it is skipped, with the
+  reason, where Qt has no TIFF plugin).
+
+- **`LICENSE` is the Apache-2.0 text as published.** Two sentences had
+  drifted from it, so GitHub's licence detection found none; the
+  copyright is in `NOTICE`. axross-markdown and axross-headless-mcp get a
+  `NOTICE` too.
+- **`PACKAGING.md`** (one for axross, one for each spin-off): the source,
+  the build, the files to install, the update switch and the test command
+  without network.
+- **Man pages**: `packaging/linux/axross.1`, `axross-markdown.1`,
+  `axross-mdcat.1` and `axross-headless-mcp.1`, written from the command
+  lines' `--help` by `scripts/gen_manpages.py` (a test checks they are
+  current); the sdists carry them.
+- **A build-time update switch**: one line sets `DISTRIBUTION_BUILD =
+  True` in `core/build_config.py` before a distribution's build, and the
+  install behaves as with the marker file `/etc/axross/no-update-check`
+  (axross-markdown: `/etc/axross-markdown/no-update-check`): no update
+  check at start, and *Check for Updates* names the package manager. Our
+  releases keep it off.
+- **Tests without network**: the tests that need the internet carry the
+  marker `network`; `AXROSS_TEST_OFFLINE=1` refuses connections off the
+  machine and skips those tests.
+- **Project links**: the exported projects' metadata name their Issues
+  and Changelog pages.
+
+- **axross-markdown 0.17.6** carries the TIFF fix and the distribution
+  files above (its own `PACKAGING.md`, `NOTICE`, man pages and update
+  switch).
 
 ## 0.15.189 - 2026-12-10
 

@@ -88,6 +88,6 @@ added or changed.
 
 ### axross-markdown
 
-- axross-markdown 0.17.6 carries the TIFF fix and the distribution
+- **axross-markdown 0.17.6** carries the TIFF fix and the distribution
   files above (its own `PACKAGING.md`, `NOTICE`, man pages and update
   switch).

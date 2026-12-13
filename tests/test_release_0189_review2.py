@@ -333,10 +333,9 @@ def test_l4_one_release_date_everywhere():
 
 def test_l4_the_summary_says_where_the_menu_entries_are():
     """(the menu starts with Open and Open With: the three are among its
-    first five entries - ui/menu_order.py)"""
-    from axross._version import __version__
-
-    _, ours = _section((_ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), __version__)
+    first five entries - ui/menu_order.py; 0.15.189's own section, whatever
+    the current version)"""
+    _, ours = _section((_ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), "0.15.189")
     intro = " ".join(ours[: ours.index("\n- **")].split())
     assert "starts with *New Folder*" not in intro
     assert "among its first five entries" in intro
