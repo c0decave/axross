@@ -88,7 +88,10 @@ def page(parser: argparse.ArgumentParser, *, name: str, summary: str, descriptio
 
 AXROSS_FILES = """.TP
 .I ~/.config/axross/
-Settings, saved connections (credentials in the system keyring), bookmarks and logs.
+Settings, saved connections (credentials in the system keyring) and bookmarks.
+.TP
+.I ~/.local/state/axross/logs/
+The log files and crash.log.
 .TP
 .I /etc/axross/no\\-update\\-check
 An empty file a distribution package installs: no check against GitHub for new releases at
