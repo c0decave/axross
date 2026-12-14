@@ -118,6 +118,10 @@ def middle_elide(text: str, limit: int = 80) -> str:
 
 _AT_FDCWD = -100
 _AT_SYMLINK_NOFOLLOW = 0x100
+#: An automount point (autofs, systemd's x-systemd.automount) is read as the
+#: folder it is, as os.stat reads it: without this flag statx mounts what it
+#: stands for - a file server's share, for the mouse resting on its folder.
+_AT_NO_AUTOMOUNT = 0x800
 _STATX_BTIME = 0x800
 #: struct statx: stx_mask at 0, stx_btime (tv_sec s64, tv_nsec u32) at 80.
 _STATX_SIZE = 256
@@ -168,7 +172,7 @@ def birth_time(path: str) -> datetime | None:
         return None
     if b"\0" in encoded:
         return None
-    if func(_AT_FDCWD, encoded, _AT_SYMLINK_NOFOLLOW, _STATX_BTIME, buf) != 0:
+    if func(_AT_FDCWD, encoded, _AT_SYMLINK_NOFOLLOW | _AT_NO_AUTOMOUNT, _STATX_BTIME, buf) != 0:
         return None
     (mask,) = struct.unpack_from("=I", buf.raw, 0)
     if not mask & _STATX_BTIME:

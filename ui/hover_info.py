@@ -219,7 +219,21 @@ def card_rows(info: EntryInfo) -> list[tuple[str, str]]:
     if info.group:
         rows.append((tr("Group"), info.group))
     rows.extend(info.extra)
-    return rows
+    # (an owner, a group, a link's target are a server's words: no line
+    # break of theirs makes a row, no override turns a value round)
+    return [(label, _one_line(value)) for label, value in rows]
+
+
+def _one_line(text: str) -> str:
+    from core.remote_name import sanitize_for_display
+
+    return sanitize_for_display(text)
+
+
+def card_notes(info: EntryInfo) -> list[str]:
+    """The lines below the rows (tags, an unreadable entry's error), each
+    one line as :func:`card_rows`' values."""
+    return [_one_line(note) for note in info.notes]
 
 
 def card_text(info: EntryInfo) -> str:
@@ -228,7 +242,7 @@ def card_text(info: EntryInfo) -> str:
 
     lines = [sanitize_for_display(info.name)]
     lines += [f"{label}: {value}" for label, value in card_rows(info)]
-    lines += info.notes
+    lines += card_notes(info)
     return "\n".join(lines)
 
 
@@ -332,7 +346,7 @@ class HoverInfoCard(QFrame):
                                               Qt.TextElideMode.ElideMiddle, room)
         self.name_label.setText(shown)
         self._fill_rows(card_rows(info), room)
-        self.notes_label.setText("\n".join(info.notes))
+        self.notes_label.setText("\n".join(card_notes(info)))
         self.notes_label.setVisible(bool(info.notes))
         text = card_text(info)
         self.setAccessibleDescription(text)
@@ -778,6 +792,7 @@ __all__ = [
     "FETCH_TIMEOUT_MS",
     "HoverInfoCard",
     "HoverInfoController",
+    "card_notes",
     "card_rows",
     "card_text",
     "format_time",

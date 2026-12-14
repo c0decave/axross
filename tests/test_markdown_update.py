@@ -253,7 +253,9 @@ def test_happy_the_documented_sed_line_switches_the_build_on():
     root = Path(__file__).resolve().parent.parent
     module = next(path for path in (root / "src" / "axross_markdown" / "_ax" / "core" / "build_config.py",
                                     root / "core" / "build_config.py") if path.is_file())
-    text = module.read_text(encoding="utf-8")
+    # (a distribution's tree has the line switched already - its build runs these tests after the sed line)
+    text = re.sub(r"^DISTRIBUTION_BUILD = True$", "DISTRIBUTION_BUILD = False",
+                  module.read_text(encoding="utf-8"), flags=re.M)
     switched, count = re.subn(r"^DISTRIBUTION_BUILD = False$", "DISTRIBUTION_BUILD = True", text, flags=re.M)
     namespace: dict = {}
     exec(compile(switched, "build_config.py", "exec"), namespace)

@@ -473,7 +473,9 @@ Every dependency is pinned and reviewed in `requirements.lock.txt`
                "test_markdown_reader_bugs29.py", "test_markdown_editor_bugs29.py",
                "test_markdown_settings_bugs29.py", "test_markdown_term_bugs29.py",
                "test_markdown_full_bugs29.py", "test_markdown_md4c_bugs29.py",
-               "test_markdown_mdcat_bugs29.py"),
+               "test_markdown_mdcat_bugs29.py",
+               # (0.17.6: the thirtieth review - the detached start of an AppImage, the log on the terminal)
+               "test_markdown_detach_appimage.py", "test_markdown_reader_bugs30.py"),
         # (and the fonts the golden pictures are drawn with: theirs, whatever the machine has - their licence beside)
         test_data=("golden/markdown", "golden/fonts"),
         readme="""\
@@ -2140,6 +2142,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.update({"LC_ALL": "C.UTF-8", "LC_MESSAGES": "C.UTF-8", "LANG": "C.UTF-8"})
 os.environ.setdefault("AXROSS_MARKDOWN_NO_UPDATE_CHECK", "1")  # (no test asks GitHub: the updater's use a fake)
 os.environ.pop("AXROSS_MARKDOWN_SETTINGS", None)  # (a settings file of the user's is no test's)
+
+
+def pytest_sessionstart(session):
+    """A distribution's build switches core.build_config.DISTRIBUTION_BUILD on before it builds (PACKAGING.md)
+    and runs these tests on that tree: they are of the program as written - its update checks on - so the run
+    puts the switch back for this process; the tests of the switch set it themselves."""
+    from axross_markdown._ax.core import build_config
+
+    build_config.DISTRIBUTION_BUILD = False
 
 
 @pytest.fixture(autouse=True)

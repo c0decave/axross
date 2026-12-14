@@ -52,6 +52,7 @@ With it, axross makes no request at start, its update window says the package ma
 and a missing optional library is named by its distribution package. Instead of the build switch a
 package can install an empty `/etc/axross/no-update-check` (a config file; same effect). Our own
 releases keep `DISTRIBUTION_BUILD = False`. `AXROSS_NO_UPDATE_CHECK=1` switches the check off per user.
+The tests run on a switched tree as well: `tests/conftest.py` puts the switch back for the test run.
 
 ## Tests without network
 

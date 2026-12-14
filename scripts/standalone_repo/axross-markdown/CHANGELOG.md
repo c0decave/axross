@@ -24,6 +24,14 @@ crashes the viewer; the packages of Debian 13 and Fedora 44 / 45.
   start whose output is read by a program, one without a display (an SSH
   login without X forwarding) and Windows. `--term`, `--html`, `--help`,
   `--version` and the update options never go to the background.
+  **The AppImage** starts the AppImage file again for it, not the program
+  inside its image: that image is the first start's, and the AppImage
+  runtime unmounts it the moment the prompt comes back (the window in the
+  background does not hold the runtime's keepalive pipe) - the window
+  would have lived on without its own program, and no SVG picture and no
+  coloured code (both are made by the program started once more) would
+  have worked. Read from the runtime's source and tried with a stand-in
+  for it; not yet tried on a mounted AppImage.
 
 - **Quit (Ctrl+Q) and Close Window (Ctrl+Shift+W).** The editor's File menu
   has *Close Window* and *Quit*; Ctrl+Q quits from a viewer as well. Quit
@@ -40,7 +48,11 @@ crashes the viewer; the packages of Debian 13 and Fedora 44 / 45.
   crash, on `kill -USR1 <pid>` and when the window has not answered for
   10 s (once per stall, at most three per start; `AXROSS_GUI_WATCHDOG_SECONDS`,
   0: off). A stack names modules and functions, never a file's contents;
-  no log message is longer than 64 KiB.
+  no log message is longer than 64 KiB. Kept in the terminal, the log on
+  standard error holds no control character of a file's name (they are
+  written as `\x1b`), and `--verbose` and `--debug` print a line once.
+  The window that reports an unexpected error shows its text as written
+  (a text that read as rich text was rendered).
 
 ### Pictures
 

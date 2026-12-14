@@ -54,6 +54,7 @@ updates the program; `--check-update` still asks when the user runs it. Instead 
 a package can install an empty `/etc/axross-markdown/no-update-check` (a config file; same effect).
 Our own releases keep `DISTRIBUTION_BUILD = False`. `AXROSS_MARKDOWN_NO_UPDATE_CHECK=1` switches the
 checks off per user.
+The tests run on a switched tree as well: `tests/conftest.py` puts the switch back for the test run.
 
 ## Tests without network
 

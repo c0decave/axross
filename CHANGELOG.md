@@ -43,6 +43,15 @@ axross. No dependency was added or changed.
   kept past the decode (it crashed before; it is skipped, with the
   reason, where Qt has no TIFF plugin).
 
+- **The AppImage started from a terminal keeps its program.** The window
+  that goes to the background was started as the program inside the
+  AppImage's image; the AppImage runtime unmounts that image the moment
+  the prompt comes back (the window in the background does not hold the
+  runtime's keepalive pipe), and the window could start none of its helper
+  processes any more. It now starts the AppImage file again
+  (axross-markdown's too). Read from the runtime's source and tried with a
+  stand-in for it; not yet tried on a mounted AppImage.
+
 - **`LICENSE` is the Apache-2.0 text as published.** Two sentences had
   drifted from it, so GitHub's licence detection found none; the
   copyright is in `NOTICE`. axross-markdown and axross-headless-mcp get a
@@ -59,7 +68,8 @@ axross. No dependency was added or changed.
   install behaves as with the marker file `/etc/axross/no-update-check`
   (axross-markdown: `/etc/axross-markdown/no-update-check`): no update
   check at start, and *Check for Updates* names the package manager. Our
-  releases keep it off.
+  releases keep it off. The tests run with the switch put back, so a
+  tree whose build switched it on passes them.
 - **Tests without network**: the tests that need the internet carry the
   marker `network`; `AXROSS_TEST_OFFLINE=1` refuses connections off the
   machine and skips those tests.

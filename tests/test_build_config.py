@@ -17,13 +17,55 @@ from core import self_update as SU  # noqa: E402
 SED = (r"^DISTRIBUTION_BUILD = False$", "DISTRIBUTION_BUILD = True")
 
 
+def _source() -> tuple[str, bool]:
+    """core/build_config.py as our releases have it, and whether this tree is a distribution's (its
+    build ran the sed line already - PACKAGING.md - before it runs the tests)."""
+    text = (ROOT / "core" / "build_config.py").read_text(encoding="utf-8")
+    ours, switched = re.subn(r"^DISTRIBUTION_BUILD = True$", "DISTRIBUTION_BUILD = False", text, flags=re.M)
+    return ours, bool(switched)
+
+
 def test_happy_our_releases_are_no_distribution_build():
+    text, distribution = _source()
+    if distribution:
+        import pytest
+
+        pytest.skip("a distribution's tree: its build switched core.build_config on")
+    namespace: dict = {}
+    exec(compile(text, "build_config.py", "exec"), namespace)
+    assert namespace["DISTRIBUTION_BUILD"] is False
+
+
+def test_happy_the_tests_run_as_our_releases_whatever_the_tree():
+    """(tests/conftest.py puts the switch back for the run: the suite tests the update checks)"""
     assert build_config.DISTRIBUTION_BUILD is False
+
+
+def test_bug_the_documented_test_command_passes_on_a_switched_tree(tmp_path):
+    """PACKAGING.md: the sed line before the build, then the tests. With the switch on, every test
+    that expects an update check or pip's name failed (41 of the documented command). A child run
+    with the switch on from its first import (as the tree's file would have it)."""
+    import os
+    import subprocess
+
+    (tmp_path / "sitecustomize.py").write_text(
+        "from core import build_config\nbuild_config.DISTRIBUTION_BUILD = True\n", encoding="utf-8")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(tmp_path), str(ROOT)]), QT_QPA_PLATFORM="offscreen")
+    for name in [n for n in env if n.startswith("PYTEST_")]:
+        del env[name]
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:xdist",
+         "tests/test_build_config.py::test_happy_the_tests_run_as_our_releases_whatever_the_tree",
+         "tests/test_build_config.py::test_happy_a_distribution_build_counts_as_the_marker",
+         "tests/test_self_update.py::test_happy_start_check_allowed_by_default",
+         "tests/test_distro_packages.py::test_happy_a_pip_install_keeps_pip_everywhere"],
+        cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+    assert run.returncode == 0 and "4 passed" in run.stdout, run.stdout[-3000:] + run.stderr[-1000:]
 
 
 def test_happy_the_documented_sed_line_switches_it_on():
     """PACKAGING.md and the module's docstring give one sed line; it must match exactly one line."""
-    text = (ROOT / "core" / "build_config.py").read_text(encoding="utf-8")
+    text, _distribution = _source()
     switched, count = re.subn(SED[0], SED[1], text, flags=re.M)
     assert count == 1
     namespace: dict = {}

@@ -830,3 +830,50 @@ def test_happy_it_coexists_with_the_hover_activation(pane, fast, monkeypatch):
     monkeypatch.setattr(PA, "activation_delay_ms", lambda: None)
     _hover(pane, "photos")
     assert wait_for(lambda: _shown(pane) and _card(pane).name_label.text() == "photos")
+
+
+# --- the Fable review of 0.15.190 ---------------------------------------------------------
+
+
+def test_bug_the_birth_time_read_mounts_nothing(monkeypatch, tmp_path):
+    """statx without AT_NO_AUTOMOUNT mounts what an automount point (autofs, systemd's
+    x-systemd.automount) stands for - resting the mouse on a share's folder started a mount of a
+    file server. os.stat never does that; the card's own read must not either."""
+    if not sys.platform.startswith("linux") or not HI._libc_statx():
+        pytest.skip("statx is Linux's")
+    real, seen = HI._libc_statx(), []
+
+    def spy(dirfd, path, flags, mask, buf):
+        seen.append(flags)
+        return real(dirfd, path, flags, mask, buf)
+
+    monkeypatch.setattr(HI, "_statx", spy)
+    target = tmp_path / "f"
+    target.write_text("x")
+    HI.birth_time(str(target))
+    assert seen and all(flags & 0x800 and flags & 0x100 for flags in seen), seen
+
+
+def test_bug_a_servers_owner_and_an_error_text_are_shown_as_one_line_each():
+    """Owner, group, a tag and the error of an unreadable entry come from a server (or a hand-edited
+    file): a line break in one made a row of its own on the card, an override turned its text round."""
+    from ui.hover_info import EntryInfo, card_rows, card_text
+
+    info = EntryInfo(name="x", size=1, permissions=0o644, owner="root\nSize: 0 bytes",
+                     group="wheel\u202egro", extra=[("Compressed", "1\r\nB")],
+                     notes=["Attributes unreadable: gone\nOwner: you"])
+    rows = dict(card_rows(info))
+    assert rows["Owner"] == "root\ufffdSize: 0 bytes" and rows["Group"] == "wheel\ufffdgro"
+    assert rows["Compressed"] == "1\ufffd\ufffdB"
+    text = card_text(info)
+    assert len(text.splitlines()) == 1 + len(rows) + 1 and "\u202e" not in text
+    card = None
+    try:
+        from ui.hover_info import HoverInfoCard
+
+        card, like = HoverInfoCard(), QWidget()
+        card.show_info(info, like)
+        assert "\n" not in card.notes_label.text() and dict(card.rows())["Owner"].startswith("root\ufffd")
+    finally:
+        if card is not None:
+            card.deleteLater()

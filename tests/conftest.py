@@ -225,6 +225,27 @@ def pytest_configure(config):
     configure(config)  # (the markers timing and budgets; under -m "not timing" a budget missed is a warning)
 
 
+#: True when the tree under test is a distribution's: its build switched core.build_config on.
+DISTRIBUTION_TREE = False
+
+
+def _as_our_releases() -> None:
+    """A distribution switches ``core.build_config.DISTRIBUTION_BUILD`` on before it builds
+    (PACKAGING.md, "Update check") and then runs these tests on that tree. The tests are of the
+    program as it is written - the update checks on, pip named for a missing library - so the run
+    puts the switch back for this process (41 tests of the documented command failed with it on);
+    the tests of the switch set it themselves."""
+    global DISTRIBUTION_TREE
+    from core import build_config
+
+    DISTRIBUTION_TREE = DISTRIBUTION_TREE or build_config.DISTRIBUTION_BUILD is True
+    build_config.DISTRIBUTION_BUILD = False
+
+
+def pytest_sessionstart(session):
+    _as_our_releases()
+
+
 def pytest_runtest_setup(item):
     """AXROSS_TEST_OFFLINE=1: a test that needs the internet (marker ``network``) is skipped."""
     if OFFLINE and item.get_closest_marker("network") is not None:

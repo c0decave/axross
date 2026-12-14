@@ -213,11 +213,15 @@ class BuiltSdistTest(unittest.TestCase):
         collecting the sdist's suite failed in 238 modules. build/ cannot be
         in an sdist (setuptools prunes its build_base): its tests skip."""
         rels = {m.split("/", 1)[1] for m in self.members if "/" in m}
-        tracked = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--", "tests", "scripts",
-             "Dockerfile.*", ".github/workflows"],
-            capture_output=True, check=True,
-        ).stdout.decode().split("\0")
+        try:
+            tracked = subprocess.run(
+                ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--", "tests", "scripts",
+                 "Dockerfile.*", ".github/workflows"],
+                capture_output=True, check=True, timeout=60,
+            ).stdout.decode().split("\0")
+        except (OSError, subprocess.SubprocessError):
+            # (PACKAGING.md's test command on a distribution's source: no git there - it failed)
+            self.skipTest("not a git checkout (an unpacked sdist)")
         wanted = {
             p for p in tracked
             if p and not any(p == e or p.startswith(e) for e in self.prefixes)

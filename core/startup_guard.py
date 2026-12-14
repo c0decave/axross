@@ -166,12 +166,54 @@ def consume_detached_marker(environ=os.environ) -> bool:
     return environ.pop(DETACHED_ENV, None) is not None
 
 
+def _is_mount(path: str) -> bool:
+    """Whether *path* is a mount point (its own name: a test's)."""
+    return os.path.ismount(path)
+
+
+def appimage_file(executable: str | None = None, environ=os.environ) -> str | None:
+    """The AppImage file this frozen program runs from when its image is
+    the AppImage runtime's mount, or None: ``$APPIMAGE`` - an absolute path
+    to a regular file that may be run - when *executable* (sys.executable)
+    lies inside ``$APPDIR`` and ``$APPDIR`` is a mount point. A stale pair
+    (a program started from another AppImage's terminal) names a folder this
+    program is not in. An extracted image (``APPIMAGE_EXTRACT_AND_RUN``,
+    ``--appimage-extract-and-run``, an AppRun started from an unpacked
+    folder) is a folder, no mount: it stays where it is when its first
+    process ends, and the binary in it is started as it always was."""
+    image, appdir = environ.get("APPIMAGE", ""), environ.get("APPDIR", "")
+    if not image or not appdir or not os.path.isabs(image) or not os.path.isabs(appdir):
+        return None
+    try:
+        real_dir = os.path.realpath(appdir)
+        inside = os.path.commonpath(
+            [os.path.realpath(sys.executable if executable is None else executable), real_dir]
+        ) == real_dir
+        usable = (inside and _is_mount(real_dir)
+                  and stat.S_ISREG(os.stat(image).st_mode) and os.access(image, os.X_OK))
+    except (OSError, ValueError):
+        return None
+    return image if usable else None
+
+
 def child_command() -> list[str]:
     """This start's command line: the frozen binary with its arguments, or
     the interpreter with its own options, ``-m PACKAGE`` / the script path
-    (a console script's too), and the arguments (``sys.orig_argv``)."""
+    (a console script's too), and the arguments (``sys.orig_argv``).
+
+    A frozen binary inside an AppImage is started as the AppImage file
+    (:func:`appimage_file`), never as the binary in its image: the image is
+    this start's. The AppImage runtime keeps it mounted only while a process
+    holds its keepalive pipe - the detached child, started with close_fds,
+    does not - so the image went the moment the prompt came back and the
+    child lost its own executable (its workers - the pictures', the SVG's
+    and the highlighting's children - are that executable again). The
+    AppImage file started again mounts an image of its own. (An extracted
+    image - ``APPIMAGE_EXTRACT_AND_RUN`` - is a folder every start of that
+    file shares and the runtime 20251108 leaves in place: the binary in it
+    is started as before, :func:`appimage_file`.)"""
     if getattr(sys, "frozen", False):
-        return [sys.executable, *sys.argv[1:]]
+        return [appimage_file() or sys.executable, *sys.argv[1:]]
     return [sys.executable, *sys.orig_argv[1:]]
 
 
@@ -581,6 +623,7 @@ __all__ = [
     "StartupWatchdog",
     "WATCHDOG_ENV",
     "WATCHDOG_SECONDS",
+    "appimage_file",
     "await_detached_child",
     "child_command",
     "consume_detached_marker",
