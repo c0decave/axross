@@ -45,7 +45,7 @@ def test_happy_all_is_every_group_but_the_device_ones():
     assert G.OPT_IN_GROUPS == {"adb"}
 
 
-def test_happy_glamas_command_line_serves_54_tools_and_all_adb_74(tmp_path):
+def test_happy_glamas_command_line_serves_55_tools_and_all_adb_75(tmp_path):
     def served(groups):
         return M._build_tools(LocalFS(), allow_write=True, root=str(tmp_path),
                               allow_scripts=True, tool_groups=G.parse_groups(groups),
@@ -53,7 +53,7 @@ def test_happy_glamas_command_line_serves_54_tools_and_all_adb_74(tmp_path):
 
     general = {N.public(t.name) for t in served(["all"])}
     every = {N.public(t.name) for t in served(["all,adb"])}
-    assert len(general) == 54 and len(every) == 74
+    assert len(general) == 55 and len(every) == 75  # 54 / 74 before scan_watermarks
     assert every - general == {N.public(t["name"]) for t in M._adb_device.tool_definitions()}
 
 

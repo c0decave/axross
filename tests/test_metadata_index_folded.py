@@ -120,8 +120,8 @@ def test_perf_happy_a_name_search_calls_no_python_per_row(tmp_path):
     db = tmp_path / "idx.sqlite"
     with MI._connect(db) as conn:
         conn.executemany(MI._UPSERT_SQL, (
-            MI._checked_row("local", f"/data/f{i}.txt", name=f"f{i}.txt", size=1, is_dir=False)
-            for i in range(3000)))
+            (*MI._checked_row("local", f"/data/f{i}.txt", name=f"f{i}.txt", size=1, is_dir=False),
+             None) for i in range(3000)))
     calls = []
     real = MI._casefold
     with mock.patch.object(MI, "_casefold", lambda v: calls.append(v) or real(v)):

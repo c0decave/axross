@@ -692,8 +692,8 @@ def test_happy_the_actions_menu_groups_its_stand_ins_after_the_first_group(windo
     pane = window._active_pane
     pane._table.clearSelection()
     window.actions_menu.aboutToShow.emit()
-    assert _layout(window.actions_menu)[:9] == [
-        "new-folder", "new-file", "send-to-workspace", "terminal", "-",
+    assert _layout(window.actions_menu)[:10] == [
+        "new-folder", "new-file", "send-to-workspace", "terminal", "notepad-here", "-",
         "copy-to-target", "move-to-target", "pack", "-"], _layout(window.actions_menu)
     _select(pane, ("report.pdf",))
     window.actions_menu.aboutToShow.emit()

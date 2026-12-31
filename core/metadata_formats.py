@@ -59,6 +59,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import threading
 import warnings
 import zipfile
@@ -215,6 +216,22 @@ class _Fields(list):
 # ---------------------------------------------------------------------------
 
 
+def has_dtd(data: bytes) -> bool:
+    """Whether the XML *data* declares a DTD or an entity - in UTF-8 / ASCII
+    / Latin-1 by bytes, in UTF-16 (a BOM, or NUL bytes up front: what expat
+    reads besides those) by its decoded text, which a byte search misses."""
+    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+        return True
+    head = data[:4]
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in head:
+        if head[:2] == b"\xfe\xff" or head[:1] == b"\x00":
+            text = data.decode("utf-16-be", errors="replace")
+        else:
+            text = data.decode("utf-16-le", errors="replace")
+        return "<!DOCTYPE" in text or "<!ENTITY" in text
+    return False
+
+
 def parse_xml(data: bytes):
     """An ElementTree root, or :class:`FormatError`.
 
@@ -222,7 +239,7 @@ def parse_xml(data: bytes):
     that refuses any DTD, which is what entity expansion attacks need."""
     if len(data) > MAX_XML_BYTES:
         raise FormatError(f"XML part too large ({len(data)} bytes)")
-    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+    if has_dtd(data):
         raise FormatError("XML with a DTD is refused")
     try:
         try:
@@ -644,9 +661,26 @@ def jpeg_fields(data: bytes) -> tuple[_Fields, str]:
     return fields, error
 
 
-def jpeg_clean(data: bytes) -> bytes:
+def _jpeg_c2pa_instances(data: bytes) -> set[bytes]:
+    """The box instance numbers of the APP11 JUMBF packets that carry a C2PA
+    manifest store (its first packet names ``c2pa``)."""
+    found = set()
+    for marker, start, end in _jpeg_segments(data):
+        if marker == 0xD9:
+            break
+        payload = data[start:end]
+        if marker == 0xEB and payload[:2] == b"JP" and len(payload) >= 16 \
+                and payload[4:8] == b"\x00\x00\x00\x01" and b"c2pa" in payload[8:96]:
+            found.add(payload[2:4])
+    return found
+
+
+def jpeg_clean(data: bytes, keep_c2pa: bool = False) -> bytes:
+    """The JPEG without metadata; *keep_c2pa* keeps the APP11 packets of a
+    C2PA manifest store (Content Credentials)."""
     out = bytearray(b"\xff\xd8")
     exif_done = False
+    c2pa = _jpeg_c2pa_instances(data) if keep_c2pa else set()
     for marker, start, end in _jpeg_segments(data):
         if marker == 0xD9:
             out += b"\xff\xd9"
@@ -673,6 +707,8 @@ def jpeg_clean(data: bytes) -> bytes:
             keep = payload.startswith(b"ICC_PROFILE\x00")
         elif marker == 0xEE:
             keep = payload.startswith(b"Adobe")
+        elif marker == 0xEB and c2pa:
+            keep = payload[:2] == b"JP" and payload[2:4] in c2pa
         elif 0xE3 <= marker <= 0xEF or marker == 0xFE:
             keep = False
         if keep:
@@ -844,7 +880,8 @@ def _png_chunk(kind: bytes, body: bytes) -> bytes:
     return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
 
 
-def png_clean(data: bytes) -> bytes:
+def png_clean(data: bytes, keep_c2pa: bool = False) -> bytes:
+    """The PNG without metadata; *keep_c2pa* keeps a ``caBX`` chunk (C2PA)."""
     out = bytearray(_PNG_SIG)
     for kind, s, e, cs, ce in _png_chunks(data):
         if kind == b"eXIf":
@@ -852,7 +889,7 @@ def png_clean(data: bytes) -> bytes:
             if orientation is not None:
                 out += _png_chunk(b"eXIf", minimal_exif(orientation))
             continue
-        if kind in _PNG_KEEP:
+        if kind in _PNG_KEEP or (keep_c2pa and kind == b"caBX"):
             out += data[cs:ce]
     return bytes(out)
 
@@ -900,7 +937,8 @@ def webp_fields(data: bytes) -> tuple[_Fields, str]:
     return fields, error
 
 
-def webp_clean(data: bytes) -> bytes:
+def webp_clean(data: bytes, keep_c2pa: bool = False) -> bytes:
+    """The WebP without metadata; *keep_c2pa* keeps a ``C2PA`` chunk."""
     chunks = []
     vp8x_index = None
     has_exif = False
@@ -912,7 +950,7 @@ def webp_clean(data: bytes) -> bytes:
                 continue
             body = minimal_exif(orientation)
             has_exif = True
-        elif kind not in _WEBP_KEEP:
+        elif kind not in _WEBP_KEEP and not (keep_c2pa and kind == b"C2PA"):
             continue
         if kind == b"VP8X":
             vp8x_index = len(chunks)
@@ -1041,7 +1079,7 @@ def gif_fields(data: bytes) -> tuple[_Fields, str]:
     return fields, error
 
 
-def gif_clean(data: bytes) -> bytes:
+def gif_clean(data: bytes, keep_c2pa: bool = False) -> bytes:
     out = bytearray()
     for kind, label, s, e in _gif_blocks(data):
         if kind == "ext":
@@ -1186,9 +1224,16 @@ def tiff_fields(data: bytes) -> tuple[_Fields, str]:
     return fields, ""
 
 
-def tiff_clean(data: bytes) -> bytes:
+#: The TIFF tag of a C2PA manifest store.
+TIFF_C2PA_TAG = 52545
+
+
+def tiff_clean(data: bytes, keep_c2pa: bool = False) -> bytes:
+    """The TIFF re-saved without metadata (lossless only); *keep_c2pa*
+    carries tag 52545 (C2PA) of the first page over."""
     from PIL import Image, ImageSequence
 
+    c2pa = None
     try:
         im = _open_image(data, "tiff")
         held = _DecodeBudget(MAX_TIFF_HELD_BYTES)
@@ -1209,16 +1254,21 @@ def tiff_clean(data: bytes) -> bytes:
                 method = getattr(Image.Transpose, _UNDO_ORIENTATION[orientation])
                 copy = copy.transpose(method)
             frames.append((copy, orientation, frame.info.get("icc_profile"), frame.info.get("dpi")))
+            if n == 0:
+                c2pa = frame.tag_v2.get(TIFF_C2PA_TAG) if keep_c2pa else None
     except FormatError:
         raise
     except Exception as exc:  # noqa: BLE001
         raise FormatError(f"unreadable TIFF: {exc}") from exc
     from PIL import TiffImagePlugin
 
-    def options(orientation, icc, dpi) -> dict:
+    def options(orientation, icc, dpi, first_page=False) -> dict:
         info = TiffImagePlugin.ImageFileDirectory_v2()
         if orientation in range(1, 9):
             info[274] = orientation
+        if first_page and isinstance(c2pa, (bytes, bytearray)) and c2pa:
+            info[TIFF_C2PA_TAG] = bytes(c2pa)
+            info.tagtype[TIFF_C2PA_TAG] = 7  # UNDEFINED
         opts = {"compression": compression, "tiffinfo": info}
         if icc:
             opts["icc_profile"] = icc
@@ -1230,7 +1280,7 @@ def tiff_clean(data: bytes) -> bytes:
     out = io.BytesIO()
     try:
         if len(frames) == 1:
-            first.save(out, "TIFF", **options(orientation, icc, dpi))
+            first.save(out, "TIFF", **options(orientation, icc, dpi, True))
         else:
             first.encoderinfo = {}
             rest = []
@@ -1238,7 +1288,8 @@ def tiff_clean(data: bytes) -> bytes:
                 img.encoderinfo = options(o, i, d)
                 rest.append(img)
             first.save(
-                out, "TIFF", save_all=True, append_images=rest, **options(orientation, icc, dpi)
+                out, "TIFF", save_all=True, append_images=rest,
+                **options(orientation, icc, dpi, True)
             )
     except Exception as exc:  # noqa: BLE001
         raise FormatError(f"TIFF could not be re-saved losslessly: {exc}") from exc
@@ -1427,15 +1478,23 @@ def pixels_equal(before: bytes, after: bytes, cancel=None) -> bool:
         return False
 
 
-def image_clean(data: bytes, cancel=None) -> bytes:
+def is_c2pa_field(f: Field) -> bool:
+    """Whether *f* is the C2PA manifest store of a picture as the readers
+    list it (APP11 JUMBF, PNG caBX, WebP C2PA, TIFF tag 52545)."""
+    return (f.group, f.name) in (("APP11", "JP"), ("PNG", "chunk caBX"), ("WebP", "chunk C2PA"),
+                                 ("TIFF", f"tag {TIFF_C2PA_TAG}"))
+
+
+def image_clean(data: bytes, cancel=None, keep_c2pa: bool = False) -> bytes:
     """Cleaned bytes, verified: the pixels decode identically and nothing
     removable is left. Raises FormatError otherwise - also, before anything
-    is decoded, for an image over :data:`MAX_DECODED_FRAME_BYTES`."""
+    is decoded, for an image over :data:`MAX_DECODED_FRAME_BYTES`.
+    *keep_c2pa* keeps a C2PA manifest store (Content Credentials)."""
     fmt = sniff_image(data)
     if fmt is None:
         raise FormatError("not a supported image (JPEG, PNG, WebP, GIF or TIFF)")
     _check_decode_budget(data)
-    cleaned = _IMAGE_CLEANERS[fmt](data)
+    cleaned = _IMAGE_CLEANERS[fmt](data, keep_c2pa=keep_c2pa)
     if _cancelled(cancel):
         raise FormatError("cancelled")
     if not pixels_equal(data, cleaned, cancel):
@@ -1443,6 +1502,8 @@ def image_clean(data: bytes, cancel=None) -> bytes:
             raise FormatError("cancelled")
         raise FormatError("the cleaned image would not look the same; left unchanged")
     left, error, _ = image_fields(cleaned, cancel=cancel)
+    if keep_c2pa:
+        left = [f for f in left if not is_c2pa_field(f)]
     if error or any(f.removable for f in left):
         raise FormatError(f"cleaning left metadata behind ({error or len(left)})")
     return cleaned
@@ -2007,19 +2068,39 @@ def ffmpeg_path() -> str | None:
     return shutil.which("ffmpeg")
 
 
+def _die_with_parent() -> None:  # pragma: no cover - runs in the forked child
+    import ctypes
+
+    try:
+        ctypes.CDLL(None, use_errno=True).prctl(1, 9, 0, 0, 0)  # PR_SET_PDEATHSIG, SIGKILL
+    except (OSError, AttributeError):
+        pass
+
+
 def run_bounded(
-    argv: list[str], *, timeout: float, max_output: int, cancel: threading.Event | None = None
+    argv: list[str],
+    *,
+    timeout: float,
+    max_output: int,
+    cancel: threading.Event | None = None,
+    die_with_parent: bool = False,
 ) -> tuple[int, bytes, bytes]:
     """Run *argv* (no shell) with a time limit, output bounds and a cancel
-    event. Raises FormatError when a bound is hit or it was cancelled."""
+    event. Raises FormatError when a bound is hit or it was cancelled.
+    *die_with_parent* (Linux; only from a single-threaded process such as a
+    worker child): the tool is killed when this process ends, also by a kill."""
     from core.subprocess_env import clean_child_env
 
+    extra = {}
+    if die_with_parent and sys.platform.startswith("linux"):
+        extra["preexec_fn"] = _die_with_parent
     proc = subprocess.Popen(  # noqa: S603 - argv list, no shell
         argv,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=clean_child_env(),
+        **extra,
     )
     out: dict[str, bytearray] = {"stdout": bytearray(), "stderr": bytearray()}
     overflow = threading.Event()
@@ -2176,9 +2257,10 @@ def av_fields(
     return list(fields), "", fields.truncated
 
 
-def av_clean(src: str, dst: str, kind: str, cancel: threading.Event | None = None) -> None:
+def av_clean(src: str, dst: str, kind: str, cancel: threading.Event | None = None, *,
+             timeout: float = REMUX_TIMEOUT, die_with_parent: bool = False) -> None:
     """Remux *src* into *dst* without metadata (dst must not exist; its
-    extension picks the container)."""
+    extension picks the container). *die_with_parent*: see :func:`run_bounded`."""
     ffmpeg = ffmpeg_path()
     if not ffmpeg:
         raise Unavailable("removing audio/video metadata needs ffmpeg, which is not installed")
@@ -2213,7 +2295,8 @@ def av_clean(src: str, dst: str, kind: str, cancel: threading.Event | None = Non
         "-n",
         _ff_input(dst),
     ]
-    code, _out, err = run_bounded(argv, timeout=REMUX_TIMEOUT, max_output=64 * 1024, cancel=cancel)
+    code, _out, err = run_bounded(argv, timeout=timeout, max_output=64 * 1024, cancel=cancel,
+                                  die_with_parent=die_with_parent)
     if code != 0:
         tail = err.decode("utf-8", "replace").strip().splitlines()[-1:] or ["failed"]
         raise FormatError("ffmpeg: " + bounded(tail[0]))

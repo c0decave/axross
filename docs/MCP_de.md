@@ -28,6 +28,8 @@ ist dieser Server mit denselben Flags, stdio als Vorgabe; das Image
 ([MCP.md §1.3](MCP.md#13-without-the-gui-axross-headless-mcp-and-the-docker-image)).
 Beide erscheinen mit jedem Release, und der Server steht in der offiziellen
 MCP-Registry als `io.github.c0decave/axross-headless-mcp`.
+Die Meldungen folgen der Sprache der Locale (de, en, es, pl), sonst Deutsch (etwa
+unter cron ohne `LANG`); Englisch bekommst du mit `--lang en` oder `AXROSS_LANG=en`.
 
 Sprachen: [English](MCP.md) · **Deutsch** · [Español](MCP_es.md)
 
@@ -383,7 +385,7 @@ Jedes Tool hat einen Wall-Clock-Deckel:
 | `render_preview`   | 30 s    | `render_preview`                                                                  |
 | `write`     | 30 s    | `write_file`, `create_directory`, `delete_path`, `move_path`, `copy_file`, `create_link`, `set_permissions`, `restore_from_trash` |
 | `stream`    | 300 s   | `compute_file_checksum`, `compute_tree_checksums`, `copy_tree`, `restore_file_version`      |
-| `long`      | 1800 s  | Ganzbaum-Jobs der Gruppen (§9): `scan_duplicates`, `trash_duplicates`, `build_index`, `create_archive`, `extract_archive`, `copy_path_to_backend`, `move_file_to_backend`, `strip_metadata` |
+| `long`      | 1800 s  | Ganzbaum-Jobs der Gruppen (§9): `scan_duplicates`, `trash_duplicates`, `build_index`, `create_archive`, `extract_archive`, `copy_path_to_backend`, `move_file_to_backend`, `strip_metadata`, `scan_watermarks` |
 | `script`    | 610 s   | `run_script`. Es stoppt sein Kind schon bei seinem eigenen `timeout` (Default 60 s, höchstens 600 s); die Klasse rechnet Kill-Grace und Output-Drain dazu, die Deadline sichert also nur ab |
 
 Die Klasse jedes Gruppen-Tools steht im Manifest (§9.7). Ein
@@ -809,7 +811,8 @@ stderr-Zeile mit den gültigen Gruppen.
 
 **Kompatibilität (0.15.184):** bis 0.15.183 hielt `all` jede Gruppe;
 seit die Gruppe `adb` (20 Tools) da ist, lässt `all` sie weg, damit ein
-Dateimanager-Client 54 statt 74 Tools bekommt. Willst du die
+Dateimanager-Client 54 statt 74 Tools bekommt (55 und 75 seit
+`scan_watermarks`). Willst du die
 Android-Tools, nenne sie: `--mcp-tools all,adb` oder `remote,adb`. Das Flag heißt `--mcp-tools`,
 nicht `--backend`: "Backend" ist in axross schon ein Protokoll-Backend,
 und Remote-Backends sind selbst eine der Gruppen.
@@ -860,6 +863,7 @@ speichern) gibt es mit `--mcp-write`.
 | `metadata` | `read_metadata` | read-only | `--mcp-tools metadata` | stream |
 | `metadata` | `export_metadata` | mutating | `--mcp-tools metadata` | stream |
 | `metadata` | `strip_metadata` | mutating | `--mcp-tools metadata` `--mcp-write` `--mcp-root DIR` | long |
+| `metadata` | `scan_watermarks` | read-only | `--mcp-tools metadata` | long |
 | `duplicates` | `scan_duplicates` | read-only | `--mcp-tools duplicates` | long |
 | `duplicates` | `list_duplicate_scans` | read-only | `--mcp-tools duplicates` | quick |
 | `duplicates` | `list_duplicate_groups` | read-only | `--mcp-tools duplicates` | quick |

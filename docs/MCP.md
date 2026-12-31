@@ -179,7 +179,10 @@ A client starts it like `axross --mcp-server` (Claude Code: `claude mcp
 add axross -- axross-headless-mcp --mcp-root ~/data --mcp-tools all`; Claude
 Desktop and others: `"command": "axross-headless-mcp", "args": [...]`). It reads
 axross's settings, saved profiles and indexes in `~/.config/axross` like
-axross does. `scripts/export_standalone.py mcp OUT` writes the package
+axross does. Messages follow the language of the locale (de, en, es, pl) and are
+German when it names none of these, as under cron or a client that sets no
+`LANG`: for English pass `--lang en` or set `AXROSS_LANG=en`.
+`scripts/export_standalone.py mcp OUT` writes the package
 from this tree: the modules the MCP path imports (and the backends the
 registry names in strings), nothing of `ui/`; a module that imports
 PyQt6 when it is imported stops the export.
@@ -470,7 +473,7 @@ Every tool has a wall-clock ceiling:
 | `render_preview` | 30 s    | `render_preview`                                                                  |
 | `write`   | 30 s    | `write_file`, `create_directory`, `delete_path`, `move_path`, `copy_file`, `create_link`, `set_permissions`, `restore_from_trash` |
 | `stream`  | 300 s   | `compute_file_checksum`, `compute_tree_checksums`, `copy_tree`, `restore_file_version`      |
-| `long`    | 1800 s  | whole-tree group jobs (§9): `scan_duplicates`, `trash_duplicates`, `build_index`, `create_archive`, `extract_archive`, `copy_path_to_backend`, `move_file_to_backend`, `strip_metadata` |
+| `long`    | 1800 s  | whole-tree group jobs (§9): `scan_duplicates`, `trash_duplicates`, `build_index`, `create_archive`, `extract_archive`, `copy_path_to_backend`, `move_file_to_backend`, `strip_metadata`, `scan_watermarks` |
 | `script`  | 610 s   | `run_script`. It stops its child at its own `timeout` (default 60 s, at most 600 s); the class adds the kill grace and the output drain, so the deadline only backs that up |
 
 The class of every group tool is in the manifest (§9.7). A
@@ -1023,7 +1026,8 @@ valid groups.
 
 **Compatibility (0.15.184):** up to 0.15.183 `all` held every group;
 since the `adb` group (20 tools) arrived, `all` leaves it out, so a
-file-manager client keeps 54 tools rather than 74. A command line that
+file-manager client keeps 54 tools rather than 74 (55 and 75 since
+`scan_watermarks`). A command line that
 wants the Android tools names them: `--mcp-tools all,adb` or
 `remote,adb`. The flag is called `--mcp-tools`, not `--backend`:
 "backend" already means a protocol backend in axross, and remote
@@ -1075,6 +1079,7 @@ with `--mcp-write`.
 | `metadata` | `read_metadata` | read-only | `--mcp-tools metadata` | stream |
 | `metadata` | `export_metadata` | mutating | `--mcp-tools metadata` | stream |
 | `metadata` | `strip_metadata` | mutating | `--mcp-tools metadata` `--mcp-write` `--mcp-root DIR` | long |
+| `metadata` | `scan_watermarks` | read-only | `--mcp-tools metadata` | long |
 | `duplicates` | `scan_duplicates` | read-only | `--mcp-tools duplicates` | long |
 | `duplicates` | `list_duplicate_scans` | read-only | `--mcp-tools duplicates` | quick |
 | `duplicates` | `list_duplicate_groups` | read-only | `--mcp-tools duplicates` | quick |

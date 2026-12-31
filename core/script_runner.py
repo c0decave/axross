@@ -92,6 +92,8 @@ _BOOTSTRAP = (
     "import json, sys\n"
     "_paths = json.loads(sys.argv[1])\n"
     "sys.path[:] = _paths + [p for p in sys.path if p not in _paths]\n"
+    "from core.import_guard import install\n"
+    "install()\n"
     "from core.script_runner import child_main\n"
     "raise SystemExit(child_main(sys.argv[2:]))\n"
 )
@@ -193,6 +195,8 @@ def build_example_command(name: str, call: str) -> ChildCommand:
     directory = scripting.script_dir()
     if getattr(sys, "frozen", False):
         bootstrap = (
+            "from core.import_guard import install\n"
+            "install()\n"
             "from core.script_runner import child_main\n"
             f"raise SystemExit(child_main(['--example', {safe!r}], call={call!r}))\n"
         )
@@ -217,6 +221,8 @@ def build_command(name: str, args: Sequence[str] = ()) -> ChildCommand:
     directory = scripting.script_dir()
     if getattr(sys, "frozen", False):
         bootstrap = (
+            "from core.import_guard import install\n"
+            "install()\n"
             "from core.script_runner import child_main\n"
             f"raise SystemExit(child_main({[safe, *script_args]!r}))\n"
         )

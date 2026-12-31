@@ -449,11 +449,14 @@ def test_happy_the_contrast_report_holds_the_mark_s_pairs():
 LONG_PAGE = "# Title\n\n" + "A paragraph of the page with a [link](http://x.y/).\n\n" * 120
 
 
-def test_sad_light_chosen_while_auto_shows_light_takes_its_selection_colours(tmp_path, themes):
+def test_sad_light_chosen_while_auto_shows_light_takes_its_selection_colours(tmp_path, themes, monkeypatch):
     """With "auto" showing Light (a light window), View > Theme > Light changed nothing - the page's theme was
     the same - and the page kept Qt's own selection colours (#308cc6 under white: 3.69:1) until another theme
     had been chosen in between. The theme's ground and selection are painted now; "auto" gives the window's
-    back."""
+    back. (In axross: in axross-markdown the page always paints its shown theme's ground.)"""
+    from ui import markdown_theme_ui as TU
+
+    monkeypatch.setattr(TU, "standalone", lambda: False)
     viewer = _viewer(tmp_path, LONG_PAGE, True)
     view = viewer.view
     if view.theme is not MT.THEMES["light"]:
@@ -471,10 +474,13 @@ def test_sad_light_chosen_while_auto_shows_light_takes_its_selection_colours(tmp
 
 
 @pytest.mark.parametrize("theme_id", ["dark", "retro", "high-contrast-dark", "sepia"])
-def test_sad_a_page_s_scroll_bar_is_in_its_theme(tmp_path, themes, theme_id):
+def test_sad_a_page_s_scroll_bar_is_in_its_theme(tmp_path, themes, theme_id, monkeypatch):
     """A dark page's scroll bar kept the window's colours: a white handle beside it (Dark, Retro, High
     Contrast Dark). Its groove is the page's ground now, its handle the theme's muted colour - no pixel of
     the bar lighter (in a dark theme) than that."""
+    from ui import markdown_theme_ui as TU
+
+    monkeypatch.setattr(TU, "standalone", lambda: False)
     viewer = _viewer(tmp_path, LONG_PAGE, True)
     themes(theme_id)
     assert _in_theme(viewer, theme_id)
@@ -502,10 +508,15 @@ def test_sad_axross_markdown_s_window_follows_the_page_s_theme(tmp_path, themes,
 
     monkeypatch.setattr(TU, "standalone", lambda: True)
     viewer = _viewer(tmp_path, LONG_PAGE, True)
-    assert viewer.styleSheet() == ""
+    from PyQt6.QtGui import QPalette
+    from PyQt6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    assert viewer.styleSheet() == ""  # (0.17.6: the application's, not the window's own style sheet)
     themes("dark")
     assert _in_theme(viewer, "dark")
-    assert until(lambda: viewer.styleSheet() != "", TB.READY_SECONDS)
+    assert until(lambda: app.palette().color(QPalette.ColorRole.Window).name() == MT.DARK_PAGE["page_bg"],
+                 TB.READY_SECONDS)
     pump(0.3)
     page = MT.DARK_PAGE
     def most(widget) -> str:  # (the colour most of *widget* is drawn in)
@@ -524,7 +535,7 @@ def test_sad_axross_markdown_s_window_follows_the_page_s_theme(tmp_path, themes,
     assert bar.pixelColor(3, viewer.reload_button.mapTo(viewer, viewer.reload_button.rect().center()).y()).name() \
         == page["page_bg"]
     themes("auto")
-    assert until(lambda: viewer.view._ground is None and viewer.styleSheet() == "", TB.READY_SECONDS)
+    assert until(lambda: viewer.view._ground is viewer.view.theme and viewer.styleSheet() == "", TB.READY_SECONDS)
     viewer.close()
 
 
@@ -557,7 +568,10 @@ def test_guard_the_window_s_theme_on_a_big_page_holds_no_turn(tmp_path, themes, 
     beat = HB.Heartbeat()
     themes("slate")
     assert _in_theme(viewer, "slate")
-    assert until(lambda: viewer.styleSheet() != "", TB.READY_SECONDS)
+    from PyQt6.QtWidgets import QApplication
+
+    assert until(lambda: MT.THEMES["slate"].page["page_bg"] in QApplication.instance().styleSheet(),
+                 TB.READY_SECONDS)
     pump(0.3)
     turn, gap = beat.stop()
     viewer.close()

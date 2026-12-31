@@ -111,10 +111,12 @@ def _sanitize_created(value: object) -> float:
     return value if math.isfinite(value) and value > 0 else 0.0
 
 
-#: What a bookmark opens: a folder in a pane, or a terminal on a host.
+#: What a bookmark opens: a folder in a pane, a terminal on a host, or one
+#: document (a file) in the viewer a double-click opens.
 KIND_FOLDER = "folder"
 KIND_TERMINAL = "terminal"
-KINDS: tuple[str, ...] = (KIND_FOLDER, KIND_TERMINAL)
+KIND_DOCUMENT = "document"
+KINDS: tuple[str, ...] = (KIND_FOLDER, KIND_TERMINAL, KIND_DOCUMENT)
 #: The profile name of a terminal bookmark for a local shell.
 LOCAL_SHELL = "local"
 
@@ -161,6 +163,11 @@ class Bookmark:
     profile instead of running the host's commands here. The four host
     fields are written to the file only for such a bookmark.
 
+    :data:`KIND_DOCUMENT` is one regular file (*path* on *backend_name*, a
+    profile's connection by *profile_name* as for a folder bookmark). It
+    holds no credential and no local copy's path, and opening it never runs
+    it: the viewers show it.
+
     A *kind* this version does not know (a newer version's) opens as a
     folder but is kept as it is, and ``extra`` holds the fields of the file
     this version does not know: both are written back verbatim, so an edit
@@ -198,6 +205,10 @@ class Bookmark:
     @property
     def is_terminal(self) -> bool:
         return self.kind == KIND_TERMINAL
+
+    @property
+    def is_document(self) -> bool:
+        return self.kind == KIND_DOCUMENT and not self.search
 
     @property
     def is_foreign_kind(self) -> bool:
@@ -510,16 +521,24 @@ def _normalise_kind(bookmark: Bookmark, keep_foreign: bool = False) -> None:
 #: folders (and Smart Folders), then **Shells** - the terminal bookmarks.
 SECTION_FOLDERS = "folders"
 SECTION_SHELLS = "shells"
+SECTION_DOCUMENTS = "documents"
+
+
+def bookmark_section(bookmark: Bookmark) -> str:
+    """The section a bookmark is shown in."""
+    if bookmark.is_terminal:
+        return SECTION_SHELLS
+    return SECTION_DOCUMENTS if bookmark.is_document else SECTION_FOLDERS
 
 
 def in_section(node, section: str) -> bool:
-    """Whether *node* is shown in *section*. A bookmark by its kind; a group
-    in Shells when it holds a terminal bookmark, among the folders when it
-    holds another bookmark or none at all (an empty group the user made).
-    The store keeps one tree: the sections are how it is shown, so a file
-    of any older version shows as it is, its shells under Shells."""
+    """Whether *node* is shown in *section*. A bookmark by its kind
+    (:func:`bookmark_section`); a group in every section it holds a bookmark
+    of, and among the folders when it holds none at all (an empty group the
+    user made). The store keeps one tree: the sections are how it is shown,
+    so a file of any older version shows as it is."""
     if isinstance(node, Bookmark):
-        return node.is_terminal == (section == SECTION_SHELLS)
+        return bookmark_section(node) == section
     marks: list = []
 
     def walk(group) -> None:
@@ -530,15 +549,29 @@ def in_section(node, section: str) -> bool:
                 marks.append(child)
 
     walk(node)
-    if section == SECTION_SHELLS:
-        return any(m.is_terminal for m in marks)
-    return not marks or any(not m.is_terminal for m in marks)
+    if not marks:
+        return section == SECTION_FOLDERS
+    return any(bookmark_section(m) == section for m in marks)
 
 
 def section_nodes(nodes: list, section: str) -> list:
     """The nodes of *nodes* shown in *section* (their children are
     filtered the same way as they are shown)."""
     return [n for n in nodes if in_section(n, section)]
+
+
+def is_vm_connection(backend, profile=None) -> bool:
+    """Whether *backend* (a pane's, with its *profile*) is a virtual machine axross opened
+    (core.vm). Its profile is temporary and never saved, and every VM behind a port forward
+    is ``user@127.0.0.1``: nothing may be kept that would find it again by name. Attributes
+    only - no backend call, no core.vm import."""
+    if type(backend).__module__ == "core.vm.backend":  # the guest channel: no profile at all
+        return True
+    for candidate in (profile, getattr(backend, "_axross_profile", None)):
+        alias = getattr(candidate, "_host_key_alias", "")
+        if isinstance(alias, str) and alias:
+            return True
+    return False
 
 
 def bookmark_profile_name(bookmark: Bookmark) -> str | None:
@@ -562,14 +595,15 @@ def bookmark_profile_name(bookmark: Bookmark) -> str | None:
 
 @dataclass(frozen=True)
 class ProfileMarks:
-    """The bookmarks of one connection profile: the folder bookmarks' and
-    the shell (terminal) bookmarks' paths, in tree order."""
+    """The bookmarks of one connection profile: the folder, shell (terminal)
+    and document bookmarks' paths, in tree order."""
 
     folders: tuple[str, ...] = ()
     shells: tuple[str, ...] = ()
+    documents: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
-        return bool(self.folders or self.shells)
+        return bool(self.folders or self.shells or self.documents)
 
 
 def bookmarks_by_profile(bookmarks) -> dict[str, ProfileMarks]:
@@ -579,17 +613,21 @@ def bookmarks_by_profile(bookmarks) -> dict[str, ProfileMarks]:
     bookmark without a folder opens in the home folder: ``~``."""
     folders: dict[str, list[str]] = {}
     shells: dict[str, list[str]] = {}
+    documents: dict[str, list[str]] = {}
     for bookmark in bookmarks:
         name = bookmark_profile_name(bookmark)
         if name is None:
             continue
         if bookmark.is_terminal:
             shells.setdefault(name, []).append(bookmark.path or "~")
+        elif bookmark.is_document:
+            documents.setdefault(name, []).append(bookmark.path)
         else:
             folders.setdefault(name, []).append(bookmark.path)
     return {
-        name: ProfileMarks(tuple(folders.get(name, ())), tuple(shells.get(name, ())))
-        for name in folders.keys() | shells.keys()
+        name: ProfileMarks(tuple(folders.get(name, ())), tuple(shells.get(name, ())),
+                           tuple(documents.get(name, ())))
+        for name in folders.keys() | shells.keys() | documents.keys()
     }
 
 
@@ -612,6 +650,14 @@ def _keep_raw(bookmark, name: str, value, lost: list) -> None:
     except (TypeError, ValueError, RecursionError):
         return
     bookmark.extra[name] = value
+
+
+def _one_spelling(bookmark: Bookmark) -> None:
+    """One spelling per local document, so "a//b" is not a second bookmark
+    of "a/b" (by the text alone: nothing is asked of the disk)."""
+    if bookmark.is_document and bookmark.backend_name == "Local" and bookmark.path \
+            and ".." not in bookmark.path.split(os.sep):
+        bookmark.path = os.path.normpath(bookmark.path)
 
 
 def _index_by_identity(nodes: list, node: object) -> int:
@@ -1192,23 +1238,48 @@ class BookmarkManager:
         (clamped; ``None`` appends). Returns ``False`` without changing
         anything when the same path on the same backend is already
         bookmarked anywhere in the tree (see :meth:`find`)."""
-        _normalise_kind(bookmark)
-        if self.find(bookmark.path, bookmark.backend_name, bookmark.kind) is not None:
-            log.debug(
-                "Skipping duplicate bookmark for %s on %s", bookmark.path, bookmark.backend_name
-            )
-            return False
-        bookmark.icon_name = _sanitize_icon_name(bookmark.icon_name)
-        bookmark.color = _sanitize_color(bookmark.color)
-        bookmark.created = _sanitize_created(bookmark.created) or time.time()
-        siblings = self._siblings(group)
-        if index is None:
-            siblings.append(bookmark)
-        else:
-            siblings.insert(max(0, min(index, len(siblings))), bookmark)
-        self.save()
-        log.info("Added bookmark: %s -> %s", bookmark.name, bookmark.path)
-        return True
+        added, _there = self.add_many([bookmark], group=group, index=index)
+        return bool(added)
+
+    def add_many(
+        self,
+        bookmarks,
+        group: BookmarkGroup | None = None,
+        index: int | None = None,
+    ) -> tuple[list[Bookmark], list[Bookmark]]:
+        """:meth:`add` each of *bookmarks* (in order, from *index* on) with
+        one save for all of them: a save per file held the window for more
+        than a minute with 1500 files. Returns ``(added, there)`` - *there*
+        holds, for each one left out, the bookmark it is the same as."""
+        known: dict[tuple[str, str, str], Bookmark] = {}
+        for existing in self.all():
+            known.setdefault((existing.path, existing.backend_name, existing.kind), existing)
+        added: list[Bookmark] = []
+        there: list[Bookmark] = []
+        for bookmark in bookmarks:
+            _normalise_kind(bookmark)
+            _one_spelling(bookmark)
+            key = (bookmark.path, bookmark.backend_name, bookmark.kind)
+            if key in known:
+                log.debug("Skipping duplicate bookmark for %s on %s", bookmark.path,
+                          bookmark.backend_name)
+                there.append(known[key])
+                continue
+            bookmark.icon_name = _sanitize_icon_name(bookmark.icon_name)
+            bookmark.color = _sanitize_color(bookmark.color)
+            bookmark.created = _sanitize_created(bookmark.created) or time.time()
+            known[key] = bookmark
+            added.append(bookmark)
+        if added:
+            siblings = self._siblings(group)
+            at = len(siblings) if index is None else max(0, min(index, len(siblings)))
+            siblings[at:at] = added
+            self.save()
+            if len(added) == 1:
+                log.info("Added bookmark: %s -> %s", added[0].name, added[0].path)
+            else:
+                log.info("Added %d bookmarks", len(added))
+        return added, there
 
     def remove(self, index: int) -> None:
         """Remove the bookmark at flat *index* (see :meth:`all`)."""
@@ -1249,6 +1320,7 @@ class BookmarkManager:
         new.color = _sanitize_color(new.color)
         # A newer version's kind stays through an edit that keeps it.
         _normalise_kind(new, keep_foreign=new.kind == old.kind)
+        _one_spelling(new)
         # An edit is not a new bookmark: it keeps its age.
         new.created = _sanitize_created(new.created) or old.created
         siblings = self._siblings(parent)

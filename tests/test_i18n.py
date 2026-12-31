@@ -28,25 +28,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.i18n import (  # noqa: E402
     DEFAULT_LANGUAGE,
+    FALLBACK_LANGUAGE,
     SUPPORTED,
     detect_language,
+    language_from_argv,
     language_from_locale,
-    language_from_timezone,
     normalise_language,
 )
+
+FOUR = {"de": "Deutsch", "en": "English", "es": "Español", "pl": "Polski"}
 
 # --------------------------------------------------------------------------
 # The supported set
 # --------------------------------------------------------------------------
 
 
-def test_happy_every_requested_language_is_supported():
-    assert set(SUPPORTED) >= {"de", "en", "pl", "fr", "es", "sv", "nb"}
+def test_happy_exactly_the_four_complete_languages_are_supported():
+    assert SUPPORTED == FOUR
+    assert list(SUPPORTED) == ["de", "en", "es", "pl"]
 
 
-def test_happy_english_is_the_fallback():
+def test_happy_german_is_the_fallback_english_the_source_language():
+    assert FALLBACK_LANGUAGE == "de"
     assert DEFAULT_LANGUAGE == "en"
-    assert DEFAULT_LANGUAGE in SUPPORTED
 
 
 # --------------------------------------------------------------------------
@@ -57,21 +61,18 @@ def test_happy_english_is_the_fallback():
 def test_happy_a_full_locale_reduces_to_its_language():
     assert normalise_language("de_DE.UTF-8") == "de"
     assert normalise_language("pl_PL") == "pl"
-    assert normalise_language("fr-CA") == "fr"
+    assert normalise_language("es-MX") == "es"
 
 
-def test_edge_norwegian_variants_all_land_on_one_catalogue():
-    """no, nb and nn are all Norwegian; shipping three catalogues for
-    one language would guarantee two of them rot."""
-    for value in ("no", "no_NO", "nb", "nb_NO.UTF-8", "nn_NO"):
-        assert normalise_language(value) == "nb", value
+def test_sad_the_empty_catalogue_languages_are_not_supported():
+    for value in ("fr", "fr-CA", "sv_SE", "nb_NO", "no", "nn_NO"):
+        assert normalise_language(value) is None, value
 
 
 def test_sad_an_unsupported_language_is_rejected_not_approximated():
-    """Falling back to a "close" language is worse than English: a
-    Czech user handed Polish sees words that look almost right."""
     assert normalise_language("cs_CZ.UTF-8") is None
     assert normalise_language("ja_JP") is None
+    assert normalise_language(7) is None
 
 
 def test_edge_the_posix_locales_are_not_a_language():
@@ -89,26 +90,25 @@ def test_edge_case_and_whitespace_do_not_matter():
 
 
 def test_happy_lc_all_wins_over_lang():
-    env = {"LC_ALL": "de_DE.UTF-8", "LANG": "fr_FR.UTF-8"}
+    env = {"LC_ALL": "de_DE.UTF-8", "LANG": "pl_PL.UTF-8"}
     assert language_from_locale(env) == "de"
 
 
 def test_happy_lc_messages_wins_over_lang():
-    env = {"LC_MESSAGES": "sv_SE.UTF-8", "LANG": "fr_FR.UTF-8"}
-    assert language_from_locale(env) == "sv"
+    env = {"LC_MESSAGES": "es_ES.UTF-8", "LANG": "pl_PL.UTF-8"}
+    assert language_from_locale(env) == "es"
 
 
 def test_happy_lang_is_used_when_it_is_all_there_is():
     assert language_from_locale({"LANG": "es_ES.UTF-8"}) == "es"
 
 
-def test_edge_an_unsupported_locale_falls_through_rather_than_matching():
-    """It must return None so the NEXT signal gets a turn, instead of
-    silently settling on English here."""
-    assert language_from_locale({"LANG": "ja_JP.UTF-8"}) is None
+def test_edge_an_unsupported_first_variable_decides_it_is_not_skipped():
+    assert language_from_locale({"LC_ALL": "fr_FR.UTF-8", "LANG": "en_US.UTF-8"}) is None
 
 
-def test_edge_a_c_locale_is_no_signal_at_all():
+def test_edge_a_c_locale_is_no_signal_so_the_next_variable_speaks():
+    assert language_from_locale({"LC_ALL": "C", "LANG": "pl_PL.UTF-8"}) == "pl"
     assert language_from_locale({"LC_ALL": "C", "LANG": "C.UTF-8"}) is None
 
 
@@ -117,105 +117,89 @@ def test_edge_empty_environment():
 
 
 # --------------------------------------------------------------------------
-# language_from_timezone
+# detect_language - the order: setting, --lang, AXROSS_LANG, locale, German
 # --------------------------------------------------------------------------
 
 
-def test_happy_an_unambiguous_zone_maps_to_its_language():
-    assert language_from_timezone("Europe/Berlin") == "de"
-    assert language_from_timezone("Europe/Warsaw") == "pl"
-    assert language_from_timezone("Europe/Stockholm") == "sv"
-    assert language_from_timezone("Europe/Oslo") == "nb"
-    assert language_from_timezone("Europe/Madrid") == "es"
-    assert language_from_timezone("Europe/Paris") == "fr"
-
-
-def test_sad_a_multilingual_zone_yields_nothing():
-    """Zurich is German, French or Italian; Brussels is Dutch or French.
-    Guessing one insults the other half of the country, and English is
-    the honest answer."""
-    for zone in ("Europe/Zurich", "Europe/Brussels", "Europe/Luxembourg"):
-        assert language_from_timezone(zone) is None, zone
-
-
-def test_edge_an_unknown_zone_yields_nothing():
-    assert language_from_timezone("Antarctica/Troll") is None
-    assert language_from_timezone("") is None
-
-
-def test_edge_a_zone_for_a_language_we_do_not_ship_yields_nothing():
-    assert language_from_timezone("Asia/Tokyo") is None
-
-
-# --------------------------------------------------------------------------
-# detect_language — the precedence, which is the whole point
-# --------------------------------------------------------------------------
-
-
-def test_happy_an_explicit_setting_beats_everything():
+def test_happy_lang_option_beats_everything():
     lang = detect_language(
-        configured="pl",
-        env={"LC_ALL": "de_DE.UTF-8"},
-        timezone="Europe/Stockholm",
+        requested="es", configured="pl", env={"LC_ALL": "en_US.UTF-8", "AXROSS_LANG": "en"},
         available=SUPPORTED,
     )
+    assert lang == "es"
+
+
+def test_happy_axross_lang_beats_setting_and_locale():
+    lang = detect_language(configured="de", env={"AXROSS_LANG": "pl_PL.UTF-8", "LANG": "en_US.UTF-8"},
+                           available=SUPPORTED)
     assert lang == "pl"
 
 
-def test_happy_the_locale_beats_the_timezone():
-    """The reporting machine exactly: Berlin, English locale."""
-    lang = detect_language(
-        configured=None,
-        env={"LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"},
-        timezone="Europe/Berlin",
-    )
-    assert lang == "en", "a deliberate locale must outrank geography"
+def test_happy_the_stored_setting_beats_the_locale():
+    assert detect_language(configured="es", env={"LANG": "pl_PL.UTF-8"}, available=SUPPORTED) == "es"
 
 
-def test_happy_the_timezone_is_used_when_the_locale_says_nothing():
-    lang = detect_language(
-        configured=None, env={"LANG": "C.UTF-8"}, timezone="Europe/Warsaw",
-        available=SUPPORTED,
-    )
-    assert lang == "pl"
+def test_happy_a_run_override_never_rewrites_the_setting(tmp_path):
+    import json
+
+    from core.i18n import stored_language, store_language
+
+    path = tmp_path / "session.json"
+    store_language("de", path)
+    before = path.read_text()
+    assert detect_language(configured=stored_language(path), requested="pl", env={}, available=SUPPORTED) == "pl"
+    assert path.read_text() == before and json.loads(before)["window"]["language"] == "de"
 
 
-def test_sad_everything_silent_gives_english():
-    assert detect_language(configured=None, env={}, timezone=None) == "en"
+def test_happy_the_locale_is_used_when_nothing_else_asks():
+    assert detect_language(env={"LANG": "en_US.UTF-8"}, available=SUPPORTED) == "en"
+    assert detect_language(env={"LANG": "es_AR.UTF-8"}, available=SUPPORTED) == "es"
+    assert detect_language(env={"LC_ALL": "pl_PL.UTF-8"}, available=SUPPORTED) == "pl"
+
+
+def test_sad_everything_silent_gives_german():
+    assert detect_language(configured=None, env={}, available=SUPPORTED) == "de"
+
+
+def test_sad_an_unsupported_locale_gives_german_not_english():
+    assert detect_language(env={"LANG": "fr_FR.UTF-8"}, available=SUPPORTED) == "de"
+    assert detect_language(env={"LANG": "C.UTF-8"}, available=SUPPORTED) == "de"
+
+
+def test_sad_a_timezone_is_no_signal_any_more():
+    import inspect
+
+    assert "timezone" not in inspect.signature(detect_language).parameters
 
 
 def test_sad_an_invalid_configured_value_does_not_win():
-    """A stale or hand-edited setting must not pin the UI to a
-    catalogue that does not exist."""
-    lang = detect_language(
-        configured="klingon", env={"LANG": "fr_FR.UTF-8"}, timezone=None,
-        available=SUPPORTED,
-    )
-    assert lang == "fr"
+    lang = detect_language(configured="klingon", env={"LANG": "pl_PL.UTF-8"}, available=SUPPORTED)
+    assert lang == "pl"
+    assert detect_language(configured="fr", env={}, available=SUPPORTED) == "de"
+
+
+def test_sad_a_language_without_a_usable_catalogue_is_skipped():
+    lang = detect_language(requested="pl", env={"LANG": "es_ES"}, available={"de", "en", "es"})
+    assert lang == "es"
 
 
 def test_edge_a_configured_locale_string_is_normalised_too():
-    assert detect_language(configured="de_AT.UTF-8", env={}, timezone=None) == "de"
+    assert detect_language(configured="de_AT.UTF-8", env={}, available=SUPPORTED) == "de"
 
 
-def test_edge_reading_the_real_timezone_does_not_raise(tmp_path):
-    """On a machine without /etc/localtime the detector must degrade,
-    not crash the application at startup."""
-    from core.i18n import timezone_from_localtime
+def test_edge_the_real_catalogues_offer_exactly_the_four_in_picker_order():
+    from core.i18n import available_languages
 
-    assert timezone_from_localtime(tmp_path / "nope") is None
+    assert available_languages() == FOUR
+    assert list(available_languages()) == ["de", "en", "es", "pl"]
 
 
-def test_edge_timezone_is_read_from_the_symlink_target(tmp_path):
-    zoneinfo = tmp_path / "usr/share/zoneinfo/Europe/Berlin"
-    zoneinfo.parent.mkdir(parents=True)
-    zoneinfo.write_bytes(b"TZif")
-    link = tmp_path / "localtime"
-    link.symlink_to(zoneinfo)
-
-    from core.i18n import timezone_from_localtime
-
-    assert timezone_from_localtime(link) == "Europe/Berlin"
+def test_happy_lang_is_read_from_the_raw_arguments():
+    assert language_from_argv(["--lang", "pl", "x"]) == "pl"
+    assert language_from_argv(["a", "--lang=es"]) == "es"
+    assert language_from_argv(["--", "--lang", "pl"]) is None
+    assert language_from_argv([]) is None
+    assert language_from_argv(["--lang"]) is None
 
 
 # --------------------------------------------------------------------------
@@ -458,12 +442,17 @@ def _bare(text: str) -> str:
 KEPT_STEMS = {"Profile": "Profil"}
 
 
-def kept_terms_missing(source: str, translation: str) -> list[str]:
-    """The KEEP_ENGLISH terms in *source* that *translation* lost."""
+#: What Spanish and Polish keep: product names and what has no word of its own.
+#: They translate "bookmark", "pane", "profile" and the rest into their own words.
+KEEP_ENGLISH_ES_PL = ("FUSE", "Shell")
+
+
+def kept_terms_missing(source: str, translation: str, terms=KEEP_ENGLISH) -> list[str]:
+    """The *terms* (KEEP_ENGLISH) in *source* that *translation* lost."""
     import re
 
     src, dst = _bare(source), _bare(translation)
-    return [term for term in KEEP_ENGLISH
+    return [term for term in terms
             if re.search(rf"\b{re.escape(term.casefold())}(?:s|es|'s)?\b", src)
             and KEPT_STEMS.get(term, term).casefold() not in dst]
 
@@ -532,8 +521,11 @@ def test_sad_no_shipped_catalogue_translates_an_it_term():
         pytest.skip("no catalogue directory in this checkout")
     lost = {}
     for path in sorted(base.glob("*.json")):
+        terms = KEEP_ENGLISH_ES_PL if path.stem in ("es", "pl") else KEEP_ENGLISH
         for source, translation in json.loads(path.read_text(encoding="utf-8")).items():
-            missing = kept_terms_missing(source, translation)
+            if isinstance(translation, dict):
+                translation = " ".join(translation.values())
+            missing = kept_terms_missing(source, translation, terms)
             if missing:
                 lost[f"{path.stem}: {source!r} -> {translation!r}"] = missing
     assert lost == {}, "\n".join(f"{k} lost {v}" for k, v in lost.items())

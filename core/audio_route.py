@@ -138,14 +138,22 @@ def eq_gains() -> list[float] | None:
     return list(saved.eq_gains)
 
 
-def update(path=None, **changes) -> AudioSettings:
-    """Change some settings: saved like the Audio page saves (OSError on a
-    disk error, ValueError for a bad value - then nothing is saved) and
-    published to everything that plays."""
+def save_changes(path=None, **changes) -> AudioSettings:
+    """Change some settings on disk without publishing them (OSError on a
+    disk error, ValueError for a bad value - then nothing is saved). Safe
+    for a worker thread; :func:`publish` the result in the GUI thread."""
     saved = AudioSettings.load(path)
     for name, value in changes.items():
         saved.set(name, value)
     saved.save(path)
+    return saved
+
+
+def update(path=None, **changes) -> AudioSettings:
+    """Change some settings: saved like the Audio page saves (OSError on a
+    disk error, ValueError for a bad value - then nothing is saved) and
+    published to everything that plays."""
+    saved = save_changes(path, **changes)
     publish(saved)
     return saved
 

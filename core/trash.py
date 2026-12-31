@@ -591,13 +591,14 @@ def trash(backend, path: str, root: str | None = None, *, journal: bool = True) 
     # scrolled out must still name the connection it belongs to.
     label = getattr(backend, "name", "") or type(backend).__name__
     try:
-        from core.operation_journal import start_operation
+        from core.operation_journal import connection_details, start_operation
 
         if journal:
             op_id = start_operation(
                 "trash",
                 source=path,
                 backend=label,
+                details=connection_details(backend),
             )
     except Exception as exc:  # noqa: BLE001
         log.debug("trash: journal start failed: %s", exc)
@@ -700,7 +701,7 @@ def trash(backend, path: str, root: str | None = None, *, journal: bool = True) 
         dest=dst,
         # A trash of its own (the agent's dedupe, a script's root=): undo
         # has to look there, not in the backend's default trash.
-        details={"trash_id": trash_id,
+        details={**connection_details(backend), "trash_id": trash_id,
                  **({"trash_root": trash_root} if root is not None else {})},
     )
     return trash_id

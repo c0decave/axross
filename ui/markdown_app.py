@@ -15,8 +15,8 @@ forms or event handlers), nothing from the network (ui.markdown_view).
 ``--help`` says all of it; ``--term``, ``--html``, ``--help`` and
 ``--version`` never start Qt (nor import it).
 
-View > Theme chooses the page's theme (ui.markdown_theme_ui, twelve of them),
-View > Window Theme the window's (axross's themes). Help > Check for Updates…
+View > Theme chooses the one theme of the page and the window around it
+(ui.markdown_theme_ui, ui.markdown_chrome: Automatic, or one of twelve). Help > Check for Updates…
 and Help > Updates: the one-file programs update themselves from the signed
 releases (core.markdown_update, ui.markdown_update_ui); ``--check-update``,
 ``--update`` and ``--update-mode`` do it without a window, ``--self-test`` is
@@ -35,6 +35,8 @@ from __future__ import annotations
 
 import os
 import sys
+
+from core.i18n import tr
 
 from core.markdown_cli import folder_page as _folder_page  # (a folder given: its README, as a link opens it)
 from ui.standalone_app import run, smoke_ms_from_env
@@ -97,9 +99,11 @@ class MarkdownApp:
         from PyQt6.QtWidgets import QFileDialog
 
         from core.i18n import tr
+        from ui.markdown_theme_ui import file_dialog_options
 
         start = os.path.dirname(viewer.path) if viewer.path else os.path.expanduser("~")
-        paths, _chosen = QFileDialog.getOpenFileNames(viewer, tr("Open Markdown files"), start, FILTER)
+        paths, _chosen = QFileDialog.getOpenFileNames(viewer, tr("Open Markdown files"), start, FILTER, "",
+                                                  file_dialog_options())
         if not paths:
             return []
         opened = self.open_paths(paths)
@@ -108,26 +112,8 @@ class MarkdownApp:
         return opened
 
     def view_menu(self, menu) -> None:
-        """View > Window Theme (after the page's Theme, which the viewer adds): axross's themes ("Modern
-        (follow system)" the first), the choice kept in the program's own settings
-        (ui.standalone_app.settings_file)."""
-        from PyQt6.QtGui import QActionGroup
-        from PyQt6.QtWidgets import QApplication
-
-        from core.i18n import tr
-        from ui.standalone_app import fill_theme_menu
-
-        themes = menu.addMenu(tr("Window Theme"))
-        themes.setObjectName("window_theme")
-
-        def refill() -> None:  # (the one in use checked - another window may have chosen one)
-            for group in themes.findChildren(QActionGroup):
-                group.deleteLater()
-            themes.clear()
-            fill_theme_menu(themes, QApplication.instance(), NAME)
-
-        themes.aboutToShow.connect(refill)
-        refill()
+        """View > Language (after the page's Theme, which the viewer adds: the one theme of the page and the
+        window - there is no separate window theme)."""
         self.language_menu(menu)
 
     def language_menu(self, menu) -> None:
@@ -299,7 +285,8 @@ def _said(status: int) -> int:
         from core.markdown_cli import _quiet_stdout
 
         _quiet_stdout()
-        print(f"{NAME}: cannot write the output: {exc.strerror or exc}", file=sys.stderr)
+        print(f"{NAME}: " + tr("cannot write the output: {error}").format(error=exc.strerror or exc),
+              file=sys.stderr)
         return 1
     return status
 
@@ -314,10 +301,10 @@ def export_html_main(args: list[str]) -> int:
     if args[:1] == ["--"]:  # ("--html -- -x.md": a file whose name begins with a dash)
         args = args[1:]
     if len(args) != 1:
-        print("axross-markdown: --html takes one file (- for standard input)", file=sys.stderr)
+        print("axross-markdown: " + tr("--html takes one file (- for standard input)"), file=sys.stderr)
         return 2
     if not MD.available():
-        print("axross-markdown needs markdown-it-py and mdit-py-plugins", file=sys.stderr)
+        print(tr("axross-markdown needs markdown-it-py and mdit-py-plugins"), file=sys.stderr)
         return 2
     from core.markdown_cli import _read
 
@@ -498,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
             PROG[0] = "axross-mdcat"
     if options.html is not None:
         if options.files:
-            print(f"{NAME}: --html takes one file (- for standard input)", file=sys.stderr)
+            print(f"{NAME}: " + tr("--html takes one file (- for standard input)"), file=sys.stderr)
             return 2
         return export_html_main([options.html])
     # From a terminal: to the background, as axross's window (only for the command line itself - main(argv)

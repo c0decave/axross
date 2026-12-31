@@ -552,7 +552,7 @@ def test_happy_view_theme_lists_every_theme_and_automatic_first(qt, tmp_path):
     from ui import markdown_theme_ui as TU
 
     assert actions[0].text() == TU.auto_label() and actions[0].isChecked()
-    assert TU.auto_label() == ("Automatic (as the window)" if TU.standalone() else "Automatic (as axross)")
+    assert TU.auto_label() == ("Automatic (as the desktop)" if TU.standalone() else "Automatic (as axross)")
     assert [action.text() for action in actions[1:]] == [theme.label for theme in MT.THEMES.values()]
 
 
@@ -576,7 +576,8 @@ def test_happy_a_theme_chosen_paints_every_open_page_and_is_kept(qt, tmp_path, f
     assert TU.stored_theme() == "sepia"
     TU.hub().choose("auto")
     assert _switched(first.view, "light") and first.view.theme is MT.THEMES["light"]
-    assert first.view._ground is None  # (the window's palette again)
+    # (the window's palette again; in axross-markdown the page keeps painting the shown theme's ground)
+    assert first.view._ground is (first.view.theme if TU.standalone() else None)
 
 
 def test_happy_the_choice_is_kept_in_axross_or_in_axross_markdown(qt, monkeypatch, tmp_path):
@@ -773,21 +774,22 @@ def test_sad_2_is_no_later_test_s_default(qt_plain, tmp_path):
 
     assert TU.hub().theme_id() == "auto" and TU.stored_theme() == "auto"
     viewer = _viewer(tmp_path, "# A\n\ntext\n")
-    assert viewer.view.theme is MT.THEMES["light"] and viewer.view._ground is None
+    assert viewer.view.theme is MT.THEMES["light"] \
+        and viewer.view._ground is (viewer.view.theme if TU.standalone() else None)
 
 
-def test_happy_the_program_s_view_menu_has_the_page_theme_then_the_window_theme(qt):
+def test_happy_the_program_s_view_menu_has_one_theme_menu_then_the_language(qt):
     from ui.markdown_app import MarkdownApp
 
     viewer = MarkdownApp().open_paths([""])[0]
     menus = [action.menu() for action in viewer.view_button.menu().actions() if action.menu() is not None]
-    assert [menu.objectName() for menu in menus] == ["markdown_page_theme", "window_theme", "language"]
-    assert menus[0].actions()[0].text() in ("Automatic (as the window)", "Automatic (as axross)")
+    assert [menu.objectName() for menu in menus] == ["markdown_page_theme", "language"]
+    assert menus[0].actions()[0].text() in ("Automatic (as the desktop)", "Automatic (as axross)")
 
 
 def test_happy_every_string_of_the_themes_and_updates_is_in_german():
     names = [theme.label for theme in MT.THEMES.values()] + [
-        "Theme", "Window Theme", "Automatic (as axross)", "Automatic (as the window)", "The theme of the page",
+        "Theme", "Automatic (as axross)", "Automatic (as the desktop)", "The theme of the page",
         "The theme of the page and of the window", "&Help", "Updates of axross-markdown, and About", "Check for Updates…",
         "Updates", "Off", "Tell me about new versions", "Install new versions automatically", "Install",
         "axross-markdown updates", "axross-markdown {new} is available (this is {current}).",

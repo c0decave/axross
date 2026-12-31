@@ -178,6 +178,15 @@ def _entry_name(profile_name: str, suffix: str = "") -> str:
     return profile_name if not suffix else f"{profile_name}:{suffix}"
 
 
+#: Entries named like this are never read or written through this module: the
+#: Fetch App account stores keep theirs elsewhere (core.fetch_app.account).
+RESERVED_PREFIX = "fetch-app-"
+
+
+def _reserved(profile_name: str) -> bool:
+    return profile_name.lower().startswith(RESERVED_PREFIX)
+
+
 # Every keyring entry lives in one flat namespace under SERVICE_NAME. A
 # connection profile's own entry is its bare name, so a name must never
 # equal an entry some other secret is stored under.
@@ -187,6 +196,8 @@ _SECRET_INFIX = "secret"
 DEFAULT_PROXY_OWNER = "__default_proxy__"
 #: Prefix of every LLM profile API-key entry (core.llm_profiles).
 LLM_API_KEY_PREFIX = "llm-profile:"
+#: Prefix of every guest-login entry of the VM access feature (core.vm.settings).
+VM_GUEST_PREFIX = "vm-guest:"
 
 
 def profile_name_problem(profile_name: str) -> str | None:
@@ -196,6 +207,8 @@ def profile_name_problem(profile_name: str) -> str | None:
     the proxy password or a sensitive field of another profile, the
     default proxy's password, or an LLM API key.
     """
+    if _reserved(profile_name):
+        return f"starts with {RESERVED_PREFIX!r}, which is reserved for the Fetch App account stores"
     if profile_name.endswith(f":{_PROXY_SUFFIX}"):
         return f"ends with ':{_PROXY_SUFFIX}', which names another profile's proxy password"
     if f":{_SECRET_INFIX}:" in profile_name:
@@ -204,6 +217,8 @@ def profile_name_problem(profile_name: str) -> str | None:
         return "is reserved for the default proxy password"
     if profile_name.startswith(LLM_API_KEY_PREFIX):
         return f"starts with {LLM_API_KEY_PREFIX!r}, which names LLM API keys"
+    if profile_name.startswith(VM_GUEST_PREFIX):
+        return f"starts with {VM_GUEST_PREFIX!r}, which names the guest logins of virtual machines"
     return None
 
 
@@ -218,6 +233,8 @@ def secret_entry(profile_name: str, secret_name: str) -> str:
 
 
 def store_password(profile_name: str, password: str) -> bool:
+    if _reserved(profile_name):
+        return False
     _ensure_non_interactive_keyring()
     if not _keyring_usable:
         recheck_keyring()
@@ -242,6 +259,8 @@ def store_password(profile_name: str, password: str) -> bool:
 
 
 def get_password(profile_name: str) -> str | None:
+    if _reserved(profile_name):
+        return None
     _ensure_non_interactive_keyring()
     if not _keyring_usable:
         return None
@@ -261,6 +280,8 @@ def read_entry_strict(entry: str) -> str | None:
     roll-back took an unreadable entry for an absent one and deleted it
     (release review 0.15.186, N5-L3). None too when no keyring is usable
     (nothing could be written then either)."""
+    if _reserved(entry):
+        return None
     _ensure_non_interactive_keyring()
     if not _keyring_usable:
         return None
@@ -270,6 +291,8 @@ def read_entry_strict(entry: str) -> str | None:
 
 
 def delete_password(profile_name: str) -> bool:
+    if _reserved(profile_name):
+        return False
     _ensure_non_interactive_keyring()
     if not _keyring_usable:
         return False

@@ -73,6 +73,16 @@ The five skipped tests are the SSH tests in `tests/test_new_features.py`
 that need the Docker lab. A missing optional dependency (`dulwich`,
 `defusedxml`) skips the tests that need it.
 
+### VM access tests
+
+`tests/test_vm_*.py` need no hypervisor: `tests/vm_fakes/` writes stand-ins for `VBoxManage`, `vmrun`,
+`virsh` and `powershell.exe` that replay recorded outputs (VirtualBox 7.0 / 7.1, Workstation 17 /
+Fusion 13, libvirt 9 - 11, hostile names, errors, hangs, a missing tool). The fake "guest" is the test
+computer: what a guest channel sends into the guest runs there with `sh`, in a temporary folder. Every call
+(argument list, environment, the password file's mode and content) is recorded, so the tests assert that
+a guest password is never in argv, the environment or a log. The undo journal is tested with a child that
+is killed in the middle of a change. They use a temporary home and a fake keyring, never the real ones.
+
 ## Docker lab
 
 The lab spins up real protocol servers (vsftpd, Samba, MinIO,

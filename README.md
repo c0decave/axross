@@ -91,7 +91,7 @@ Every other document: [the full table](docs/README-extended.md#documentation). W
 
 ## Security
 
-Every dependency of a release passes axross's own [supply-chain gate](docs/SUPPLY_CHAIN_GATE.md) before anything is built (OSV, malicious-package feed, YARA, capa, provenance, a 14-day minimum age). Threat model: [docs/OPSEC.md](docs/OPSEC.md). Reporting a vulnerability: [SECURITY.md](SECURITY.md).
+Every dependency of a release passes axross's own [supply-chain gate](docs/SUPPLY_CHAIN_GATE.md) before anything is built (OSV, malicious-package feed, YARA, capa, provenance, a 14-day minimum age). axross asks before it connects by itself, and logs it (**Help → Background Connections…**). Threat model: [docs/OPSEC.md](docs/OPSEC.md). Reporting a vulnerability: [SECURITY.md](SECURITY.md).
 
 ## License
 

@@ -130,6 +130,8 @@ ALLOWED_PATTERNS: tuple[tuple[str, str], ...] = (
 
 #: Single strings that are names or data, not words, with why.
 ALLOWED: dict[str, str] = {
+    "local": "the identifier of this computer (core.vm.hostexec.LOCAL); shown through core.vm.service.host_name",
+    "SSH": "a protocol name: the label of an unnamed SSH session (core.vm.service)",
     "axross": "the product name",
     "axross-markdown": "the program's name (axross's Markdown viewer on its own: Help > About axross-markdown…)",
     "{} — axross": "a window's subject and the product name",

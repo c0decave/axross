@@ -539,7 +539,8 @@ def test_sad_more_secret_names_and_their_backups(name):
 
 
 def test_sad_lenient_base64_and_a_short_names_b64_are_refused():
-    with pytest.raises(ValueError, match="canonical"):
+    # (a newer Python's decoder refuses the extra padding itself, with its own words)
+    with pytest.raises(ValueError, match="canonical|[Ee]xcess padding"):
         M._decode_path_args({"path_b64": "YWJj="})
     with pytest.raises(ValueError, match="entries"):
         M._decode_path_args({"names": ["a", "b"], "names_b64": ["YQ=="]})

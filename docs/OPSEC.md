@@ -158,18 +158,40 @@ and `COLORTERM=truecolor` as an `env` request - as `ssh` does where its
 `SendEnv` lists `COLORTERM`; the server logs it where it logs env requests.
 Nothing typed is stored by axross itself.
 
-## The update check at start
+## Connections axross starts by itself
 
-The one-file binaries ask `api.github.com` for the latest axross release
-once per start (*Settings → Updates*, on by default), with the
-User-Agent `axross/<version> (update check)`. GitHub - and anyone who
-sees the DNS lookup or the TLS SNI - learns that an axross of that
-version starts at this address. Switch it off on a sensitive box:
-uncheck *Check for updates at start*, set `AXROSS_NO_UPDATE_CHECK=1`, or
-run in the paranoid security mode (`AXROSS_SECURITY_MODE=paranoid`),
-which never makes this request on its own. The request goes through the
-default proxy when one is set. A Python install checks too, but never
-replaces itself.
+axross asks before it connects somewhere you did not send it. The question is a
+card in the window - **Always**, **Yes** (this once), **No** - and closing it is
+No. Nothing goes out before the answer. Without a window (command line, MCP
+server, headless, scripts) only a purpose set to *Always allow* connects.
+
+| Purpose | Host | What is sent |
+|---|---|---|
+| New version of axross, at start (once per start) | `api.github.com`; with *Download updates automatically* also the release download hosts | a request for the latest release, User-Agent `axross/<version> (update check)`; GitHub sees your address and the time |
+| New version of the phone companion app, when a phone connects in Messages (at most once a day) | `api.github.com`, release download hosts | a request for the releases; a newer app is downloaded. Nothing about the phone |
+| Packs re-issued, when a one-file binary's *Features* window opens | `api.github.com`, release download hosts | a request for this version's release |
+| New version of axross-markdown, once a day | `api.github.com`, release download hosts | a request for the latest release |
+
+**Help > Background Connections…** holds each purpose's setting (*Ask every
+time* / *Always allow* / *Never*) and the log. A check you switched off earlier
+is *Never*. `AXROSS_NO_UPDATE_CHECK=1`, a distribution package and the paranoid
+security mode (`AXROSS_SECURITY_MODE=paranoid`) forbid these checks whatever
+the setting says. A click (*Check for Updates…*, *Check Now*) is never asked
+about. The requests go through the default proxy when one is set.
+
+**Not asked, but logged** - what you set up or opened and runs unattended: the
+reconnect of a dropped session, a chat with *Connect when axross starts*, a
+scheduled job (without its name), a mail dock's timer, and the Agent dock's
+reachability check of an LLM on another computer (only one you consented to).
+
+**Not listed:** keep-alives of sessions you opened; `adb` on `127.0.0.1`;
+installed extensions, which are your own code and can connect as they like; a
+PAC script your proxy settings name, fetched before a request that needs it.
+
+The log (`~/.config/axross/background-net.log`, axross-markdown:
+`~/.local/state/axross-markdown/background-net.log`) holds time, purpose, host,
+port, result and bytes - no address path, no file name, no token. It is `0600`,
+keeps the last 1000 entries at most and has a *Clear Log* button.
 
 ## Credential testing
 

@@ -562,6 +562,8 @@ class IrcClient(C.ChatClient):
 
     async def _lost(self, reason: str) -> None:
         await self._close()
+        if self._want_online:
+            C.note_reconnect(self.host, self.port)
         self._mark_channels_left()
         if not self._want_online:
             return

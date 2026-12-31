@@ -55,7 +55,8 @@ TELNET = "telnet"
 RLOGIN = "rlogin"
 ADB = "adb"
 WINRM = "winrm"
-REMOTE_KINDS: tuple[str, ...] = (TELNET, RLOGIN, ADB, WINRM)
+VM = "vm"
+REMOTE_KINDS: tuple[str, ...] = (TELNET, RLOGIN, ADB, WINRM, VM)
 
 
 class TerminalLaunchError(OSError):
@@ -699,6 +700,7 @@ __all__ = [
     "OPEN_IN_PANEL",
     "OPEN_IN_SETTING",
     "REMOTE_KINDS",
+    "VM",
     "RLOGIN",
     "SSH",
     "SSH_SHELL_PROTOCOLS",

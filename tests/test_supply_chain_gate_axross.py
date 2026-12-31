@@ -68,3 +68,12 @@ def test_happy_build_dist_compiles_the_bootloader_from_the_reviewed_sdist():
     assert "PYINSTALLER_COMPILE_BOOTLOADER=1" in script and "ziglang cc" in script
     assert script.index("        build_bootloader\n") < script.index("bash scripts/build_bundle.sh")
     assert "pyinstaller" in G.built_from_source()
+
+
+def test_sad_an_accepted_advisory_is_one_the_maintainer_decided_and_its_code_stays_unused():
+    """build/accepted-advisories.txt: a new line is a decision, so it is made here too. Pillow's is
+    accepted because nothing of ours reaches ImageMath."""
+    assert set(G.accepted_advisories()) == {("pillow", "13.0.0", "GHSA-rr9w-vmjp-9cg9")}
+    for folder in ("core", "ui", "models", "resources"):
+        for path in (ROOT / folder).rglob("*.py"):
+            assert "ImageMath" not in path.read_text(encoding="utf-8", errors="replace"), path

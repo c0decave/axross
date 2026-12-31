@@ -498,6 +498,8 @@ class XmppClient(C.ChatClient):
         self._reconnect_handle = None
         if self._want_online and self.xmpp is not None:
             self._note(self.server_key, "Reconnecting…")
+            C.note_reconnect(str(self.account.settings.get("server") or "")
+                             or str(self.account.settings.get("jid", "")).rsplit("@", 1)[-1].split("/")[0])
             self.xmpp.connect(*self._connect_address())
 
     async def _on_session_start(self, _event) -> None:

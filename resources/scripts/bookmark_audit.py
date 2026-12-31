@@ -7,7 +7,8 @@ rename.
 
 Local bookmarks (``backend_name == 'Local'``) are checked against
 :func:`os.path.exists`; remote bookmarks open the saved profile and
-call ``backend.exists(path)``.
+call ``backend.exists(path)``. A document bookmark must also be a file,
+not a folder.
 
 Usage::
 
@@ -32,7 +33,8 @@ def audit_bookmarks() -> dict[str, list]:
     skipped: list[dict] = []
     for bm in mgr._bookmarks:  # noqa: SLF001 — read-only walk
         if bm.backend_name == "Local":
-            if os.path.exists(bm.path):
+            found = os.path.isfile(bm.path) if bm.is_document else os.path.exists(bm.path)
+            if found:
                 ok.append(bm.name)
             else:
                 broken.append({"name": bm.name, "path": bm.path, "reason": "local path missing"})
@@ -47,7 +49,7 @@ def audit_bookmarks() -> dict[str, list]:
             skipped.append({"name": bm.name, "reason": f"connect: {exc}"})
             continue
         try:
-            if sess.exists(bm.path):
+            if sess.exists(bm.path) and not (bm.is_document and sess.is_dir(bm.path)):
                 ok.append(bm.name)
             else:
                 broken.append({"name": bm.name, "path": bm.path, "reason": "remote path missing"})

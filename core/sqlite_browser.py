@@ -3366,7 +3366,8 @@ class Session:
 
         def work() -> int:
             self._replay_ok = False       # the file's content is not kept for a replay
-            streamed = info.key_is_rowid and isinstance(key[0], int) and size > 0
+            streamed = (info.key_is_rowid and isinstance(key[0], int) and size > 0
+                        and self._blobs_open(info.name, column, key[0]))
             if streamed:
                 cursor = self._run(sql, [size, *params])
                 changed = cursor.rowcount
@@ -3390,6 +3391,8 @@ class Session:
                     return 1
                 except (sqlite3.Error, MemoryError) as exc:
                     raise self._error(exc) from exc
+            if cancelled is not None and cancelled():
+                raise Cancelled(tr("Stopped."))
             with open(path, "rb") as fh:
                 data = fh.read(size + 1)
             cursor = self._run(f"UPDATE {table} SET {qcol} = ? WHERE {where}", [data, *params])
@@ -3405,6 +3408,15 @@ class Session:
             tr("{table}: {column} = the file {file}").format(
                 table=shown(info.name), column=shown(column), file=shown(os.path.basename(path))),
             work, sql=sql, params=f"{size} B")
+
+    def _blobs_open(self, table: str, column: str, rowid: int) -> bool:
+        """Whether this SQLite opens a BLOB of *table* at all: a newer one opens none of a
+        table with generated columns, and a file is then bound whole."""
+        try:
+            self.conn.blobopen(table, column, rowid, readonly=True).close()
+        except sqlite3.Error as exc:  # (also: the cell holds no BLOB now - that says nothing)
+            return "generated columns" not in str(exc)
+        return True
 
     # -- structure ----------------------------------------------------------
 

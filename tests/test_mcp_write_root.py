@@ -66,6 +66,11 @@ def _main_in_process(*argv: str, env: dict | None = None):
     clean_env.update(env or {})
     stderr = io.StringIO()
     with contextlib.ExitStack() as stack:
+        # main() fences the MCP process (core.import_guard); a process runs main() once, a test
+        # that runs it again must not meet the fence of the run before.
+        from core import import_guard
+
+        stack.callback(import_guard.uninstall)
         stack.enter_context(mock.patch.object(sys, "argv", ["main.py", *argv]))
         stack.enter_context(mock.patch.dict(os.environ, clean_env, clear=True))
         stack.enter_context(mock.patch.object(axross_main, "setup_logging"))

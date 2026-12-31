@@ -7,7 +7,8 @@ builds the entries; :func:`group_tools_menu` puts them in order:
 
 1. the tools with a window of their own (Duplicate Finder, Compare Panes,
    Disk Usage, Scheduled Jobs - they were in View);
-2. Text Editor, Analyse with sift, Diagnostics, Recovery Scan;
+2. Text Editor, Analyse with sift, Watermark Spy, Fetch App, Diagnostics,
+   Recovery Scan;
 3. Android Device… and the submenus Agent ▸, Mail ▸, Audio ▸, Devices ▸;
 4. the entries that open a page of Settings (Network & Proxy, LLM
    Profiles, Metadata Settings).
@@ -37,8 +38,8 @@ SUBMENUS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
 )
 
 #: The first sections, in order: labels as built.
-TOOLS = ("Text &Editor", "Analyse with &sift", "Run Active Pane &Diagnostics…",
-         "&Recovery Scan…")
+TOOLS = ("Text &Editor", "Analyse with &sift", "&Watermark Spy…", "Fetch A&pp…",
+         "Run Active Pane &Diagnostics…", "&Recovery Scan…")
 SETTINGS = ("&Network && Proxy…", "&LLM Profiles…", "&Metadata Settings…")
 #: Kept at the top level of the devices section (its own entry, before Devices ▸).
 DEVICE_TOP = ("axAndroidDevicesAction", "axMessagesAction")

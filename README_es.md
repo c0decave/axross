@@ -89,7 +89,7 @@ Todos los demás documentos: [la tabla completa](docs/README-extended_es.md#docu
 
 ## Seguridad
 
-Cada dependencia de un release pasa la [supply-chain gate](docs/SUPPLY_CHAIN_GATE.md) propia de axross antes de construir nada (OSV, feed de paquetes maliciosos, YARA, capa, procedencia, una antigüedad mínima de 14 días). Modelo de amenazas: [docs/OPSEC.md](docs/OPSEC.md). Informar de una vulnerabilidad: [SECURITY.md](SECURITY.md).
+Cada dependencia de un release pasa la [supply-chain gate](docs/SUPPLY_CHAIN_GATE.md) propia de axross antes de construir nada (OSV, feed de paquetes maliciosos, YARA, capa, procedencia, una antigüedad mínima de 14 días). Antes de conectarse por su cuenta, axross pregunta y lo anota (**Ayuda → Conexiones en segundo plano…**). Modelo de amenazas: [docs/OPSEC.md](docs/OPSEC.md). Informar de una vulnerabilidad: [SECURITY.md](SECURITY.md).
 
 ## Licencia
 

@@ -22,6 +22,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QKeySequence, QTextCursor, QTextOption
 from PyQt6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -30,6 +31,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -120,6 +122,18 @@ REPLACE_SECONDS = 20.0
 FIND_FROM_SELECTION_CHARS = 1000
 #: Presses of Find Next, Replace ... kept while a search runs (they follow it).
 QUEUED_SEARCHES = 50
+
+
+def _dialog_options():
+    """The file dialogs' extra options: in axross-markdown Qt's own dialog (in the theme, not the desktop's
+    native one); none in axross (or a tool exported without the Markdown theme)."""
+    from PyQt6.QtWidgets import QFileDialog
+
+    try:
+        from ui.markdown_theme_ui import file_dialog_options
+    except ImportError:
+        return QFileDialog.Option(0)
+    return file_dialog_options()
 
 
 class _Offsets:
@@ -1003,6 +1017,12 @@ class FindBar(QWidget):
         self._window._read_then(tab, lambda raw: raw, read, failed, "\n", False)  # noqa: SLF001 - the window reads its tabs
 
 
+#: Entries another part of the program adds to each new editor window
+#: (called with the window at the end of its construction): an export that
+#: does not ship that part registers nothing.
+window_hooks: list = []
+
+
 def program_name() -> str:
     """The program the editor is a window of: axross - or a program of its
     own made of axross's tools (axross-markdown: its editor was "Editor —
@@ -1044,6 +1064,10 @@ class EditorWindow(QMainWindow):
         self.tabs.setMovable(True)
         self.tabs.setDocumentMode(True)
         self.tabs.tabCloseRequested.connect(self.close_tab)
+        #: Called with (menu, tab) for the text's and the tab's right-click menus.
+        self.menu_extras: list = []
+        self.tabs.tabBar().setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tabs.tabBar().customContextMenuRequested.connect(self._show_tab_menu)
         self.tabs.currentChanged.connect(lambda _i: self._update_status())
         self.find_bar = FindBar(self)
         self.find_bar.hide()
@@ -1069,6 +1093,8 @@ class EditorWindow(QMainWindow):
         self.preview_new_tabs = False
         self._build_menus()
         self._add_corner()
+        for hook in window_hooks:
+            hook(self)
 
     def _add_corner(self) -> None:
         """The menu bar is the title bar: the name and ``_ [] x`` at its right
@@ -1099,7 +1125,9 @@ class EditorWindow(QMainWindow):
         self._action(file_menu, "Save &As…", lambda: self.save_as(), "Ctrl+Shift+S")
         # Ctrl+Shift+S is Save As everywhere; Save All takes Kate's key.
         self._action(file_menu, "Save A&ll", lambda: self.save_all(), "Ctrl+L")
-        self._action(file_menu, "&Reload", lambda: self.reload_current())
+        self.reload_action = self._action(file_menu, "&Reload", lambda: self.reload_current())
+        self._add_bookmark_action(file_menu)
+        self.file_menu = file_menu
         file_menu.addSeparator()
         self._action(file_menu, "&Close Tab", lambda: self.close_tab(self.tabs.currentIndex()), "Ctrl+W")
         # The window's [x] as a menu entry and a key (a tiling window manager
@@ -1141,6 +1169,55 @@ class EditorWindow(QMainWindow):
         encodings = fmt.addMenu(tr("En&coding"))
         for label, codec, bom in ENCODINGS:
             self._action(encodings, label, lambda _c=False, c=codec, b=bom: self.set_encoding(c, bom=b))
+
+    # -- the tabs' right-click menu --------------------------------------------------------
+
+    def tab_menu(self, tab: EditorTab) -> QMenu:
+        """The right-click menu of *tab*'s handle in the tab bar."""
+        menu = QMenu(self)
+        close = menu.addAction(tr("&Close Tab"))
+        close.setObjectName("axEditorTabCloseAction")
+        close.triggered.connect(lambda _c=False: self.close_tab(self.tabs.indexOf(tab)))
+        copy = menu.addAction(tr("Copy Path"))
+        copy.setObjectName("axEditorTabCopyPathAction")
+        copy.setEnabled(bool(tab.path) and not tab.untitled)
+        copy.triggered.connect(lambda _c=False: QApplication.clipboard().setText(tab.path))
+        self._extend_menu(menu, tab)
+        return menu
+
+    def _show_tab_menu(self, pos) -> None:
+        bar = self.tabs.tabBar()
+        widget = self.tabs.widget(bar.tabAt(pos))
+        if isinstance(widget, EditorTab):
+            menu = self.tab_menu(widget)
+            menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            menu.popup(bar.mapToGlobal(pos))
+
+    def _extend_menu(self, menu, tab: EditorTab) -> None:
+        if self.menu_extras:
+            menu.addSeparator()
+            for extra in self.menu_extras:
+                extra(menu, tab)
+
+    def _add_bookmark_action(self, menu) -> None:
+        """Bookmark Document, inside axross (a main window owns this one)."""
+        from ui import viewer_window as VW
+
+        add = (getattr(VW.owner_window(self), "bookmark_document", None)
+               if self.parentWidget() is not None else None)
+        if add is None:
+            return
+
+        def bookmark() -> None:
+            tab = self.current_tab()
+            if tab is None or tab.untitled:
+                self.statusBar().showMessage(tr("Save the file first to bookmark it."), 6000)
+                return
+            add(tab.backend, tab.path)
+
+        self.bookmark_action = self._action(menu, "&Bookmark Document", bookmark)
+        # The key that bookmarks files in the main window: here, the open one.
+        self.bookmark_action.setShortcut("Ctrl+Shift+O")
 
     def quit_program(self) -> bool | None:
         """File > Quit (Ctrl+Q). Inside axross - a main window owns this
@@ -1259,7 +1336,8 @@ class EditorWindow(QMainWindow):
         return os.path.expanduser("~")
 
     def _ask_open_paths(self) -> list[str]:
-        paths, _filter = QFileDialog.getOpenFileNames(self, tr("Open"), self._start_folder())
+        paths, _filter = QFileDialog.getOpenFileNames(self, tr("Open"), self._start_folder(),
+                                                      options=_dialog_options())
         return list(paths)
 
     def _report_unreadable(self, path: str, exc: BaseException) -> None:
@@ -1322,6 +1400,8 @@ class EditorWindow(QMainWindow):
         tab.editor.setLineWrapMode(
             QPlainTextEdit.LineWrapMode.WidgetWidth if self.wrap_action.isChecked() or tab.long_line
             else QPlainTextEdit.LineWrapMode.NoWrap)
+        if self.menu_extras:
+            tab.editor.context_extras = lambda menu, t=tab: self._extend_menu(menu, t)
         tab.edit_anyway.connect(lambda t=tab: self._make_writable(t))
         tab.changed.connect(lambda t=tab: self._tab_changed(t))
         tab.loaded.connect(lambda t=tab: self._tab_changed(t))
@@ -1763,7 +1843,7 @@ class EditorWindow(QMainWindow):
         if tab.untitled or self._is_local(tab.backend):
             start = tab.path or os.path.join(self._start_folder(), tab.name)
             path, _filter = QFileDialog.getSaveFileName(
-                self, tr("Save As"), start, options=QFileDialog.Option.DontConfirmOverwrite)
+                self, tr("Save As"), start, options=QFileDialog.Option.DontConfirmOverwrite | _dialog_options())
             if not path:
                 return None
             return (tab.backend if not tab.untitled else LocalFS()), path

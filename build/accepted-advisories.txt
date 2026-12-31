@@ -1,0 +1,5 @@
+# Known advisories the supply-chain gate lets pass, one by one: "NAME==VERSION ADVISORY REASON".
+# Only while no fixed release exists and only where the vulnerable code is not reached; the
+# maintainer decides each line. It holds for exactly that version and advisory; the gate fails
+# again as soon as OSV knows a fixed release or another version is locked (docs/SUPPLY_CHAIN_GATE.md).
+pillow==13.0.0 GHSA-rr9w-vmjp-9cg9 CVE-2026-137940, moderate: a crash in ImageMath's integer division and modulo. No fixed release on 2026-12-31. Not reached: neither axross nor any bundled package uses ImageMath (Linux, Windows and macOS archives searched). Accepted by the maintainer on 2026-12-31.

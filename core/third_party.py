@@ -39,6 +39,8 @@ from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 from urllib.parse import urlsplit
 
+from core.i18n import tr
+
 SCHEMA = 1
 DATA_FILE = Path(__file__).resolve().parent.parent / "resources" / "credits" / "third_party.json"
 #: Largest data file read (the real one is ~90 KB).
@@ -666,26 +668,26 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
         prog="python -m core.third_party",
-        description="Check or regenerate the third-party sections of the READMEs and of "
-                    "THIRD_PARTY_LICENSES.md from resources/credits/third_party.json.")
+        description=tr("Check or regenerate the third-party sections of the READMEs and of "
+                    "THIRD_PARTY_LICENSES.md from resources/credits/third_party.json."))
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--check", action="store_true", help="exit 1 when a file drifted")
-    mode.add_argument("--write", action="store_true", help="regenerate the files")
+    mode.add_argument("--check", action="store_true", help=tr("exit 1 when a file drifted"))
+    mode.add_argument("--write", action="store_true", help=tr("regenerate the files"))
     parser.add_argument("--root", default=str(DATA_FILE.parent.parent.parent),
-                        help="the source tree (default: this checkout)")
+                        help=tr("the source tree (default: this checkout)"))
     args = parser.parse_args(argv)
     try:
         entries = load()
         if args.check:
             stale = check(args.root, entries)
             for name in stale:
-                print(f"out of date: {name} (run python -m core.third_party --write)")
+                print(tr("out of date: {name} (run python -m core.third_party --write)").format(name=name))
             return 1 if stale else 0
         for name in write(args.root, entries):
-            print(f"written: {name}")
+            print(tr("written: {name}").format(name=name))
         return 0
     except (DataError, OSError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        print(tr("error: {error}").format(error=exc), file=sys.stderr)
         return 2
 
 

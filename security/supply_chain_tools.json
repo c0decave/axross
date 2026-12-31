@@ -1,0 +1,61 @@
+{
+  "apkeep": {
+    "1.1.0": {
+      "audit": {
+        "advisories": 47,
+        "assessment": "No advisory is a way to the stored token or the account for the use axross makes (Google Play only, client side, one HTTPS peer: Google). zip 8.6.0 (extract/ZIP parser advisories, 17), zstd/zstd-sys/zstd-safe, tokio AsyncFd, url blob:, serde_json 1.0.151 (stack overflow / RawValue on untrusted JSON: a crash, no code execution), rustix xattr, ctutils, chrono and bincode (unmaintained) concern code the Google Play path does not run or end in a crash of the tool. OPEN, tracked: rustls 0.23.45 / rustls-webpki 0.103.15 / webpki-roots 1.0.9 (distrusted emSign intermediates accepted; an unauthenticated ServerHello can poison key-exchange state; brotli certificate decompression memory) matter only to a network attacker who already holds a certificate for Google's hosts. Accepted for this pin; bump apkeep when upstream ships fixed crates (every bump goes through this audit again).",
+        "date": "2026-12-26",
+        "osv_file": "security/osv/apkeep-1.1.0.json",
+        "source": "OSV (api.osv.dev) querybatch of every registry package of Cargo.lock (313)"
+      },
+      "dependency_audit": "reviewed",
+      "digests": {
+        "linux-aarch64": "1a2e959842bbca4bc8db455b8132cc6f37534d70f2384409096268d8fc442ae8",
+        "linux-x86_64": "badd7ad9fa7d2f32abe01eaf33b7ff086361a95bbc000a33bf44b630d4bf2140",
+        "windows-x86_64": "fb61e52fa48c321bbbb6d899dd06abf1705e3dbd74f07813bd2784279766ff6f"
+      },
+      "licence": "MIT",
+      "lock": "Cargo.lock",
+      "notes": "No macOS build is published upstream. The Linux builds need glibc 2.38 or newer.",
+      "release_url": "https://github.com/EFForg/apkeep/releases/tag/1.1.0",
+      "released": "2026-10-01T23:29:39Z",
+      "signatures": "OpenPGP .sig files (apkeep) / .sha256sum (ipatool) published next to the assets; recorded, not checked at run time",
+      "upstream": "https://github.com/EFForg/apkeep",
+      "verified_at": "2026-12-26",
+      "verified_how": "GitHub release asset digest == SHA-256 of the downloaded file (research/bins) == the project's own .sha256sum where published"
+    }
+  },
+  "ipatool": {
+    "2.8.1": {
+      "audit": {
+        "advisories": 11,
+        "assessment": "go.sum is a superset of what the binary links: x/crypto (openpgp, GO-2026-5932) and andybalholm/brotli (GO-2026-6888) are not in the release binary. golang.org/x/net v0.58.0 IS linked: the HTTP/2 *server* advisories and the html parser ones do not apply to a client that talks to Apple's hosts; GO-2026-6610 (HTTP/2 transport accepts malformed framing headers) and GO-2026-7051 (IDNA CPU) are a malicious-peer denial of service at most. The toolchain go1.26.5 has 28 stdlib advisories (security/osv/ipatool-2.8.1.json): server-side, template, multipart and MIME ones do not apply; OPEN, tracked: GO-2026-6809 (compromised intermediate certificates not distrusted in crypto/x509), GO-2026-6090 / 6607 (crypto/tls) - relevant only to a network attacker with a certificate for Apple's hosts. Accepted for this pin; ipatool 2.8.2 / 2.8.3 are younger than the gate's 14 days: bump after 2027-01-04 and audit again.",
+        "date": "2026-12-26",
+        "osv_file": "security/osv/ipatool-2.8.1.json",
+        "source": "OSV (api.osv.dev) querybatch of go.sum (105 modules) + Go stdlib 1.26.5 (the binary's toolchain)"
+      },
+      "dependency_audit": "reviewed",
+      "digests": {
+        "linux-aarch64": "64dc6311acbd92f8165fe382ee86852f520b23355dae65933cb0f60177357116",
+        "linux-x86_64": "c5a7d35d98a0ac41fbb9d21c19437c3e6006c6e32556f484d09ed26872f9c283",
+        "macos-arm64": "3ad673375ea6bc479df0340df03950c3f6669ab554466b05e4bb99b3369d0dd2",
+        "macos-x86_64": "8d1d93c1f72724cec01e72dab30ecb8eb3faf4c783f71d2310c2db3c7976efbb"
+      },
+      "licence": "MIT",
+      "lock": "go.sum",
+      "members": {
+        "linux-aarch64": "4d1d992dd7e9c15c5037c7b853695b0fedbc08d4c350f80ccf77539f77dd5885",
+        "linux-x86_64": "0e3e7e56b01a03302dada5058a870d9ec860671c4e499b6d11a5a07d7bb1832d",
+        "macos-arm64": "3c84c92cb2fd9d733763decaae96b4199d394d03f0e299e600d16ae894f24b53",
+        "macos-x86_64": "caeaa7b3ce56d6cc81bb27490bffdc09555d0eb4637bd34f3658f237493003d6"
+      },
+      "notes": "2.8.3 (2026-12-21) and 2.8.2 (2026-12-20) are younger than the gate's 14 days; bump after 2027-01-04. The App Store login is not offered on Windows.",
+      "release_url": "https://github.com/majd/ipatool/releases/tag/v2.8.1",
+      "released": "2026-11-11T23:37:55Z",
+      "signatures": "OpenPGP .sig files (apkeep) / .sha256sum (ipatool) published next to the assets; recorded, not checked at run time",
+      "upstream": "https://github.com/majd/ipatool",
+      "verified_at": "2026-12-26",
+      "verified_how": "GitHub release asset digest == SHA-256 of the downloaded file (research/bins) == the project's own .sha256sum where published"
+    }
+  }
+}

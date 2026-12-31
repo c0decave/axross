@@ -89,7 +89,7 @@ Jedes weitere Dokument: [die ganze Tabelle](docs/README-extended_de.md#dokumenta
 
 ## Sicherheit
 
-Jede Abhängigkeit eines Releases durchläuft vor dem Build axross' eigenes [Supply-Chain-Gate](docs/SUPPLY_CHAIN_GATE.md) (OSV, Feed bösartiger Pakete, YARA, capa, Herkunftsnachweise, 14 Tage Mindestalter). Threat-Model: [docs/OPSEC.md](docs/OPSEC.md). Eine Schwachstelle melden: [SECURITY.md](SECURITY.md).
+Jede Abhängigkeit eines Releases durchläuft vor dem Build axross' eigenes [Supply-Chain-Gate](docs/SUPPLY_CHAIN_GATE.md) (OSV, Feed bösartiger Pakete, YARA, capa, Herkunftsnachweise, 14 Tage Mindestalter). Bevor sich axross von selbst verbindet, fragt es und protokolliert es (**Hilfe → Verbindungen im Hintergrund…**). Threat-Model: [docs/OPSEC.md](docs/OPSEC.md). Eine Schwachstelle melden: [SECURITY.md](SECURITY.md).
 
 ## Lizenz
 

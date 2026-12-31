@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import weakref
 from collections import OrderedDict, deque
 from collections.abc import Callable
@@ -102,6 +103,8 @@ from ui import viewer_window as VW
 from ui.close_corner import add_close_corner
 from ui.scan_job import BusyStrip, ScanJob, shorten
 from ui.icon_provider import set_window_icon
+from ui import video_controls as VC
+from ui.video_controls import VideoControls
 
 log = logging.getLogger("ui.media_viewer")
 
@@ -110,6 +113,10 @@ START_SLIDESHOW = "slideshow"
 START_BROWSE = "browse"
 
 DEFAULT_INTERVAL_S = 5
+#: The video bar saves a chosen volume this long after the last change.
+VOLUME_SAVE_MS = 600
+#: The longest the window waits for the last volume to be written at closing.
+VOLUME_FLUSH_WAIT_S = 0.25
 THUMB_MIN, THUMB_MAX, THUMB_DEFAULT = 64, 256, 160
 #: Prepared items (decoded image / PDF or video copy) kept around the current one.
 PREPARED_KEPT = 4
@@ -164,6 +171,8 @@ class MediaViewOptions:
     start_mode: str = START_OVERVIEW
     interval: int = DEFAULT_INTERVAL_S
     max_items: int = MC.MAX_ITEMS
+    #: The page a PDF opens at in the browse mode (0-based; Watermark Spy's "Show").
+    start_page: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -869,6 +878,91 @@ def _image_bytes(image) -> int:
     return image.sizeInBytes() if isinstance(image, QImage) else 0
 
 
+#: Writes of the preview's volume, one at a time, from the worker or the
+#: closing viewer's flush thread.
+_VOLUME_WRITE_LOCK = threading.Lock()
+
+
+def _write_preview_volume(wanted: tuple[int, bool]):
+    """Save the preview's volume (the Mixer's linear percent) and mute; the
+    settings it wrote (the caller publishes them, in the GUI thread)."""
+    with _VOLUME_WRITE_LOCK:
+        return AR.save_changes(preview_volume=wanted[0], preview_muted=wanted[1])
+
+
+class _NavBar(QWidget):
+    """The viewer's navigation bar: one row while it fits, two rows (file
+    navigation, then pictures / slideshow / window) when it is narrower, so
+    the viewer can be made as narrow as a phone-sized window needs."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._first: list = []
+        self._second: list = []
+        self._two_rows = False
+        self._root = QVBoxLayout(self)
+        self._root.setContentsMargins(0, 0, 0, 0)
+        self._root.setSpacing(2)
+        self._row1 = QHBoxLayout()
+        self._row2 = QHBoxLayout()
+        for row in (self._row1, self._row2):
+            row.setContentsMargins(0, 0, 0, 0)
+        self._root.addLayout(self._row1)
+        self._root.addLayout(self._row2)
+
+    def set_items(self, first: list, second: list) -> None:
+        """The widgets (None: a stretch) of the file navigation and of the rest."""
+        self._first, self._second = list(first), list(second)
+        self._arrange(True)
+
+    @staticmethod
+    def _width_of(items: list, spacing: int) -> int:
+        shown = [w for w in items if w is not None and not w.isHidden()]
+        return sum(w.sizeHint().width() for w in shown) + spacing * max(0, len(shown) - 1)
+
+    def _spacing(self) -> int:
+        return self._row1.spacing() if self._row1.spacing() >= 0 else 6
+
+    def one_row_width(self) -> int:
+        sp = self._spacing()
+        return self._width_of(self._first + self._second, sp)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        sp = self._spacing()
+        width = max(self._width_of(self._first, sp), self._width_of(self._second, sp))
+        height = max((w.sizeHint().height() for w in self._first + self._second
+                      if w is not None), default=0)
+        return QSize(width, height)
+
+    def _arrange(self, force: bool = False) -> None:
+        two = self.width() < self.one_row_width()
+        if not force and two == self._two_rows:
+            return
+        self._two_rows = two
+        for row in (self._row1, self._row2):
+            while row.count():
+                row.takeAt(0)
+        rows = ((self._row1, self._first), (self._row2, self._second)) if two \
+            else ((self._row1, self._first + self._second),)
+        for row, items in rows:
+            for w in items:
+                if w is None:
+                    row.addStretch(1)
+                else:
+                    row.addWidget(w)
+
+    def reflow(self) -> None:
+        """A child was shown or hidden: the one-row width changed."""
+        self._arrange()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._arrange()
+
+    def two_rows(self) -> bool:
+        return self._two_rows
+
+
 class MediaViewer(QWidget):
     """One item at a time, with keyboard navigation and a slideshow."""
 
@@ -916,6 +1010,29 @@ class MediaViewer(QWidget):
         #: (index, entry) of the video waiting for core.multimedia_probe.
         self._probe_wait = None
         self._slideshow = False
+        #: When the pointer or a key last touched the video (time.monotonic()),
+        #: and the timer that hides the bars of a fullscreen video after
+        #: CHROME_HIDE_S without any.
+        self._last_activity = time.monotonic()
+        self._chrome_hidden = False
+        self._chrome_timer = QTimer(self)
+        self._chrome_timer.setInterval(500)
+        self._chrome_timer.timeout.connect(self._chrome_tick)
+        #: The volume the bar chose and has not saved yet, the quiet before
+        #: it is saved, and True while the save runs.
+        self._volume_wanted: tuple[int, bool] | None = None
+        #: The settings write runs on a worker of its own (a home directory
+        #: on a slow mount must not hold the window), one at a time.
+        self._volume_runner: TaskRunner | None = None
+        self._volume_in_flight = False
+        #: What the bar has chosen / taken, as the Mixer's linear percent
+        #: and mute: a published setting that equals it is news for nobody.
+        self._volume_known: tuple[int, bool] | None = None
+        self._volume_timer = QTimer(self)
+        self._volume_timer.setSingleShot(True)
+        self._volume_timer.setInterval(VOLUME_SAVE_MS)
+        self._volume_timer.timeout.connect(self._save_volume)
+        self._saving_volume = False
         self._pacer = VW.HeldStepPacer(self)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._build_ui()
@@ -932,6 +1049,7 @@ class MediaViewer(QWidget):
         self.image_view.zoom_changed.connect(self._update_status)
         for w in (self.loading_label, self.placeholder_label, self.image_view):
             self.pages.addWidget(w)
+        self.pages.currentChanged.connect(self._page_changed)
         # Metadata side panel, hidden until I (or the Info button) shows it.
         from ui.metadata_dialog import MetadataPanel
 
@@ -942,22 +1060,35 @@ class MediaViewer(QWidget):
         body.addWidget(self.metadata_panel)
         layout.addLayout(body, stretch=1)
 
-        bar = QHBoxLayout()
+        # The transport bar of a video (one widget, ui.video_controls); shown
+        # with the video only.
+        # Made only where video plays at all: without QtMultimedia the viewer
+        # still shows pictures and PDFs, and None is "no video bar".
+        self.video_controls = None
+        if video_supported():
+            self.video_controls = VideoControls()
+            self.video_controls.setVisible(False)
+            self.video_controls.fullscreen_requested.connect(self.toggle_fullscreen)
+            self.video_controls.activity.connect(self._note_activity)
+            self.video_controls.volume_chosen.connect(self._volume_chosen)
+            layout.addWidget(self.video_controls)
+
+        self.nav_bar = _NavBar()
 
         def button(text: str, tip: str, slot) -> QPushButton:
             b = QPushButton(text)
             b.setToolTip(tip)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.clicked.connect(slot)
-            bar.addWidget(b)
             return b
 
-        button(tr("Overview"), tr("Back to the overview (Esc)"), self.back_requested.emit)
-        button("◀", tr("Previous file (Left, PageUp)"), self.prev_item)
-        button("▶", tr("Next file (Right, PageDown, Space)"), self.next_item)
+        nav_first = [
+            button(tr("Overview"), tr("Back to the overview (Esc)"), self.back_requested.emit),
+            button("◀", tr("Previous file (Left, PageUp)"), self.prev_item),
+            button("▶", tr("Next file (Right, PageDown, Space)"), self.next_item),
+        ]
         self.counter_label = QLabel("")
-        bar.addWidget(self.counter_label)
-        bar.addStretch(1)
+        nav_first += [self.counter_label, None]
         # Pages of the current item, apart from the file navigation; shown
         # only for an item with more than one page.
         self.page_bar = QWidget()
@@ -979,14 +1110,16 @@ class MediaViewer(QWidget):
         page_row.addWidget(self.page_label)
         page_row.addWidget(self.next_page_button)
         self.page_bar.setVisible(False)
-        bar.addWidget(self.page_bar)
-        bar.addStretch(1)
-        button(tr("Fit"), tr("Fit to window (F)"), self.fit)
-        button("1:1", tr("Actual size (1)"), self.actual_size)
-        button("−", tr("Zoom out (-)"), lambda: self.zoom_by(0.8))
-        button("+", tr("Zoom in (+)"), lambda: self.zoom_by(1.25))
-        button("⟳", tr("Rotate 90° clockwise (R)"), self.rotate)
-        bar.addStretch(1)
+        nav_first += [self.page_bar, None]
+        #: The picture buttons (zoom, rotate) and the Fullscreen button: a
+        #: video has its own bar with a Fullscreen button, and no zoom.
+        self._picture_buttons = [
+            button(tr("Fit"), tr("Fit to window (F)"), self.fit),
+            button("1:1", tr("Actual size (1)"), self.actual_size),
+            button("−", tr("Zoom out (-)"), lambda: self.zoom_by(0.8)),
+            button("+", tr("Zoom in (+)"), lambda: self.zoom_by(1.25)),
+            button("⟳", tr("Rotate 90° clockwise (R)"), self.rotate),
+        ]
         self.slideshow_button = button(
             tr("Slideshow"), tr("Start / pause the slideshow (S)"), self.toggle_slideshow
         )
@@ -996,10 +1129,15 @@ class MediaViewer(QWidget):
         self.interval_spin.setSuffix(" s")
         self.interval_spin.setToolTip(tr("Slideshow interval"))
         self.interval_spin.valueChanged.connect(self._interval_changed)
-        bar.addWidget(self.interval_spin)
-        button(tr("Fullscreen"), tr("Toggle fullscreen (F11)"), self.toggle_fullscreen)
-        button(tr("Info"), tr("Show / hide the metadata (I)"), self.toggle_metadata)
-        layout.addLayout(bar)
+        self._nav_fullscreen_button = button(
+            tr("Fullscreen"), tr("Toggle fullscreen (F11)"), self.toggle_fullscreen)
+        nav_second = [
+            *self._picture_buttons, None, self.slideshow_button, self.interval_spin,
+            self._nav_fullscreen_button,
+            button(tr("Info"), tr("Show / hide the metadata (I)"), self.toggle_metadata),
+        ]
+        self.nav_bar.set_items(nav_first, nav_second)
+        layout.addWidget(self.nav_bar)
         self.status_label = QLabel("")
         self.status_label.setProperty("role", "muted")
         layout.addWidget(self.status_label)
@@ -1020,6 +1158,19 @@ class MediaViewer(QWidget):
         return self._pdf_view
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt override
+        if obj is self._video_widget and self._video_widget is not None:
+            kind = event.type()
+            if kind == QEvent.Type.MouseMove:
+                self._note_activity()
+            elif kind == QEvent.Type.MouseButtonPress \
+                    and event.button() == Qt.MouseButton.LeftButton:
+                self._note_activity()
+                self.video_controls.toggle_play()  # a click on the picture
+            elif kind == QEvent.Type.MouseButtonDblClick \
+                    and event.button() == Qt.MouseButton.LeftButton:
+                self.video_controls.toggle_play()  # (the press before it toggled once)
+                self.toggle_fullscreen()
+            return False
         if (
             event.type() == QEvent.Type.Wheel
             and self._pdf_view is not None
@@ -1159,6 +1310,8 @@ class MediaViewer(QWidget):
 
             self._video_widget = QVideoWidget()
             self._video_widget.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self._video_widget.setMouseTracking(True)
+            self._video_widget.installEventFilter(self)
             self.pages.addWidget(self._video_widget)
             self._player = QMediaPlayer(self)
             prime_notify_lookups(self._player)
@@ -1170,11 +1323,20 @@ class MediaViewer(QWidget):
                 log.debug("no audio output", exc_info=True)
             else:
                 self._audio_settings_saved(None)
-                # Edit > Settings… > Audio saved: device and volume at once.
+                # Edit > Settings… > Audio saved: device and master volume at once.
                 AR.notifier().changed.connect(self._audio_settings_saved)
             self._player.setVideoOutput(self._video_widget)
             self._player.mediaStatusChanged.connect(self._on_media_status)
             self._player.errorOccurred.connect(self._on_media_error)
+            if self.video_controls is not None:
+                # The video's own volume and mute are the preview's in the
+                # audio settings (what the bar's last use left there).
+                saved = AR.settings()
+                self._volume_known = (saved.preview_volume, saved.preview_muted)
+                self.video_controls.set_audio_state(
+                    VC.linear_percent_to_level(saved.preview_volume), saved.preview_muted,
+                    AR.output_gain())
+                self.video_controls.bind(self._player, self._audio)
         return self._player
 
     def _route_audio(self) -> None:
@@ -1184,18 +1346,92 @@ class MediaViewer(QWidget):
         from PyQt6.QtMultimedia import QMediaDevices
 
         self._audio.setDevice(AR.source_device("preview") or QMediaDevices.defaultAudioOutput())
-        self._audio.setVolume(AR.source_gain("preview"))
+        if self.video_controls is None:
+            self._audio.setVolume(AR.source_gain("preview"))
 
     def _audio_settings_saved(self, _saved) -> None:
-        """Take the saved output device and volume (at the start and when
-        the Audio page saves); a failure leaves the output as it was."""
-        if self._audio is None:
+        """Take the saved output device and master volume (at the start and
+        when the Audio page saves); a failure leaves the output as it was.
+        The video's own volume and mute are the user's at the bar: a save of
+        the settings does not move them."""
+        if self._audio is None or self._saving_volume:
             return
         try:
             self._route_audio()
+            if self.video_controls is not None:
+                self._take_mixer_volume()
+                self.video_controls.set_master(AR.output_gain())
         except Exception:  # noqa: BLE001 - the preview plays on as it was
             log.warning("the media preview could not take the new audio settings",
                         exc_info=True)
+
+    def _take_mixer_volume(self) -> None:
+        """The Audio Mixer changed the preview's volume or mute: the open
+        video takes it (a save of our own, or a choice not yet written, is
+        not a change of the Mixer)."""
+        saved = AR.settings()
+        now = (saved.preview_volume, saved.preview_muted)
+        if now == self._volume_known or self._volume_wanted is not None \
+                or self._volume_in_flight:
+            return
+        self._volume_known = now
+        self.video_controls.set_audio_state(
+            VC.linear_percent_to_level(now[0]), now[1], AR.output_gain())
+
+    def _volume_chosen(self, level: int, muted: bool) -> None:
+        """The volume or mute was chosen at the bar: saved (after a short
+        quiet, one write for a run of key presses) as the preview's volume
+        and mute of the audio settings, so the next video starts there. The
+        settings keep the Mixer's linear percent, the bar's slider is a
+        perceived loudness."""
+        self._volume_wanted = (VC.level_to_linear_percent(level), muted)
+        self._volume_known = self._volume_wanted
+        self._volume_timer.start()
+
+    def _save_volume(self) -> None:
+        """Hand the wanted volume to the settings worker (read, write); a
+        newer choice made meanwhile follows when that one is done."""
+        if self._volume_wanted is None or self._volume_in_flight:
+            return
+        wanted, self._volume_wanted = self._volume_wanted, None
+        if self._volume_runner is None:
+            self._volume_runner = TaskRunner(workers=1, max_pending=2, parent=self)
+            self._volume_runner.finished.connect(self._volume_saved)
+        self._volume_in_flight = True
+        if not self._volume_runner.submit(
+                "preview-volume", lambda _cancel, w=wanted: _write_preview_volume(w)):
+            self._volume_in_flight = False
+            self._volume_wanted = self._volume_wanted or wanted
+
+    def _volume_saved(self, key, saved, error) -> None:
+        """The worker is done (GUI thread): publish what it wrote."""
+        if key != "preview-volume":
+            return
+        self._volume_in_flight = False
+        if error is not None:
+            log.warning("the media preview volume could not be saved: %s", error)
+        elif saved is not None:
+            self._saving_volume = True  # (our own save is not news for the output)
+            try:
+                AR.publish(saved)
+            finally:
+                self._saving_volume = False
+        if self._volume_wanted is not None and not self._volume_timer.isActive():
+            self._save_volume()
+
+    def _flush_volume(self) -> None:
+        """The viewer is closing: a volume not yet written goes to the disk
+        on a thread of its own; the window waits for it only briefly."""
+        self._volume_timer.stop()
+        wanted, self._volume_wanted = self._volume_wanted, None
+        if wanted is None:
+            return
+        worker = threading.Thread(target=_write_preview_volume, args=(wanted,),
+                                  name="preview-volume-flush", daemon=True)
+        worker.start()
+        worker.join(VOLUME_FLUSH_WAIT_S)
+        if worker.is_alive():
+            log.warning("the media preview volume is still being written")
 
     # -- public state --------------------------------------------------------
     def items(self) -> list[MC.MediaItem]:
@@ -1355,8 +1591,43 @@ class MediaViewer(QWidget):
             self._pdf_runner.shutdown()
         self.metadata_panel.job.abandon()
         self._release_all()
-        if self._player is not None:
-            self._player.setSource(QUrl())
+        self._release_player()
+
+    def _release_player(self) -> None:
+        """Let go of the player, the audio output and the video widget: the
+        media closed, the controls unbound, the audio-settings signal
+        disconnected (it would keep this viewer alive)."""
+        self._chrome_timer.stop()
+        self._flush_volume()  # a volume chosen a moment ago is not lost
+        if self._volume_runner is not None:
+            self._volume_runner.shutdown()
+        if self.video_controls is not None:
+            self.video_controls.release()
+        player, audio = self._player, self._audio
+        self._player = None
+        self._audio = None
+        if player is None:
+            return
+        try:
+            AR.notifier().changed.disconnect(self._audio_settings_saved)
+        except (TypeError, RuntimeError):
+            pass
+        for sig in (player.mediaStatusChanged, player.errorOccurred):
+            try:
+                sig.disconnect()
+            except (TypeError, RuntimeError):
+                pass
+        player.stop()
+        player.setSource(QUrl())
+        player.setVideoOutput(None)
+        player.setAudioOutput(None)
+        player.deleteLater()
+        if audio is not None:
+            audio.deleteLater()
+        if self._video_widget is not None:
+            self.pages.removeWidget(self._video_widget)
+            self._video_widget.deleteLater()
+            self._video_widget = None
 
     # -- display ------------------------------------------------------------
     def _show_placeholder(self, text: str) -> None:
@@ -1457,6 +1728,8 @@ class MediaViewer(QWidget):
         self.mode = "video"
         self.pages.setCurrentWidget(self._video_widget)
         player.setSource(QUrl.fromLocalFile(entry.local_path))
+        if self.video_controls is not None:
+            self.video_controls.new_media()
         player.play()
 
     def _multimedia_checked(self, _result) -> None:
@@ -1575,6 +1848,8 @@ class MediaViewer(QWidget):
     # -- slideshow -----------------------------------------------------------
     def start_slideshow(self, *, interval_ms: int | None = None) -> None:
         self._slideshow = True
+        if self.video_controls is not None:
+            self.video_controls.set_slideshow(True)
         self._interval_ms = interval_ms
         self.slideshow_button.setText(tr("Pause"))
         self._arm_slideshow()
@@ -1583,6 +1858,8 @@ class MediaViewer(QWidget):
 
     def stop_slideshow(self) -> None:
         self._slideshow = False
+        if self.video_controls is not None:
+            self.video_controls.set_slideshow(False)
         self.slideshow_timer.stop()
         self.slideshow_button.setText(tr("Slideshow"))
         self._update_status()
@@ -1627,6 +1904,83 @@ class MediaViewer(QWidget):
     # -- window -------------------------------------------------------------
     def toggle_fullscreen(self) -> None:
         VW.toggle_fullscreen(self.window())
+        self._note_activity()
+        self._sync_chrome()
+
+    #: Seconds of quiet after which a fullscreen video hides its bars.
+    CHROME_HIDE_S = 3.0
+
+    def _page_changed(self, _index: int) -> None:
+        """The video's transport bar goes with the video page."""
+        video = self._video_widget is not None and self.pages.currentWidget() is self._video_widget
+        if self.video_controls is not None:
+            self.video_controls.setVisible(video)
+        # A video has no zoom or rotation and its own Fullscreen button.
+        for b in (*self._picture_buttons, self._nav_fullscreen_button):
+            b.setVisible(not video)
+        self.nav_bar.reflow()
+        if video:
+            self._note_activity()
+            if self.isVisible():
+                self._chrome_timer.start()
+        else:
+            self._chrome_timer.stop()
+            self._set_chrome(True)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        if self._video_widget is not None and self.pages.currentWidget() is self._video_widget:
+            self._chrome_timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802 - Qt override
+        # Behind the overview (or closed) nobody watches the bars.
+        self._chrome_timer.stop()
+        super().hideEvent(event)
+
+    def _note_activity(self, *_args) -> None:
+        """The pointer or a key touched the video: bars back, countdown anew."""
+        self._last_activity = time.monotonic()
+        if self._chrome_hidden:
+            self._set_chrome(True)
+
+    def _in_video_fullscreen(self) -> bool:
+        return self.mode == "video" and self.window().isFullScreen()
+
+    def _chrome_tick(self) -> None:
+        if not self._in_video_fullscreen():
+            if self._chrome_hidden:
+                self._set_chrome(True)
+            return
+        controls = self.video_controls
+        if controls is None:
+            return
+        busy = controls.seek_slider.isSliderDown() or controls.underMouse() \
+            or controls.volume_slider.isSliderDown()
+        if busy:
+            self._last_activity = time.monotonic()
+        elif not self._chrome_hidden \
+                and time.monotonic() - self._last_activity >= self.CHROME_HIDE_S:
+            self._set_chrome(False)
+
+    def _sync_chrome(self) -> None:
+        if not self._in_video_fullscreen():
+            self._set_chrome(True)
+
+    def _set_chrome(self, shown: bool) -> None:
+        """Show or hide everything but the picture (the transport bar, the
+        navigation bar, the status line) and the pointer over it."""
+        self._chrome_hidden = not shown
+        video = self._video_widget is not None \
+            and self.pages.currentWidget() is self._video_widget
+        if self.video_controls is not None:
+            self.video_controls.setVisible(shown and video)
+        self.nav_bar.setVisible(shown)
+        self.status_label.setVisible(shown)
+        if self._video_widget is not None:
+            if shown:
+                self._video_widget.unsetCursor()
+            else:
+                self._video_widget.setCursor(Qt.CursorShape.BlankCursor)
 
     def toggle_metadata(self) -> None:
         self.metadata_panel.setVisible(not self.metadata_panel.isVisible())
@@ -1635,6 +1989,16 @@ class MediaViewer(QWidget):
         key = event.key()
         ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
         K = Qt.Key
+        if self.mode == "video" and self.video_controls is not None:
+            self._note_activity()
+            if key == K.Key_Escape and self.window().isFullScreen():
+                VW.leave_fullscreen(self.window())  # first Esc: out of fullscreen only
+                self._sync_chrome()
+                event.accept()
+                return
+            if self.video_controls.handle_key(event):
+                event.accept()
+                return
         # PageUp / PageDown move files with and without Ctrl (Ctrl was the
         # "skip the rest of this PDF" key while they also turned pages).
         if key in (K.Key_Right, K.Key_Space, K.Key_PageDown):
@@ -1692,6 +2056,7 @@ class MediaViewer(QWidget):
     def _update_page_bar(self) -> None:
         paged = self._has_pages()
         self.page_bar.setVisible(paged)
+        self.nav_bar.reflow()
         if paged:
             self.page_label.setText(f"{self.current_page + 1} / {self.page_count}")
             self.prev_page_button.setEnabled(self.current_page > 0)
@@ -1771,7 +2136,18 @@ class MediaViewerDialog(QDialog):
         add_close_corner(self)
         self.status_label = QLabel(tr("Scanning…"))
         self.status_label.setProperty("role", "muted")
-        root.addWidget(self.status_label)
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.status_label, 1)
+        root.addLayout(status_row)
+        add = getattr(VW.owner_window(self), "bookmark_document", None)
+        if add is not None:
+            self.bookmark_button = QPushButton(tr("Bookmark Document"))
+            self.bookmark_button.setAutoDefault(False)
+            self.bookmark_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self.bookmark_button.setToolTip(tr("Bookmark the shown file"))
+            self.bookmark_button.clicked.connect(
+                lambda _c=False: add(backend, path) if (path := self.current_path()) else None)
+            status_row.addWidget(self.bookmark_button)
         self.scan_job = ScanJob(
             self,
             formatter=lambda s: (
@@ -1873,6 +2249,8 @@ class MediaViewerDialog(QDialog):
         mode = self._options.start_mode
         if mode in (START_SLIDESHOW, START_BROWSE):
             self.open_viewer(0)
+            if mode == START_BROWSE and self._options.start_page > 0:
+                self.viewer.show_index(self.viewer.current_index, page=self._options.start_page)
             if mode == START_SLIDESHOW:
                 self.viewer.start_slideshow()
         else:

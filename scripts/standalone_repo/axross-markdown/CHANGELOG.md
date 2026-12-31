@@ -4,15 +4,45 @@ What changed in each release of axross-markdown. The code is axross's
 Markdown viewer (https://github.com/c0decave/axross), written out by axross's
 `scripts/export_standalone.py markdown`.
 
+## 0.17.7 - 2026-12-31
+
+- **The viewer asks before it connects by itself.** The update check of the
+  one-file programs asks first (*Always*, *Yes* for this once, *No*) and sends
+  nothing before the answer. A check you had switched off stays off; if you had
+  chosen *Tell me* or *Install* it stays allowed; otherwise you are asked once.
+  *Help > Background Connections…* shows what connected and what was refused.
+- **Español and Polski** beside English and German.
+- The editor's tabs have a right-click menu: Close Tab and Copy Path.
+
 ## 0.17.6 - 2026-12-13
 
 Quit and Close Window in the editor, Ctrl+Q in every window; the prompt
 back at once when the window is started from a terminal; no weak
 Ed25519 key is ever trusted by the update check; a TIFF picture no longer
-crashes the viewer; the packages of Debian 13 and Fedora 44 / 45.
+crashes the viewer; one theme for the whole window; Mermaid flowcharts and
+sequence diagrams drawn, sharp on hi-DPI screens; the one-file programs use
+the host's fontconfig; the packages of Debian 13 and Fedora 44 / 45.
 
 ### The window
 
+- **One theme: the whole window follows it.** The twelve themes coloured only
+  the page; the window around it (background, toolbar, menus, outline, find
+  field, status line, dialogs, tooltips, scroll bars) kept the desktop's
+  palette - unreadable on a dark desktop with a light theme, or the other
+  way round, and with Breeze, GTK, qt5ct or a KDE colour scheme. Every theme
+  is now a complete application theme (a palette of every role in the
+  active, inactive and disabled states, a style sheet of every widget, on
+  the Fusion style) applied at the start and on every change; *Automatic* is
+  the Light or Dark theme as the desktop's scheme is, and follows it. Body
+  text, links, selection and disabled text of every widget reach 4.5:1
+  (focus rings and borders 3:1) in all twelve themes. The separate *Window
+  Theme* menu is gone - an old `theme` setting in `settings.json` is
+  ignored, `page_theme` is kept: if you had chosen a dark *Window Theme* and
+  left the page on *Automatic*, the window now follows the desktop's scheme -
+  choose a theme under *View > Theme* to keep it dark. The Open and Export
+  file dialogs are Qt's own, in the theme (the desktop's native ones kept
+  the desktop's colours). (In axross the page keeps its theme under
+  axross's own style sheet too: a dark theme showed light text on white.)
 - **Started from a terminal, the window gives the prompt back.**
   `axross-markdown FILE.md` in a shell starts the window again in a session
   of its own - closing the terminal no longer closes it, and nothing it or
@@ -54,6 +84,22 @@ crashes the viewer; the packages of Debian 13 and Fedora 44 / 45.
   The window that reports an unexpected error shows its text as written
   (a text that read as rich text was rendered).
 
+### Mermaid diagrams
+
+- **Mermaid flowcharts and sequence diagrams are drawn.** A ```` ```mermaid ````
+  block was shown as its source; it is now a picture, drawn by the viewer
+  itself - pure Python and Qt, no JavaScript, no web engine, nothing from the
+  network. Flowcharts (`flowchart` / `graph`, all directions, node shapes,
+  link kinds with texts, subgraphs, `classDef` / `style` / `linkStyle`) and
+  sequence diagrams (participants, messages, notes, `loop` / `alt` / `opt` /
+  `par`). Colours follow the theme; a click shows a diagram whole;
+  right-click has *Copy Mermaid Source*; *Export* HTML embeds an SVG.
+  Opening a file never waits for a diagram: its nodes, links, depth and time
+  are bounded, and one over a bound, of another kind or not understood stays
+  its source with a line saying why. Labels are text only, never HTML.
+- **Pictures are sharp on hi-DPI screens.** SVG pictures and diagrams are
+  drawn at the screen's device pixel ratio, not scaled up from 1x.
+
 ### Pictures
 
 - **A TIFF picture no longer crashes the viewer.** The viewer read a
@@ -82,6 +128,12 @@ crashes the viewer; the packages of Debian 13 and Fedora 44 / 45.
   repository.
 
 ### Linux distributions
+
+- **The one-file programs use the host's fontconfig and FreeType.** The
+  0.17.5 binary carried Debian 12's fontconfig 2.14, which warned on every
+  newer element of a current `/etc/fonts` (seen on Gentoo). Both libraries now
+  stay out of the bundle; a minimal `fonts.conf` rides along for a system
+  without fontconfig.
 
 - **It installs with the Python libraries of Debian 13 and Fedora 44 and 45.**
   The dependency declaration has no upper bound on PyQt6 any more (6.12 only

@@ -420,7 +420,9 @@ def test_happy_the_jump_host_route_is_shown_and_replaced_through_it(kind, server
                    proxy_command=command)
     assert key == _host_key()
     (err,) = _replace.asked
-    assert err.via and sys.executable in err.via
+    # (the program's name only: the arguments of a ProxyCommand can hold a password)
+    assert err.via and os.path.basename(sys.executable) in err.via
+    assert "create_connection" not in err.via and sys.executable not in err.via
     assert (err.hostname, err.port) == ("target.example", 2222)
     assert kh.read_text() == _line("[target.example]:2222", _host_key())
 

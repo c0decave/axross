@@ -27,7 +27,7 @@ PROJECTS = {"docs/README-extended.md": r"lists the (\d+) projects axross uses or
             "docs/README-extended_es.md": r"lista los (\d+) proyectos que axross usa"}
 GLANCE = {"USAGE.md": r"file manager for more than (\d+)\s+protocols",
           "USAGE_de.md": r"Dateimanager für mehr als (\d+)\s+Protokolle",
-          "USAGE_es.md": r"Total Commander para más de (\d+)\s+protocolos"}
+          "USAGE_es.md": r"gestor de ficheros para más de (\d+)\s+protocolos"}
 
 
 def _read(path: Path) -> str:

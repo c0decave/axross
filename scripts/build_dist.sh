@@ -122,6 +122,12 @@ rm -rf "$RL"
 echo ">>> supply-chain gate: dependencies (standard-library stage)"
 gate check --report "$WORK/gate-stdlib" --reduced-locks "$RL" \
     || { echo "supply-chain gate FAILED - no dist is built" >&2; exit 1; }
+# The binary tools Fetch App downloads on demand (apkeep, ipatool): pins against the real
+# releases, every asset downloaded and hashed, the dependency audit reviewed. Strict: a
+# notice (pending audit, unhashed asset) blocks the release as well.
+echo ">>> supply-chain gate: binary tools (download, strict)"
+(cd "$SRC" && python3 -I "$SRC/security/supply_chain_tools.py" check --download --strict) \
+    || { echo "supply-chain gate (binary tools) FAILED - no dist is built" >&2; exit 1; }
 
 # -- Python: CPython $PYTHON_VERSION with libpython, the hash-pinned packages -----------
 export UV_PYTHON_INSTALL_DIR="$WORK/python" UV_PYTHON_BIN_DIR="$WORK/python/bin"

@@ -291,9 +291,11 @@ class CasDuplicatesDialog(QDialog):
         self._history_dialog = None
         self._active_pane = active_pane
         self._backends: dict = {}
-        for backend in [getattr(active_pane, "backend", None), *(backends or [])]:
-            if backend is not None:
-                self._backends.setdefault(_backend_id_for(backend), backend)
+        #: Every open backend: two can share an id (see _backends_for).
+        self._open = [b for b in [getattr(active_pane, "backend", None), *(backends or [])]
+                      if b is not None]
+        for backend in self._open:
+            self._backends.setdefault(_backend_id_for(backend), backend)
         # Every group of the scope as loaded (the deletion plan needs whole
         # groups); the groups the filters let through, in display order;
         # how many of those have rows in the tree.
@@ -1182,7 +1184,7 @@ class CasDuplicatesDialog(QDialog):
             return
 
         groups = list(self._groups)
-        backends = dict(self._backends)
+        backends = self._backends_for(mine)
         self._job_kind = "delete"
         self._delete_total = len(mine)
         self._job.start(
@@ -1253,6 +1255,21 @@ class CasDuplicatesDialog(QDialog):
                 out.append(data[1])
         return out
 
+    def _backends_for(self, rows) -> dict:
+        """The backends by id to act on *rows* with: of two open ones of one name, the one
+        on the machine the rows were found on."""
+        from core.operation_journal import connection_key
+
+        found: dict = {}
+        for row in rows:
+            found.setdefault(row.backend_id, set()).add(row.connection)
+        out = dict(self._backends)
+        for backend in self._open:
+            bid = _backend_id_for(backend)
+            if found.get(bid) == {connection_key(backend)}:
+                out[bid] = backend
+        return out
+
     def _trash_selected_folders(self) -> None:
         """Move the selected folders to the trash; each group keeps one
         folder that is not selected (its first one when all are), and
@@ -1286,7 +1303,7 @@ class CasDuplicatesDialog(QDialog):
             QMessageBox.StandardButton.No)
         if confirm != QMessageBox.StandardButton.Yes:
             return
-        backends = dict(self._backends)
+        backends = self._backends_for([e for pair in pairs for _copy, rows in pair for e in rows])
 
         def work(cancel, progress):
             from core import cas_folders as CF

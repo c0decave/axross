@@ -7,7 +7,7 @@ connection, and the sidebar's own actions as buttons - the code is shared
 (:class:`ui.bookmark_sidebar.BookmarkTreeEditing`), and so is the store: the
 main window rebuilds the sidebar and the Bookmarks menu after each change.
 
-Double-click or Enter edits, F2 renames, Del deletes the selection; the
+Double-click or Enter edits (a double-click on a document opens it), F2 renames, Del deletes the selection; the
 right-click menu and drag & drop are the sidebar's.
 """
 
@@ -50,6 +50,10 @@ class BookmarkManagerDialog(BookmarkTreeEditing, QDialog):
     # dialog, so nothing emits these here.
     bookmark_drop_requested = pyqtSignal(list, str, object, object)
     transfer_drop_requested = pyqtSignal(list, str, object, bool)
+    document_drop_requested = pyqtSignal(list, str, object, object)
+    #: ("open" | "edit" | "folder", a document Bookmark): the window acts on
+    #: it once this dialog is closed.
+    document_action = pyqtSignal(str, object)
 
     #: the security badge goes into the Connection column, not on the name
     _badge_in_name = False
@@ -253,7 +257,11 @@ class BookmarkManagerDialog(BookmarkTreeEditing, QDialog):
     # -- actions ------------------------------------------------------------
     def _on_double_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
         node = item.data(0, Qt.ItemDataRole.UserRole)
-        if node is not None:
+        if node is None:
+            return
+        if not isinstance(node, BookmarkGroup) and node.is_document:
+            self.document_action.emit("open", node)
+        else:
             self._edit_node(node)
 
     def _edit_node(self, node) -> None:
@@ -297,6 +305,15 @@ class BookmarkManagerDialog(BookmarkTreeEditing, QDialog):
         self._reselect([node], node)
         self._update_buttons()
         self.changed.emit()
+
+    def _rename_node(self, node) -> None:
+        self.select_node(node)
+        self._rename_selected()
+
+    def select_node(self, node) -> None:
+        self._tree.clearSelection()
+        self._reselect([node], node)
+        self._update_buttons()
 
     def _move_selected(self, delta: int) -> None:
         node = self._single()

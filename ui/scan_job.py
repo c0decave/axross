@@ -17,7 +17,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QWidget
 
 from core.thread_relay import GuiCall
@@ -156,6 +156,9 @@ class BusyStrip(QWidget):
         self.bar.setFixedWidth(120)
         layout.addWidget(self.bar)
         self.label = QLabel("", self)
+        # Plain text: the progress names files and folders, which are anyone's
+        # words (an <img src=...> in a name made Qt open that path).
+        self.label.setTextFormat(Qt.TextFormat.PlainText)
         self.label.setProperty("role", "muted")
         layout.addWidget(self.label, stretch=1)
         # *cancel_text* comes translated (the callers pass tr("Stop")):

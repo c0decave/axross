@@ -177,7 +177,7 @@ def test_happy_main_prints_a_table_and_exits_1_below(monkeypatch, capsys):
 #: ADVISORY_FLOORS below one of these would re-open them for pip users.
 REVIEWED_ADVISORY_FLOORS = {
     "pillow": ("13.0.0", 57),          # heap out-of-bounds writes in PSD, JPEG, TIFF, openjp2 decoding
-    "pypdf": ("6.21.4", 67),           # CPU / memory exhaustion on crafted PDFs
+    "pypdf": ("7.2.0", 68),           # CPU / memory exhaustion on crafted PDFs
     "urllib3": ("2.8.0", 8),           # decompression / chunk DoS (the dulwich pool)
     "cryptography": ("50.0.0", 7),
     "pymongo": ("4.18.3", 5),          # BSON regex over-read (GHSA-98qm-wvgf-w4cf)

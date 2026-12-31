@@ -253,6 +253,7 @@ def test_sad_group_tools_answer_every_malformed_call(tmp_path, monkeypatch):
         "metadata_export": {"path": root, "format": "csv"},
         "metadata_export_file": {"path": root, "out": root + "/m.json"},
         "metadata_remove": {"path": root + "/a.txt"},
+        "watermark_scan": {"path": root},
         "duplicates_scan": {"path": root},
         "duplicates_scans": {"max_scans": 2, "offset": 1},
         "duplicates_groups": {"path": root, "max_groups": 2, "offset": 1},

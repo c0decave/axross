@@ -41,6 +41,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core import background_net as BN
 from core import self_update as SU
 from core.i18n import tr
 from ui.close_corner import add_close_corner
@@ -70,6 +71,18 @@ def schedule_start_check(window, delay_ms: int = START_CHECK_DELAY_MS) -> None:
     """The check at start, *delay_ms* after the event loop runs (main.py
     calls this once the window is shown)."""
     QTimer.singleShot(delay_ms, window.start_update_check)
+
+
+def _logged(manual: bool):
+    """Around a worker's requests: those of the check axross started itself go
+    into the log of background connections; a click's do not."""
+    import contextlib
+
+    if manual:
+        return contextlib.nullcontext()
+    from core import background_app
+
+    return background_app.gate().session("update_check")
 
 
 def _stored(store, *args) -> None:
@@ -104,6 +117,7 @@ class UpdateController(QObject):
         self._manual = False
         self._dismissed = False
         self._start_check_ran = False
+        self._unattended = False  # the next download follows the check axross started itself
         self._check_job = ScanJob(self)
         self._check_job.finished.connect(self._on_checked)
         self._download_job = ScanJob(self, formatter=self._progress_text)
@@ -155,11 +169,19 @@ class UpdateController(QObject):
         if self._start_check_ran:
             return False
         self._start_check_ran = True
-        allowed, reason = SU.start_check_allowed()
-        if not allowed:
-            log.info("update check at start skipped: %s", reason)
+        from core import background_app
+
+        gate = background_app.gate()
+        blocked = SU.blocked_reason()
+        if blocked:
+            log.info("update check at start skipped: %s", blocked)
+            gate.refuse("update_check", "not allowed here: " + blocked.split(" (")[0])
             return False
-        return self._check(manual=False)
+        started: list[bool] = []
+        # Asked for first (core.background_net): now, after the user's answer, or not at all.
+        gate.request("update_check", lambda: started.append(self._check(manual=False)),
+                     window=self.parent())
+        return any(started)
 
     def check_now(self) -> bool:
         """Help > Check for Updates…, Settings > Updates > Check Now."""
@@ -172,7 +194,8 @@ class UpdateController(QObject):
         factory, current = self.opener_factory, self.current_version
 
         def work(_cancel, _report):
-            return SU.check(current, opener=factory())
+            with _logged(manual):
+                return SU.check(current, opener=factory())
 
         self._set(CHECKING, tr("Checking for updates…"))
         self._check_job.start(work)
@@ -209,6 +232,7 @@ class UpdateController(QObject):
             message += "\n" + self._no_build_message(inst)
         self._set(AVAILABLE, message)
         if not self._manual and not skipped and SU.auto_download() and self.has_build(inst):
+            self._unattended = True
             self.download()
 
     def has_build(self, inst=None) -> bool:
@@ -225,6 +249,7 @@ class UpdateController(QObject):
 
     # -- the download -----------------------------------------------------------------
     def download(self) -> bool:
+        unattended, self._unattended = self._unattended, False
         if self.release is None or self._download_job.running or self.state == DOWNLOADING:
             return False
         inst = self.install()
@@ -240,8 +265,9 @@ class UpdateController(QObject):
 
         def work(cancel, report):
             flag = types.SimpleNamespace(is_set=cancel)
-            return SU.update(release, inst, opener=factory(), cancel=flag, current=current,
-                             progress=lambda done, total: report(done, total, ""))
+            with _logged(manual=not unattended):
+                return SU.update(release, inst, opener=factory(), cancel=flag, current=current,
+                                 progress=lambda done, total: report(done, total, ""))
 
         self._dismissed = False
         self._set(DOWNLOADING, tr("Downloading {name} {version}…").format(
@@ -604,9 +630,8 @@ class UpdatesPage(_FormPage):
         super().__init__(window, parent)
         self.check_box = QCheckBox(tr("Check for updates at start"))
         self.check_box.setToolTip(tr(
-            "One request to api.github.com, in the background, after the window is shown – and, "
-            "at most once a day, one for the phone companion app's releases when a phone "
-            "connects in Messages"))
+            "Looks for a new version of axross: one request to api.github.com, in the background, "
+            "after the window is shown") + " - " + tr("axross asks first (Help → Background Connections)."))
         self.check_box.setChecked(SU.check_at_start())
         self.auto_box = QCheckBox(tr("Download updates automatically"))
         self.auto_box.setToolTip(tr(
@@ -621,6 +646,25 @@ class UpdatesPage(_FormPage):
         form = QFormLayout()
         form.addRow(tr("Start"), self.check_box)
         form.addRow("", self.auto_box)
+        # The switch is about axross's own check: the others are shown beside it.
+        self.other_checks = _note("")
+        self.connections_button = QPushButton(tr("Background Connections…"))
+        self.connections_button.clicked.connect(self._open_connections)
+        others = QHBoxLayout()
+        others.addWidget(self.other_checks, 1)
+        others.addWidget(self.connections_button)
+        form.addRow(tr("Other checks"), others)
+        self.still_allowed = QWidget()
+        still = QHBoxLayout(self.still_allowed)
+        still.setContentsMargins(0, 0, 0, 0)
+        self.still_allowed_label = _note("")
+        self.stop_all_button = QPushButton(tr("Stop them all"))
+        self.stop_all_button.clicked.connect(self._stop_other_checks)
+        still.addWidget(self.still_allowed_label, 1)
+        still.addWidget(self.stop_all_button)
+        self.still_allowed.hide()
+        form.addRow("", self.still_allowed)
+        self.check_box.toggled.connect(lambda _on: self._show_other_checks())
         row = QHBoxLayout()
         row.addWidget(self.check_now_button)
         row.addWidget(self.last_label, 1)
@@ -649,8 +693,44 @@ class UpdatesPage(_FormPage):
             "with the axross release key, before anything is replaced.")))
         if controller is not None:
             controller.changed.connect(self._show_last)
+        self._show_other_checks()
         self._show_last()
         self._finish()
+
+    def _show_other_checks(self) -> None:
+        from core import background_app
+        from ui.background_net_ui import purpose_name
+
+        gate = background_app.gate()
+        states = {BN.ASK: tr("Ask every time"), BN.ALLOW: tr("Always allow"), BN.NEVER: tr("Never")}
+        pids = ("companion_check", "packs_check")
+        self.other_checks.setText("\n".join(
+            f"{purpose_name(pid)}: {states[gate.policy(pid)]}" for pid in pids))
+        allowed = [purpose_name(pid) for pid in pids if gate.policy(pid) == BN.ALLOW]
+        self.still_allowed_label.setText(
+            tr("Still allowed: {checks}.").format(checks="; ".join(allowed)) if allowed else "")
+        self.still_allowed.setVisible(bool(allowed) and not self.check_box.isChecked())
+
+    def _stop_other_checks(self) -> None:
+        from core import background_app
+
+        for pid in ("companion_check", "packs_check"):
+            try:
+                background_app.gate().set_policy(pid, BN.NEVER)
+            except OSError:
+                log.warning("The setting cannot be written", exc_info=True)
+        self._show_other_checks()
+
+    def _open_connections(self) -> None:
+        show = getattr(self._window, "show_background_connections", None)
+        if callable(show):
+            show()
+            return
+        from core import background_app
+        from ui.background_net_ui import LogDialog
+
+        LogDialog(background_app.gate(), self).exec()
+        self._show_other_checks()
 
     def _controller(self) -> UpdateController | None:
         getter = getattr(self._window, "update_controller", None)

@@ -25,6 +25,8 @@ import html
 import logging
 import posixpath
 import re
+import threading
+import time
 import unicodedata
 
 from core import markdown_doc as MD
@@ -228,10 +230,89 @@ def unescaped_info(info: str) -> str:
                             info)
 
 
-def _code_label(lang: str) -> str:
+#: Seconds one mermaid diagram may take to be laid out, all of them of one page, and how many a page draws:
+#: a page full of them is not held up (a diagram that does not fit these is shown as its source, said so).
+MERMAID_SECONDS = 1.5
+MERMAID_PAGE_SECONDS = 6.0
+MERMAID_BLOCKS = 24
+_MERMAID_CACHE: dict = {}
+#: What one file may still draw: the seconds and the blocks left, from its first piece (to_html_parts with
+#: first_details 0 begins a file) to the first piece of the next - the pieces of a long file are made one after
+#: another, each with an env of its own. Both are used by worker threads: under the lock.
+_MERMAID_WINDOW = {"left": MERMAID_PAGE_SECONDS, "count": 0}
+_MERMAID_LOCK = threading.Lock()
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+def new_mermaid_page() -> None:
+    """A file's first piece begins: it has its seconds and its blocks again."""
+    with _MERMAID_LOCK:
+        _MERMAID_WINDOW["left"], _MERMAID_WINDOW["count"] = MERMAID_PAGE_SECONDS, 0
+
+
+def mermaid_drawn(source: str, palette: dict, env) -> tuple[str | None, str]:
+    """``(data: address of the SVG, "")`` of the mermaid *source* drawn in the page's colours
+    (core.mermaid - native, no script, nothing loaded), or ``(None, why)`` - the block then shows
+    its source. Bounded: MERMAID_SECONDS a diagram, MERMAID_PAGE_SECONDS and MERMAID_BLOCKS a page
+    (*env*); what was drawn is kept (the editor draws again at each pause)."""
+    try:
+        from core import mermaid
+        from core.mermaid_layout import TooSlow
+        from core.mermaid_parse import NotDrawn, Unsupported
+    except ImportError:  # pragma: no cover - an export without it
+        return None, ""
+    key = (source, *(palette.get(k) for k in ("page_bg", "text", "link", "muted")))
+    with _MERMAID_LOCK:
+        hit = _MERMAID_CACHE.get(key)
+    if hit is not None:
+        return hit
+    if env.get("no_diagrams"):  # (a caller on the window's thread: what is not drawn yet is not drawn now)
+        return None, ""
+    state = _MERMAID_WINDOW
+    with _MERMAID_LOCK:
+        if state["count"] >= MERMAID_BLOCKS:
+            return None, tr_text("not drawn: more than {count} diagrams on the page").format(count=MERMAID_BLOCKS)
+        if state["left"] < 0.2:
+            return None, tr_text("not drawn: the page's diagrams took their time")
+        state["count"] += 1
+        seconds = min(MERMAID_SECONDS, state["left"])
+    began = _now()
+    keep = True
+    try:
+        svg = mermaid.to_svg(source, palette, seconds)
+        hit = ("data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode("ascii"), "")
+    except TooSlow:
+        hit, keep = (None, tr_text("not drawn: it takes too long to lay out")), seconds >= MERMAID_SECONDS
+    except NotDrawn as exc:
+        hit = (None, str(exc))
+    except Unsupported as exc:
+        hit = (None, tr_text("not drawn: {why}").format(why=exc))
+    except (Exception, RecursionError):  # noqa: BLE001 - never a fault of the page
+        log.warning("A mermaid diagram could not be drawn", exc_info=True)
+        hit = (None, tr_text("not drawn: it could not be drawn"))
+    with _MERMAID_LOCK:
+        state["left"] -= _now() - began
+        if keep:
+            while len(_MERMAID_CACHE) >= 48:
+                _MERMAID_CACHE.pop(next(iter(_MERMAID_CACHE)), None)
+            _MERMAID_CACHE[key] = hit
+    return hit
+
+
+def _code_label(lang: str, why: str = "") -> str:
     """The label over a fenced block: its language - a diagram's said to be
-    shown as its source."""
+    shown as its source (*why*: a mermaid diagram that could not be drawn)."""
     lang = MD.clean(unescaped_info(lang))[:40]
+    if why and lang.lower() == "mermaid":
+        why = MD.clean(why)[:160]
+        try:
+            from core.i18n import tr
+        except ImportError:  # pragma: no cover
+            return f"{lang} – {why}, shown as its source"
+        return tr("{language} – {why}, shown as its source").format(language=lang, why=why)
     if lang.lower() in DIAGRAMS:
         try:
             from core.i18n import tr
@@ -1293,15 +1374,32 @@ def _install_rules(md, dark: bool) -> None:
         gap = _code_gap(tokens, idx, env)
         if lang.lower() == "math":  # (GitHub's other way of writing a math block)
             return math_block(tokens, idx, options, env)
+        why = ""
+        if lang.lower() == "mermaid":
+            address, why = mermaid_drawn(token.content, palette, env)
+            if address:
+                return mermaid_block(address, token.content, env)
         coloured = _highlight(token.content, lang, dark)
         body = coloured if coloured is not None else html.escape(token.content)
-        label = _code_label(lang)
+        label = _code_label(lang, why)
         if env.get("browser") or sum(env.get("boxes") or ()) >= BOXES:
             label = f'<p class="code-label">{html.escape(label)}</p>\n' if label else gap
             return label + code_box(body, env)
         # (its language on the box, the first line in it - a label above it
         # stood apart, nearer the text before)
         return gap + code_box(body, env, label, _last_in_box(tokens, idx))
+
+    def mermaid_block(address: str, source: str, env) -> str:
+        """A drawn mermaid diagram: its picture (the SVG as a data: image - for the window the view reads
+        it, scales it to the page's width, a click shows it whole; Copy Mermaid Source on its menu) and, on
+        a page for a browser, its source in a closed <details>."""
+        alt = html.escape(tr_text("Mermaid diagram"))
+        if env.get("browser"):
+            env.setdefault("images", {})[address] = address
+            return (f'<div class="mermaid-diagram"><img src="{address}" alt="{alt}" style="max-width: 100%; height: auto">'
+                    f'<details><summary>{html.escape(tr_text("Mermaid source"))}</summary>'
+                    f'<pre><code>{html.escape(source)}</code></pre></details></div>\n')
+        return f'<p><img src="{address}" alt="{alt}" title="{alt}" /></p>\n'
 
     def code_block(tokens, idx, options, env):
         return _code_gap(tokens, idx, env) + code_box(html.escape(tokens[idx].content), env,
@@ -1674,13 +1772,14 @@ def _left_to_right(rule):
     return made
 
 
-def to_html(doc: MD.Document, dark: bool = False) -> str:
-    """The HTML of *doc* for Qt (see the module docstring)."""
-    return "<html><body>" + "".join(to_html_parts(doc, dark, 0)) + "</body></html>"
+def to_html(doc: MD.Document, dark: bool = False, diagrams: bool = True) -> str:
+    """The HTML of *doc* for Qt (see the module docstring). *diagrams* false: a Mermaid diagram not drawn
+    already is its source (for a caller on the window's thread - nothing is laid out there)."""
+    return "<html><body>" + "".join(to_html_parts(doc, dark, 0, diagrams=diagrams)) + "</body></html>"
 
 
 def to_html_parts(doc: MD.Document, dark: bool = False, blocks: int = 2500, toggled=frozenset(),
-                  hidden: dict | None = None, first_details: int = 0) -> list[str]:
+                  hidden: dict | None = None, first_details: int = 0, diagrams: bool = True) -> list[str]:
     """The HTML of *doc* for Qt in parts (bodies without ``<html>``) of about
     *blocks* blocks each (paragraphs, list items, table cells - 0: one part),
     cut between blocks of the page's top level only: Qt lays out what it is
@@ -1688,6 +1787,8 @@ def to_html_parts(doc: MD.Document, dark: bool = False, blocks: int = 2500, togg
     event-loop turn). A ``<details>`` is folded (fold_details: *toggled*
     the numbers of those a click turned)."""
     md = doc.parser
+    if not first_details:
+        new_mermaid_page()
     _install_rules(md, dark)
     _mark_task_lists(doc.tokens)
     folded = fold_details(doc.tokens, toggled, hidden, first_details)
@@ -1708,7 +1809,7 @@ def to_html_parts(doc: MD.Document, dark: bool = False, blocks: int = 2500, togg
 
     counter, parts = [0], []
     for begin, end, opened, closed in ranges:
-        body = md.renderer.render(_part_tokens(tokens, begin, end, opened, closed), md.options, {"browser": False})
+        body = md.renderer.render(_part_tokens(tokens, begin, end, opened, closed), md.options, {"browser": False, "no_diagrams": not diagrams})
         if opened:  # (a part going on inside a container: see _part_ranges - ui.markdown_view looks for this)
             body = CONTINUED + body
         body = _ID.sub(lambda match: _anchor(match, counter), body)
@@ -1954,7 +2055,8 @@ def _in_bands(tokens: list) -> list:
     for token in tokens:
         if token.type not in ("fence", "code_block") \
                 or (token.content.count("\n") <= BOXED_LINES and _weighed(token.content) <= BOXED_CHARS) \
-                or (token.info or "").strip().lower().startswith("math"):
+                or (token.info or "").strip().lower().startswith("math") \
+                or ((token.info or "").strip().lower().startswith("mermaid") and len(token.content) <= 40_000):
             out.append(token)
             continue
         lines = token.content.splitlines(keepends=True)
@@ -2526,14 +2628,15 @@ def export_body(doc: MD.Document, dark: bool = False, images: dict | None = None
     _install_rules(md, dark)
     _mark_task_lists(doc.tokens)
     _directions(doc.tokens)
+    images = {} if images is None else images  # (the diagrams drawn are put in it: they are data: images)
     try:
-        body = md.renderer.render(doc.tokens, md.options, {"browser": True, "images": images or {}})
+        body = md.renderer.render(doc.tokens, md.options, {"browser": True, "images": images})
     except (Exception, RecursionError) as exc:  # noqa: BLE001 - a block's fault: the text as written,
         if not doc.source:  # never a traceback
             raise
         log.warning("A page could not be rendered; shown as written", exc_info=True)
         written = MD.as_written(doc.source, exc, md)
-        body = md.renderer.render(written.tokens, md.options, {"browser": True, "images": images or {}})
+        body = md.renderer.render(written.tokens, md.options, {"browser": True, "images": images})
     return safe_page(by_blocks(lambda piece: _TASK.sub(_task, piece), body), images)
 
 
@@ -2541,6 +2644,7 @@ def export_html_pieces(docs, title: str = "", dark: bool = False, images: dict |
     """export_html's page of the Documents *docs* - a long text's pieces, parsed one after another
     (ui.markdown_view.parsed_pieces): the page in pieces, each piece's tokens let go once its body is made
     (all of a text of 4 MB parsed at once held 700 MiB more)."""
+    new_mermaid_page()
     bodies, first = [], None
     for doc in docs:
         if first is None and doc.headings:

@@ -480,55 +480,53 @@ def _lightness() -> int:
 
 @pytest.mark.parametrize("scheme, light", [(None, True), ("light", True), ("dark", False)])
 def test_sad_a_fresh_home_gets_the_desktops_scheme_light_when_unknown(scheme, light, _look, monkeypatch):
-    """ui/standalone_app.py took prefs.theme or "classic": a fresh home was always dark."""
+    """ui/standalone_app.py took prefs.theme or "classic": a fresh home was always dark. (0.17.6: Automatic is
+    the Light or the Dark page theme, the whole window in it - ui.markdown_chrome.)"""
+    from ui import markdown_theme_ui as TU
     from ui import standalone_app as SA
     from ui import themes
 
+    TU.hub()._theme = "auto"
     monkeypatch.setattr(themes, "system_scheme", lambda: scheme)
-    assert SA.apply_theme(APP, name="axross-markdown") == "modern"
+    assert SA.apply_theme(APP, name="axross-markdown") == ("markdown:light" if light else "markdown:dark")
     assert (_lightness() > 128) == light, _lightness()
 
 
-def test_sad_view_theme_is_chosen_applied_and_kept_in_the_programs_own_settings(_look, monkeypatch):
+def test_sad_the_old_window_theme_setting_is_ignored_and_the_one_theme_is_the_pages(_look, monkeypatch):
+    """0.17.6: there is one theme. A settings file with the old window theme ("theme": "hacker") keeps its
+    page theme and nothing of the window theme applies."""
     import json
 
+    from ui import markdown_theme_ui as TU
     from ui import standalone_app as SA
     from ui import themes
-    from ui.markdown_app import NAME, MarkdownApp
+    from ui.markdown_app import NAME
 
-    monkeypatch.setattr(themes, "system_scheme", lambda: None)
-    SA.apply_theme(APP, name=NAME)
-    viewer = MarkdownApp().open_paths([""])[0]
-    assert viewer.view_button is not None and viewer.view_button.text() == "&View"
-    menu = viewer.view_button.menu()
-    # (0.17.0: the page's Theme first - tests/test_markdown_themes.py -, the window's after it)
-    theme_menu = next(action.menu() for action in menu.actions()
-                      if action.menu() is not None and action.menu().objectName() == "window_theme")
-    theme_menu.aboutToShow.emit()
-    actions = {action.data(): action for action in theme_menu.actions()}
-    assert set(actions) == {theme_id for theme_id, _label in themes.THEME_CHOICES}
-    assert actions["modern"].isChecked()
-    actions["modern-dark"].trigger()
-    assert _lightness() < 100
-    stored = json.loads(SA.settings_file(NAME).read_text(encoding="utf-8"))
-    assert stored["theme"] == "modern-dark" and str(SA.settings_file(NAME)).startswith(str(_look))
-    SA.apply_theme(APP, "modern", NAME)
-    assert _lightness() > 128
-    assert SA.apply_theme(APP, name=NAME) == "modern-dark"  # (a new start: the theme kept)
-    theme_menu.aboutToShow.emit()
-    assert next(a for a in theme_menu.actions() if a.data() == "modern-dark").isChecked()
+    path = SA.settings_file(NAME)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"theme": "hacker", "page_theme": "paper"}), encoding="utf-8")
+    monkeypatch.setattr(themes, "system_scheme", lambda: "dark")
+    TU.hub()._theme = TU.stored_theme() if TU.standalone() else "paper"
+    monkeypatch.setattr(TU, "standalone", lambda: True)
+    TU.hub()._theme = TU.stored_theme()
+    assert TU.hub().theme_id() == "paper"
+    assert SA.apply_theme(APP, name=NAME) == "markdown:paper"
+    assert "#00ff41" not in APP.styleSheet().lower()
+    TU.hub()._theme = "auto"
 
 
-def test_sad_modern_follows_the_desktop_when_it_turns_dark(_look, monkeypatch):
+def test_sad_automatic_follows_the_desktop_when_it_turns_dark(_look, monkeypatch):
     from PyQt6.QtCore import Qt
 
+    from ui import markdown_theme_ui as TU
     from ui import standalone_app as SA
     from ui import themes
 
+    TU.hub()._theme = "auto"
     scheme = ["light"]
     monkeypatch.setattr(themes, "system_scheme", lambda: scheme[0])
-    SA.apply_theme(APP, name="axross-markdown-test")
-    SA.follow_system_scheme(APP, "axross-markdown-test")
+    SA.apply_theme(APP, name="axross-markdown")
+    SA.follow_system_scheme(APP, "axross-markdown")
     assert _lightness() > 128
     scheme[0] = "dark"
     try:

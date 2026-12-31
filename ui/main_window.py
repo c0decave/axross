@@ -47,6 +47,7 @@ from ui import themes, window_prefs
 from ui.state_files import MAX_UI_STATE_BYTES, _read_json_file, _write_private_text  # noqa: F401 - also used from here
 from ui.analysis_dock import DOCK_TITLE as ANALYSIS_DOCK_TITLE
 from ui.bookmark_edit_dialog import BookmarkEditDialog
+from ui.document_bookmarks import DocumentBookmarks
 from ui.close_corner import add_close_corner
 from ui.disconnected_pane import KIND_PANE, KIND_TERMINAL, DisconnectedPanePlaceholder
 from ui.dock_bindings import SESSION_KEY as DOCK_BINDINGS_KEY
@@ -71,6 +72,7 @@ from ui.themes import (  # noqa: F401  (theme constants stay importable from her
     DARK_THEME,
     HACKER_THEME,
 )
+from ui import notepad_editor  # noqa: F401 - adds its entries to the editors
 from ui.toolbar_order import TOOL_ID_PROPERTY
 from ui.transfer_dock import TransferDock
 
@@ -90,6 +92,9 @@ if TYPE_CHECKING:
     from core.ssh_client import UnknownHostKeyError
 
 log = logging.getLogger(__name__)
+
+#: The entries of one level of Bookmarks > Documents, at most.
+BOOKMARK_MENU_LIMIT = 25
 
 #: Journal events Ctrl+Z reads (core.operation_journal caps the read at
 #: 4 MiB as well): enough for the batch of a move of a few thousand files.
@@ -503,6 +508,26 @@ class _DockCloseWatch(QObject):
         return False
 
 
+def _note_job_result(window, job_id: str, ok: bool | None) -> None:
+    """A run the schedule started (not "Run Now") goes into the log of
+    background connections - without its name, which may name files."""
+    started = getattr(window, "_scheduler_unattended", None)
+    if not started or job_id not in started:
+        return
+    started.discard(job_id)
+    if ok is not None:
+        from core import background_app
+
+        background_app.gate().note("scheduled_job", result="ok" if ok else "failed")
+
+
+def _note_reconnect(profile, result: str) -> None:
+    from core import background_app
+
+    background_app.gate().note("reconnect", getattr(profile, "host", ""), getattr(profile, "port", 0) or 0,
+                               result)
+
+
 class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWindow):
     """Main application window with file panes."""
 
@@ -541,6 +566,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
 
         on_save_failure(GuiCall(self._store_not_saved))
         self._bookmark_manager = BookmarkManager()
+        self._document_bookmarks = DocumentBookmarks(self)
         # In-flight async connect handles; we pin them here so Qt
         # doesn't tear the worker threads down mid-run. Older tasks
         # drain off this list once their threads have actually exited.
@@ -743,6 +769,14 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         connect_action.setObjectName("axConnectionManagerAction")
         connect_action.triggered.connect(self._on_connect)
         self._menu_icon(connect_action, "connection-manager")
+
+        # The running virtual machines of this computer and of the hosts open here (core.vm).
+        vm_action = file_menu.addAction(tr("Virtual Mac&hines…"))
+        vm_action.setObjectName("axVirtualMachinesAction")
+        vm_action.setToolTip(tr("Find running VirtualBox, VMware, QEMU/KVM and Hyper-V machines, here or on "
+                                "a host you have an SSH session to, and open their files or a shell"))
+        vm_action.triggered.connect(self._open_vm_dialog)
+        self._menu_icon(vm_action, "server")
 
         # A saved connection copied into a new one (as Quick Connect's
         # right-click "Clone Config…"); found in Ctrl+K as well.
@@ -1088,6 +1122,13 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             lambda _checked=False: self._open_sqlite_browser())
         self._menu_icon(self._sqlite_browser_action, "database")
         pane_menu.aboutToShow.connect(self._sync_sqlite_browser_action)
+        # Our editor (core.notepad), in the active pane's folder.
+        self._notepad_action = pane_menu.addAction(tr("Start Notepad Here"))
+        self._notepad_action.setObjectName("axNotepadHereAction")
+        self._notepad_action.triggered.connect(
+            lambda _checked=False: self._start_notepad_here())
+        self._menu_icon(self._notepad_action, "notepad")
+        pane_menu.aboutToShow.connect(self._sync_notepad_action)
 
         pane_menu.addSeparator()
 
@@ -1138,6 +1179,14 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         sift_action.setIcon(_menu_icon("analysis"))  # again on a theme change
         sift_action.triggered.connect(lambda _checked=False: self.analyse_active_with_sift())
         self._analyse_sift_action = sift_action
+        fetch_action = tools_menu.addAction(tr("Fetch A&pp…"))
+        fetch_action.setObjectName("axFetchAppAction")
+        fetch_action.setToolTip(
+            tr("Get an app from F-Droid or from a GitHub / GitLab project, with its hash and "
+               "signature checked, and look inside it")
+        )
+        fetch_action.triggered.connect(lambda _checked=False: self._show_fetch_app())
+        self._menu_icon(fetch_action, "download")
         start_agent_action = tools_menu.addAction(tr("Start &Agent"))
         start_agent_action.setToolTip(
             tr("Open the Agent with a new conversation for the active pane's folder")
@@ -1236,6 +1285,14 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                "Bluetooth"))
         self._messages_action.triggered.connect(lambda _checked=False: self._open_messages())
         self._menu_icon(self._messages_action, "chat")
+        # Watermarks, tracking IDs and provenance of the active pane's
+        # selection (docs/WATERMARK-SPY.md).
+        self._watermark_action = tools_menu.addAction(tr("&Watermark Spy…"))
+        self._watermark_action.setToolTip(
+            tr("Look for watermarks, tracking fingerprints, provenance and AI marks in the "
+               "selected files"))
+        self._watermark_action.triggered.connect(lambda _checked=False: self._open_watermark_spy())
+        self._menu_icon(self._watermark_action, "shield")
         metadata_settings_action = tools_menu.addAction(tr("&Metadata Settings…"))
         metadata_settings_action.setToolTip(
             tr("How Remove Metadata writes (in place or a cleaned copy) and whether it asks first")
@@ -1321,6 +1378,11 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         check_updates_action = help_menu.addAction(tr("Check for &Updates…"))
         check_updates_action.setToolTip(tr("Ask GitHub for a newer axross release"))
         check_updates_action.triggered.connect(lambda _checked=False: self.check_for_updates())
+        background_action = help_menu.addAction(tr("Back&ground Connections…"))
+        background_action.setObjectName("axBackgroundNetAction")
+        self._menu_icon(background_action, "shield")
+        background_action.setToolTip(tr("What axross connected to by itself, and what it may"))
+        background_action.triggered.connect(lambda _checked=False: self.show_background_connections())
         about_action = help_menu.addAction(tr("&About axross"))
         about_action.triggered.connect(self._show_about)
         self._icon_plain_menu_entries()
@@ -1779,6 +1841,13 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             return
         pane.pack_selection(None)
 
+    def _open_watermark_spy(self):
+        pane = self._active_pane
+        if pane is None or not hasattr(pane, "open_watermark_spy"):
+            self.statusBar().showMessage(tr("No file pane is active."), 5000)
+            return None
+        return pane.open_watermark_spy()
+
     def _metadata_from_toolbar(self, _checked: bool = False) -> None:
         pane = self._active_pane
         if pane is None:
@@ -2018,6 +2087,8 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         # into the bookmarked folder.
         self._bookmark_sidebar.bookmark_drop_requested.connect(self._on_bookmark_drop)
         self._bookmark_sidebar.transfer_drop_requested.connect(self._on_bookmark_transfer_drop)
+        self._bookmark_sidebar.document_drop_requested.connect(self._on_document_drop)
+        self._bookmark_sidebar.document_action.connect(self._document_bookmarks.action)
         # Keep the toolbar button's checked state in step with the dock,
         # however it was toggled (F12, menu, the dock's own X).
         self._bookmark_sidebar.visibilityChanged.connect(self._bookmarks_btn.setChecked)
@@ -2294,6 +2365,30 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 tr("Could not start {program}").format(program=argv[0] if argv else "?"), 5000)
         return term
 
+    def _show_fetch_app(self) -> None:
+        """Tools > Fetch App…: one non-modal window, raised when open. The
+        paranoid security mode forbids fetching (the network)."""
+        from core.security_mode import is_paranoid
+
+        if is_paranoid():
+            QMessageBox.information(
+                self, tr("Fetch App"),
+                tr("The security mode 'paranoid' blocks fetching apps from the network. "
+                   "Analyse App on a local file still works."))
+            return
+        from ui.fetch_app_dialog import FetchAppDialog
+
+        dialog = getattr(self, "_fetch_app_dialog", None)
+        if dialog is None:
+            dialog = FetchAppDialog(self)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.destroyed.connect(lambda *_: setattr(self, "_fetch_app_dialog", None))
+            dialog.fetched.connect(self.open_local_folder)
+            self._fetch_app_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
     def open_local_folder(self, path: str) -> None:
         """A new local pane on *path* in the current workspace (a mounted
         disk image, for one)."""
@@ -2324,6 +2419,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         a bookmark (its profile) and shows the file's folder. It opened the
         folder and selected nothing, and a backslash in a local name sent
         it to a folder that is not there (tag_ui.split_tagged_path)."""
+        from core.operation_journal import connection_key
         from ui.tag_ui import split_tagged_path
 
         pane = self._active_pane if self._active_pane in self._panes else None
@@ -2333,9 +2429,20 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             self._set_active_pane(pane)
             pane.reveal_path(entry.path)
             return
-        if pane is None or pane.backend.name != entry.backend_name:
-            pane = next((p for p in self._panes if not isinstance(p.backend, LocalFS)
-                         and p.backend.name == entry.backend_name), None)
+        # A guest channel has no profile: its tags are found by the machine's name, as
+        # long as only one open machine is called so.
+        machines = {connection_key(p.backend) for p in self._panes
+                    if type(p.backend).__module__ == "core.vm.backend"
+                    and p.backend.name == entry.backend_name}
+
+        def shows(candidate) -> bool:
+            if not entry.profile_name and len(machines) == 1:
+                if type(candidate.backend).__module__ == "core.vm.backend":
+                    return candidate.backend.name == entry.backend_name
+            return self._pane_is_connection(candidate, entry.backend_name, entry.profile_name)
+
+        if pane is None or not shows(pane):
+            pane = next((p for p in self._panes if shows(p)), None)
         if pane is not None:
             self._set_active_pane(pane)
             pane.reveal_path(entry.path)
@@ -3954,6 +4061,24 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         self._active_pane._open_as_sqlite(path)
         return True
 
+    def _sync_notepad_action(self) -> None:
+        """The Pane menu's entry: off, with the reason, while the active pane
+        is not a local folder."""
+        from ui.menu_tips import set_enabled
+
+        pane = getattr(self, "_active_pane", None)
+        offered = getattr(pane, "_notepad_offered", None)
+        set_enabled(self._notepad_action, offered is not None and offered(),
+                    tr("Notepad opens local files and folders only."))
+
+    def _start_notepad_here(self) -> None:
+        """Pane > Start Notepad Here."""
+        start = getattr(getattr(self, "_active_pane", None), "start_notepad_here", None)
+        if start is None:
+            self.statusBar().showMessage(tr("No file pane is active."), 5000)
+            return
+        start()
+
     def _open_android_device(self):
         """Pane > Android Device…: the window of the active pane's phone."""
         pane = getattr(self, "_active_pane", None)
@@ -4019,6 +4144,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         pane.paste_requested.connect(lambda p=pane: self._paste_cut_into(p))
         pane.drop_transfer_requested.connect(self._on_drop_transfer)
         pane.bookmark_requested.connect(self._on_bookmark_request)
+        pane.document_bookmark_requested.connect(self._on_pane_document_bookmarks)
         pane.close_requested.connect(lambda p=pane: self._close_pane(p))
         pane.set_as_target_requested.connect(lambda p=pane: self._set_target_pane(p))
         pane.pane_drop_requested.connect(self._on_pane_drop)
@@ -5217,6 +5343,8 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                         self._terminal_dock.remove_ssh_session(name)
                 if profile is not None:
                     self._release_pane_connection(profile, pane.backend)
+                elif getattr(pane.backend, "line_mode_shell", False):
+                    self._release_vm_backend(pane.backend)
             except Exception:  # noqa: BLE001 — a dead session must not block the switch
                 log.debug("Pane teardown: releasing %s failed", pane, exc_info=True)
             self._close_compare_windows_for(pane)
@@ -5364,6 +5492,10 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
     def _release_idle_connections(self, *_args) -> None:
         """A transfer ended: release the kept connections it was the last
         user of."""
+        for backend in list(getattr(self, "_vm_held", ())):
+            if not self._transfer_manager.busy(backend) and not self._editors_use(backend):
+                self._vm_held.remove(backend)
+                self._release_vm_backend(backend)
         for entry in list(self._deferred_releases):
             profile, backend = entry
             if self._transfer_manager.busy(backend):
@@ -5415,6 +5547,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         a layout teardown pass False: they set their own sizes."""
         if pane not in self._panes or len(self._panes) <= 1:
             return
+        # A VM's guest channel: a user's close asks first while transfers or unsaved edits need it.
+        if equalize and getattr(pane.backend, "line_mode_shell", False) and not self._vm_pane_may_close(pane.backend):
+            return
         held = self._focus_held_by(pane)
 
         profile = self._pane_profiles.pop(pane, None)
@@ -5443,6 +5578,8 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             self._unmount_then_release(handle, profile, pane.backend)
         elif profile is not None:
             self._release_pane_connection(profile, pane.backend)
+        elif getattr(pane.backend, "line_mode_shell", False):
+            self._release_vm_backend(pane.backend)
         self._panes.remove(pane)
         self._close_compare_windows_for(pane)
         was_target = pane is self._target_pane
@@ -5934,6 +6071,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             # The slot it runs for becomes its last run (not the finish):
             # "every 1 h" no longer drifts by each run's length.
             planned[job.job_id] = planned_start(job, now=now)
+            if not hasattr(self, "_scheduler_unattended"):
+                self._scheduler_unattended = set()
+            self._scheduler_unattended.add(job.job_id)
             self._run_scheduled_job(job)
 
     @staticmethod
@@ -6024,6 +6164,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
 
         from core.scheduler import record_result
 
+        _note_job_result(self, job_id, ok)
         started = (getattr(self, "_scheduler_planned", None) or {}).pop(job_id, None)
         job = next((j for j in self._scheduler_jobs if j.job_id == job_id), None)
         if job is None:
@@ -6072,6 +6213,54 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             out.setdefault(getattr(backend, "name", type(backend).__name__), (backend, pane))
         return out
 
+    def _undo_bind(self, plan) -> tuple:
+        """``(plan, by_label, refusal)``: under every label *plan* names, the open connection it
+        was made on - never another one that only has the same name. An older entry names no
+        connection: then the name counts only when it can mean one machine, and never a VM."""
+        from dataclasses import replace
+
+        from core.bookmarks import is_vm_connection
+        from core.operation_journal import connection_key
+
+        by_label = dict(self._backends_by_label())
+        opened = [(getattr(p.backend, "name", type(p.backend).__name__), p.backend, p)
+                  for p in getattr(self, "_panes", ()) if getattr(p, "backend", None) is not None]
+        opened = opened or [(name, b, p) for name, (b, p) in by_label.items()]
+        wanted = [("backend", plan.backend, plan.connection)]
+        if MainWindow._undo_moves_data(plan):
+            wanted.append(("source_backend", plan.source_backend, plan.source_connection))
+        used: dict = {}
+        for field, label, key in wanted:
+            if not label:
+                continue
+            same_name = [c for c in opened if c[0] == label]
+            if key:
+                match = [c for c in opened if connection_key(c[1]) == key]
+            else:
+                match = [c for c in same_name if not is_vm_connection(c[1])]
+                if len({connection_key(c[1]) for c in match}) > 1:
+                    return plan, by_label, tr(
+                        "Several open connections are called {name} and the history does not say "
+                        "which one this was, so nothing was undone. Close all panes of {name} except "
+                        "the one the step was made in and press Ctrl+Z again. Older steps wait "
+                        "behind this one.").format(name=label)
+            if not match:
+                if same_name:
+                    return plan, by_label, tr(
+                        "The connection this was done on is no longer open, so nothing was undone. "
+                        "The open {name} is another one: open the connection of that step and press "
+                        "Ctrl+Z again, or close the panes of {name} to reach older steps, which wait "
+                        "behind this one.").format(name=label)
+                by_label.pop(label, None)  # not open at all: _undo_refusal says it
+                continue
+            slot = label
+            if used.get(slot, key) != key:
+                slot = f"{label} (2)"  # a move between two machines of one name
+            used[slot] = key
+            by_label[slot] = (match[0][1], match[0][2])
+            plan = replace(plan, **{field: slot})
+        return plan, by_label, ""
+
     def _undo_last_operation(self) -> None:
         """Reverse the newest operation that can actually be reversed.
 
@@ -6112,7 +6301,13 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             # An entry restored or deleted in the Trash window is not in
             # the journal; offering it again would block every older one.
             # So would a move whose destination was deleted or replaced.
-            entry = by_label.get(candidate.backend) if candidate.backend else None
+            entry = None
+            if candidate.backend:
+                # Asked of its own machine only: another one of the same name would say
+                # "gone", and the entry would be journaled as skipped.
+                bound, open_now, refusal = MainWindow._undo_bind(self, candidate)
+                if not refusal:
+                    entry = open_now.get(bound.backend)
             if entry is None and not candidate.backend and len(by_label) == 1:
                 entry = next(iter(by_label.values()))
             if entry is None:
@@ -6243,7 +6438,8 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             QMessageBox.information(self, tr("Cannot undo"), plan.reason)
             return
 
-        refusal = self._undo_refusal(plan, self._backends_by_label())
+        _bound, by_label, refusal = MainWindow._undo_bind(self, plan)
+        refusal = refusal or self._undo_refusal(_bound, by_label)
         if refusal:
             QMessageBox.information(self, tr("Cannot undo"), refusal)
             return
@@ -6266,8 +6462,8 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
 
         # Looked up again: while the question was open a reconnect may have
         # replaced a connection, or a pane may have been closed.
-        by_label = self._backends_by_label()
-        refusal = self._undo_refusal(plan, by_label)
+        plan, by_label, refusal = MainWindow._undo_bind(self, plan)
+        refusal = refusal or self._undo_refusal(plan, by_label)
         if refusal:
             QMessageBox.information(self, tr("Cannot undo"), refusal)
             return
@@ -7143,6 +7339,23 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             return
         self._on_bookmark_request(folder, pane.backend.name, pane)
 
+    def _say_doubtful_hit(self, pane, backend_id: str, path: str, index) -> None:
+        """A hit of the name-keyed index opened on a pane that may not be the machine it was
+        found on: name the machine."""
+        from core.operation_journal import connection_key, describe_connection
+
+        if isinstance(pane.backend, LocalFS):
+            return
+        try:
+            found = index.connections_of(None, backend_id, path)  # None: the default index
+        except Exception as exc:  # noqa: BLE001 - an unreadable index only costs the note
+            log.debug("index: cannot read a hit's connection: %s", exc)
+            found = set()
+        if found != {connection_key(pane.backend)}:
+            self.statusBar().showMessage(tr(
+                "Shown on {machine}. The index cannot tell whether the hit was found on this "
+                "machine.").format(machine=describe_connection(pane.backend)), 12000)
+
     def _on_cas_open(self, backend_id: str, path: str, *, folder: bool = False) -> None:
         """Same routing as the metadata search: navigate the active
         pane to the file's directory (*folder*: to *path* itself) when the
@@ -7163,6 +7376,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             return
         try:
             pane.navigate_async(path if folder else pane.backend.parent(path))
+            from core import cas
+
+            self._say_doubtful_hit(pane, backend_id, path, cas)
         except OSError as exc:
             QMessageBox.warning(
                 self,
@@ -7221,6 +7437,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 pane.navigate_async(path)
             else:
                 pane.reveal_path(path)
+            from core import metadata_index
+
+            self._say_doubtful_hit(pane, backend_id, path, metadata_index)
         except OSError as exc:
             QMessageBox.warning(
                 self,
@@ -7341,6 +7560,12 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
     def _save_smart_folder(self, name: str, data: dict) -> None:
         from core.bookmarks import new_smart_folder
 
+        for scope in data.get("scopes") or []:
+            if any(p.backend.name == scope.get("backend_name")
+                   and self._pane_profile_name(p) == scope.get("profile_name", "")
+                   and self._vm_bookmark_refused(p)
+                   for p in self._panes if scope.get("backend_name") != "Local"):
+                return
         self._bookmark_manager.add(new_smart_folder(name, data))
         self._rebuild_bookmarks_menu()
         self.statusBar().showMessage(
@@ -7372,11 +7597,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             if scope["backend_name"] == "Local":
                 choices.append(ScopeChoice(LocalFS(), scope["path"]))
                 continue
-            pane = next(
-                (p for p in self._panes
-                 if not isinstance(p.backend, LocalFS) and p.backend.name == scope["backend_name"]),
-                None,
-            )
+            wanted = Bookmark(name="", path="", backend_name=scope["backend_name"],
+                              profile_name=scope["profile_name"])
+            pane = next((p for p in self._panes if self._pane_serves_bookmark(p, wanted)), None)
             choices.append(
                 ScopeChoice(
                     pane.backend if pane is not None else None,
@@ -8355,8 +8578,10 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             if cwd:
                 entry["cwd"] = cwd
             return entry
-        from core.bookmarks import is_host_profile
+        from core.bookmarks import is_host_profile, is_vm_connection
 
+        if is_vm_connection(None, term.profile):  # a temporary profile: never restorable
+            return None
         if term.profile is not None and not is_host_profile(term.profile):
             entry = {"type": "terminal", "profile": term.profile.name, **keeps}
             # The folder it was sent to (Open Terminal Here): restored, the
@@ -8374,6 +8599,8 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         path - restored, it listed the local disk at that path. It is left
         out now, as a terminal without a profile is."""
         profile = self._pane_profiles.get(pane)
+        if self._is_vm_pane(pane):  # its profile is temporary: nothing could restore it
+            return None
         if not profile and not isinstance(pane.backend, LocalFS):
             log.info("Session: the pane on %s has no saved profile and is not kept",
                      getattr(pane.backend, "name", type(pane.backend).__name__))
@@ -8729,6 +8956,8 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 self._terminal_dock.remove_ssh_session(_terminal_name(last.backend, profile))
             if profile:
                 self._release_pane_connection(profile, last.backend)
+            elif getattr(last.backend, "line_mode_shell", False):
+                self._release_vm_backend(last.backend)
             self._panes.remove(last)
             last.setParent(None)
             last.deleteLater()
@@ -9314,7 +9543,189 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         job.finished.connect(show)
         job.start(lambda _cancelled, _report: proxy_settings.resolve_for_profile(profile))
 
-    def _on_connect(self, _checked: bool = False, *, profile=None, clone_of=None) -> None:
+    # -- Virtual machines (core.vm, ui.vm_dialog) ----------------------------------------------------
+    def _ask_yes_no(self, title: str, text: str) -> bool:
+        from ui.plain_text import plain_message
+
+        box = plain_message(self, QMessageBox.Icon.Warning, title, text,
+                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        return box.exec() == QMessageBox.StandardButton.Yes
+
+    def _unsaved_edits(self, backend) -> bool:
+        """An editor tab or a hex window holds changes to a file of *backend* that are not saved."""
+        from PyQt6 import sip
+
+        editor = getattr(self, "_editor_window", None)
+        if editor is not None and not sip.isdeleted(editor):
+            if any(tab.backend is backend and tab.is_modified() for tab in editor._tabs()):  # noqa: SLF001
+                return True
+        from ui import viewer_window as VW
+
+        return any(getattr(w, "_backend", None) is backend
+                   and getattr(getattr(w, "_hex_widget", None), "is_modified", False)
+                   for w in VW.independent_windows(self))
+
+    def _vm_pane_may_close(self, backend) -> bool:
+        if not self._transfer_manager.busy(backend) and not self._unsaved_edits(backend):
+            return True
+        return self._ask_yes_no(tr("Close the virtual machine?"), tr(
+            "Transfers are still running or changes are not saved. Close the pane anyway? The connection "
+            "stays open until they are done."))
+
+    def _release_vm_backend(self, backend) -> None:
+        """A VM guest-channel pane went: close its backend, which takes back what was changed to get
+        in (on a thread, the hypervisor's tools may take a while) - once nothing uses it any more.
+        What is still held when axross ends is taken back then."""
+        if self._transfer_manager.busy(backend) or self._editors_use(backend):
+            held = self.__dict__.setdefault("_vm_held", [])
+            if backend not in held:
+                held.append(backend)
+            self._watch_held_vms()
+            return
+        import threading
+
+        threading.Thread(target=backend.close, name="vm-undo", daemon=True).start()
+
+    #: How often a connection kept for a closed VM pane is looked at again.
+    VM_HELD_CHECK_MS = 2000
+
+    def _watch_held_vms(self) -> None:
+        """Closing an editor says nothing to the window: look now and then whether a kept VM
+        connection is still in use, so its forward, share or sshd do not stay until quit."""
+        timer = self.__dict__.get("_vm_held_timer")
+        if timer is None:
+            timer = self._vm_held_timer = QTimer(self)
+            timer.setInterval(self.VM_HELD_CHECK_MS)
+            timer.timeout.connect(self._check_held_vms)
+        if not timer.isActive():
+            timer.start()
+
+    def _check_held_vms(self) -> None:
+        for backend in list(self.__dict__.get("_vm_held", ())):
+            if not self._transfer_manager.busy(backend) and not self._editors_use(backend):
+                self._vm_held.remove(backend)
+                self._release_vm_backend(backend)
+        if not self.__dict__.get("_vm_held"):
+            self._vm_held_timer.stop()
+
+    def _vm_hosts(self) -> list:
+        """This computer and one host per SSH session open in this window (GUI thread: attributes only)."""
+        from core.vm import service
+
+        sessions = []
+        for session in self._connection_manager.sessions_snapshot():     # (no liveness probe: GUI thread)
+            if not _is_ssh_session(session):
+                continue
+            transport = getattr(session, "transport", None)
+            try:
+                if transport is None or not transport.is_active():
+                    continue
+            except Exception:  # noqa: BLE001 - a broken transport is no host
+                continue
+            profile = getattr(session, "_profile", None)
+            if getattr(profile, "_host_key_alias", ""):     # a VM reached by axross itself is no host for others
+                continue
+            name = getattr(profile, "name", "") or session.name
+            sessions.append((name, session))
+        return service.hosts_for(sessions)
+
+    def _open_vm_dialog(self, _checked: bool = False) -> None:
+        """File > Virtual Machines…"""
+        from ui.vm_dialog import VmDialog
+
+        dialog = getattr(self, "_vm_dialog", None)
+        if dialog is None:
+            dialog = VmDialog(self, hosts_provider=self._vm_hosts, host_key_prompt=self._confirm_unknown_host,
+                              manager=self._connection_manager)
+            dialog.opened.connect(self._on_vm_opened)
+            dialog.ssh_requested.connect(self._on_vm_ssh)
+            self._vm_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        dialog.refresh()
+
+    def _on_vm_ssh(self, name: str, address: str, user: str) -> None:
+        """The connection dialog, filled in for an ordinary SSH connection to a VM (nothing is saved
+        or sent until the person connects)."""
+        from core.credentials import profile_name_problem
+        from core.profiles import ConnectionProfile, clone_name
+
+        taken = self._profile_manager.list_names()
+        if profile_name_problem(name):
+            name = "VM"
+        if name in taken:
+            name = clone_name(name, taken)
+        self._on_connect(profile=ConnectionProfile(name=name, protocol="sftp", host=address, port=22,
+                                                   username=user), new=True)
+
+    def _on_vm_opened(self, result, opening, want: str) -> None:
+        """The ladder opened a VM: a file pane or a terminal pane on it, the banner saying how."""
+        from core import terminal_here as TH
+        from core.vm import access as vm_access
+
+        backend = result.backend
+        if result.kind != vm_access.GUEST_CHANNEL:
+            vm_access.bind_release(backend, opening)    # the connection's end takes the changes back
+        banner = result.banner
+        log.info("VM opened (%s): %s", result.kind, result.description)
+        for line in result.log:
+            log.info("VM access: %s", line)
+        shell_here = want == "shell" and result.kind in (vm_access.SSH, vm_access.WINRM, vm_access.GUEST_CHANNEL)
+        if shell_here:
+            transport = TH.shell_transport(backend)
+            if transport is not None:
+                label = tr("VM: {name}").format(name=result.vm.name)
+                term = TerminalPaneWidget(
+                    transport=transport, label=label, profile=result.profile,
+                    connection_manager=self._connection_manager if result.profile is not None else None)
+                if result.kind == vm_access.GUEST_CHANNEL:
+                    term._owned_backend = backend      # closed with the pane: the changes are taken back
+                elif result.profile is not None:
+                    term.adopt_connection_reference()  # the ladder's: given back with the pane
+                self._show_new_terminal_pane(term, self._active_pane)
+                self.statusBar().showMessage(banner.replace("\n", " | "), 20000)
+                return
+        if want == "shell":
+            self.statusBar().showMessage(
+                tr("This way into the VM has no shell; its files are opened instead."), 12000)
+        if result.profile is not None:
+            pane = self._add_connected_pane(backend, result.profile, result.password, "", new_pane=True)
+        else:
+            pane = self._add_pane_to_splitter(self._root_splitter, backend)
+        pane.set_banner(banner, banner)
+        self._set_active_pane(pane)
+        self.statusBar().showMessage(banner.replace("\n", " | "), 20000)
+
+    def _recover_vm_leftovers(self) -> None:
+        """At the start: what an axross that ended unexpectedly left in a VM or on its host is taken back,
+        on a thread, and said in the status bar."""
+        import threading
+
+        from core.thread_relay import GuiCall
+
+        say = GuiCall(self._say_vm_recovery)
+
+        def work() -> None:
+            from core.vm import access
+
+            try:
+                notes = access.recover()
+            except Exception:  # noqa: BLE001 - never block the start
+                log.warning("VM access: the recovery of leftovers failed", exc_info=True)
+                return
+            if notes:
+                say(notes)
+
+        threading.Thread(target=work, name="vm-recover", daemon=True).start()
+
+    def _say_vm_recovery(self, notes) -> None:
+        for note in notes:
+            log.info("VM access: %s", note)
+        self.statusBar().showMessage(" | ".join(notes)[:600], 30000)
+
+    def _on_connect(self, _checked: bool = False, *, profile=None, clone_of=None, new: bool = False) -> None:
         """The connection dialog; with *profile* it opens with that profile
         loaded (Quick Connect's "Edit Config…"), with *clone_of* for a new
         profile copied from that one ("Clone Config…")."""
@@ -9323,6 +9734,8 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         dialog = ConnectionDialog(self._profile_manager, parent=self, profile=profile,
                                   clone_of=clone_of)
         dialog.profile_renamed.connect(self._on_profile_renamed)
+        if new:
+            dialog.as_new()
         try:
             if dialog.exec() != ConnectionDialog.DialogCode.Accepted or not dialog.result_profile:
                 return
@@ -10636,6 +11049,10 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         from core import tags as TG
         from core.path_policy import safe_join
 
+        from core.operation_journal import is_temporary_vm
+
+        if is_temporary_vm(target.backend):
+            return
         store = TG.store()
         src, dst = source.backend.name, target.backend.name
         profile = getattr(target, "profile_name", "") or ""
@@ -10856,6 +11273,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         previous_path = pane.current_path
 
         def _on_success(session) -> None:
+            _note_reconnect(profile, "ok")
             self._reconnecting.pop(pane, None)
             if (
                 pane not in self._panes
@@ -10885,6 +11303,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         def _on_failure(exc) -> None:
             self._reconnecting.pop(pane, None)
             log.debug("Auto-reconnect to %s failed: %s", profile.host, exc)
+            _note_reconnect(profile, f"failed: {type(exc).__name__}")
 
         # Unknown host keys are not asked about: a background reconnect
         # refuses them, as it did on the GUI thread.
@@ -10919,6 +11338,20 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             profile_name=profile.name if profile is not None else "",
         )
 
+    def _is_vm_pane(self, pane) -> bool:
+        from core.bookmarks import is_vm_connection
+
+        return is_vm_connection(pane.backend, self._pane_profiles.get(pane))
+
+    def _vm_bookmark_refused(self, pane) -> bool:
+        """A pane of a virtual machine is bookmarked in no way: said in the status bar."""
+        if not self._is_vm_pane(pane):
+            return False
+        from ui.document_bookmarks import vm_refusal
+
+        self.statusBar().showMessage(vm_refusal(pane.backend.name), 8000)
+        return True
+
     def _on_bookmark_request(
         self, path: str, backend_name: str, pane: FilePaneWidget | None = None
     ) -> None:
@@ -10926,6 +11359,8 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             # From a pane's own bookmark button the pane is the sender.
             sender = self.sender()
             pane = sender if isinstance(sender, FilePaneWidget) else None
+        if pane is not None and self._vm_bookmark_refused(pane):
+            return
         existing = self._bookmark_manager.find(path, backend_name)
         if existing is not None:
             # A second "New Bookmark" for the same folder could only be
@@ -10964,6 +11399,25 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             return
         self._rebuild_bookmarks_menu()
 
+    def bookmark_document(self, backend, path: str) -> None:
+        """The editor's and the viewers' Bookmark Document."""
+        self._document_bookmarks.add(backend, [path])
+
+    def _on_pane_document_bookmarks(self, paths: list) -> None:
+        pane = self.sender()
+        if isinstance(pane, FilePaneWidget):
+            self._document_bookmarks.add(pane.backend, paths, pane=pane)
+
+    def _on_document_drop(self, paths: list, source_pane_id: str, group,
+                          index: int | None) -> None:
+        """Files dragged from a pane into the bookmarks."""
+        source = self._pane_by_id(source_pane_id)
+        if source is None:
+            self._drop_status(tr("The dragged items come from a pane that is no longer open."))
+            return
+        self._document_bookmarks.add(source.backend, paths, group=group, index=index,
+                                     pane=source)
+
     def _show_bookmarks_popup(self) -> None:
         """Show the bookmarks menu as a popup at the current cursor position."""
         self._bookmarks_menu.popup(self.cursor().pos())
@@ -10995,11 +11449,21 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         add_action.triggered.connect(self._bookmark_active_dir)
 
         self._menu_icon(add_action, "plus")
+        files_action = self._bookmarks_menu.addAction(tr("Bookmark Selected F&iles"))
+        files_action.setObjectName("axBookmarkSelectedFiles")
+        files_action.setShortcut(QKeySequence("Ctrl+Shift+O"))
+        files_action.triggered.connect(self._bookmark_selected_files)
+        self._menu_icon(files_action, "file")
         manage_action = self._bookmarks_menu.addAction(tr("Manage Bookmarks…"))
         manage_action.triggered.connect(self._manage_bookmarks)
         self._menu_icon(manage_action, "bookmark")
 
-        from core.bookmarks import SECTION_FOLDERS, SECTION_SHELLS, section_nodes
+        from core.bookmarks import (
+            SECTION_DOCUMENTS,
+            SECTION_FOLDERS,
+            SECTION_SHELLS,
+            section_nodes,
+        )
 
         nodes = self._bookmark_manager.tree()
         folders = section_nodes(nodes, SECTION_FOLDERS)
@@ -11014,10 +11478,22 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             sub.setObjectName("axBookmarksShells")
             self._menu_icon(sub.menuAction(), "terminal")
             self._add_bookmark_nodes(sub, shells, SECTION_SHELLS)
+        documents = section_nodes(nodes, SECTION_DOCUMENTS)
+        if documents:
+            if not shells:
+                self._bookmarks_menu.addSeparator()
+            sub = self._bookmarks_menu.addMenu(tr("&Documents"))
+            sub.setObjectName("axBookmarksDocuments")
+            self._menu_icon(sub.menuAction(), "file")
+            self._add_bookmark_nodes(sub, documents, SECTION_DOCUMENTS,
+                                     limit=BOOKMARK_MENU_LIMIT)
 
-    def _add_bookmark_nodes(self, menu: QMenu, nodes: list, section: str | None = None) -> None:
+    def _add_bookmark_nodes(self, menu: QMenu, nodes: list, section: str | None = None,
+                            *, limit: int | None = None) -> None:
         """Fill *menu* with the bookmark tree; groups become submenus,
-        which Qt opens on hover."""
+        which Qt opens on hover. With *limit* a menu shows that many entries
+        at most and then says how many more there are, with Manage
+        Bookmarks… to reach them: hundreds became a menu of many columns."""
         from core.bookmarks import BookmarkGroup
         from ui.icon_provider import icon as _bm_icon
         from ui.plain_text import defused
@@ -11032,7 +11508,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             # (a bidi override or control as U+FFFD, as the pane shows a name)
             return defused(text).replace("<", "").replace(">", "").replace("&", "&&")
 
-        for node in nodes:
+        for node in nodes[:limit]:
             if isinstance(node, BookmarkGroup):
                 group_icon = _bm_icon(node.icon_name or "folder", 32, node.color)
                 sub = menu.addMenu(group_icon, _safe(node.name))
@@ -11042,7 +11518,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
 
                     children = section_nodes(children, section)
                 if children:
-                    self._add_bookmark_nodes(sub, children, section)
+                    self._add_bookmark_nodes(sub, children, section, limit=limit)
                 else:
                     sub.addAction(tr("(empty)")).setEnabled(False)
                 continue
@@ -11057,6 +11533,10 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 f"{_safe(node.name)}  [{_safe(where)}]",
             )
             action.triggered.connect(lambda checked, b=node: self._navigate_bookmark(b))
+        if limit is not None and len(nodes) > limit:
+            menu.addSeparator()
+            menu.addAction(tr("Not shown here: {n}").format(n=len(nodes) - limit)).setEnabled(False)
+            menu.addAction(tr("Manage Bookmarks…")).triggered.connect(self._manage_bookmarks)
 
     def _bookmark_active_dir(self) -> None:
         if self._active_pane:
@@ -11067,6 +11547,17 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 self._active_pane.backend.name,
                 self._active_pane,
             )
+
+    def _bookmark_selected_files(self) -> None:
+        """Bookmarks > Bookmark Selected Files: the active pane's."""
+        pane = self._active_pane
+        if pane is None:
+            return
+        paths = pane.selected_file_paths()
+        if not paths:
+            self.statusBar().showMessage(tr("Select one or more files first."), 6000)
+            return
+        self._document_bookmarks.add(pane.backend, paths, pane=pane)
 
     def _pane_by_id(self, pane_id: str) -> FilePaneWidget | None:
         """The open pane a drag payload's ``source_pane_id`` names."""
@@ -11084,22 +11575,18 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         if source is None:
             self._drop_status(tr("The dragged items come from a pane that is no longer open."))
             return
+        if self._vm_bookmark_refused(source):
+            return
         if group is not None:
             try:
                 self._bookmark_manager.parent_of(group)
             except KeyError:  # the group was deleted meanwhile
                 group, index = None, None
         backend_name = source.backend.name
-        added = skipped = 0
-        for path in paths:
-            if not isinstance(path, str) or not path:
-                continue
-            draft = self._bookmark_draft(path, backend_name, source)
-            at = None if index is None else index + added
-            if self._bookmark_manager.add(draft, group=group, index=at):
-                added += 1
-            else:
-                skipped += 1
+        drafts = [self._bookmark_draft(path, backend_name, source)
+                  for path in paths if isinstance(path, str) and path]
+        new, there = self._bookmark_manager.add_many(drafts, group=group, index=index)
+        added, skipped = len(new), len(there)
         self._rebuild_bookmarks_menu()
         if added and skipped:
             text = (tr_n(added, "Bookmarked {n} folder;", "Bookmarked {n} folders;") + " "
@@ -11111,13 +11598,32 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                         "Nothing added: {n} folders already bookmarked.")
         self._drop_status(text)
 
-    @staticmethod
-    def _pane_serves_bookmark(pane: FilePaneWidget, bookmark: Bookmark) -> bool:
-        """Whether *pane* shows the filesystem *bookmark* points into. Only
-        names and types are compared - no backend call."""
-        if bookmark.backend_name == "Local":
+    def _pane_is_connection(self, pane: FilePaneWidget, backend_name: str, profile_name: str) -> bool:
+        """Whether *pane* shows the connection stored as *backend_name* and *profile_name*. The
+        profile decides: two servers (two ports, two virtual machines behind a forward) can both
+        be ``user@host``. The name alone counts only where no profile was stored, and never
+        finds a virtual machine. Names and types only - no backend call."""
+        if backend_name == "Local":
             return isinstance(pane.backend, LocalFS)
-        return not isinstance(pane.backend, LocalFS) and pane.backend.name == bookmark.backend_name
+        if isinstance(pane.backend, LocalFS) or pane.backend.name != backend_name:
+            return False
+        if not profile_name:
+            from core.operation_journal import connection_key
+
+            # The name must mean one machine among the open panes.
+            machines = {connection_key(p.backend) for p in (pane, *self._panes)
+                        if not isinstance(p.backend, LocalFS) and p.backend.name == backend_name
+                        and not self._is_vm_pane(p)}
+            return not self._is_vm_pane(pane) and len(machines) < 2
+        profile = self._pane_profiles.get(pane) or getattr(pane.backend, "_axross_profile", None)
+        return getattr(profile, "name", "") == profile_name
+
+    def _pane_serves_bookmark(self, pane: FilePaneWidget, bookmark: Bookmark) -> bool:
+        """Whether *pane* shows the filesystem *bookmark* points into (never a virtual machine's:
+        nothing on one is bookmarked)."""
+        if bookmark.backend_name != "Local" and self._is_vm_pane(pane):
+            return False
+        return self._pane_is_connection(pane, bookmark.backend_name, bookmark.profile_name)
 
     def _pane_for_bookmark(
         self, bookmark: Bookmark, prefer: FilePaneWidget | None
@@ -11133,14 +11639,13 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 return pane
         return None
 
-    @staticmethod
     def _bookmark_drop_refusal(
-        source: FilePaneWidget, paths: list[str], bookmark: Bookmark
+        self, source: FilePaneWidget, paths: list[str], bookmark: Bookmark
     ) -> str | None:
         """Why dropping *paths* onto *bookmark* would do nothing (or harm),
         or ``None``. Pure path arithmetic with the source backend's own
         ``parent()``; only applies when both sit on the same filesystem."""
-        if not MainWindow._pane_serves_bookmark(source, bookmark):
+        if not self._pane_serves_bookmark(source, bookmark):
             return None
         # A hand-edited bookmark may end in "/"; parent() never does.
         folder = bookmark.path.rstrip("/") or bookmark.path
@@ -11166,6 +11671,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         if getattr(bookmark, "is_terminal", False):
             # The sidebar refuses this drop already; a terminal is no folder.
             self._drop_status(tr("A terminal bookmark is not a folder: nothing was moved."))
+            return
+        if getattr(bookmark, "is_document", False):
+            self._drop_status(tr("A document bookmark is not a folder: nothing was moved."))
             return
         source = self._pane_by_id(source_pane_id)
         if source is None:
@@ -11462,6 +11970,14 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         # shell opened from one: the default of the moment is not pinned)
         keep = {"history": term.requested_history or "",
                 "display": kept_display(term._terminal)}  # noqa: SLF001 - its screen
+        from core.bookmarks import is_vm_connection
+        from ui.document_bookmarks import vm_refusal
+
+        owned = getattr(term, "_owned_backend", None)
+        if owned is not None or is_vm_connection(None, term.profile):
+            name = getattr(owned, "name", "") or getattr(term.profile, "name", "")
+            self.statusBar().showMessage(vm_refusal(name), 8000)
+            return
         if term.profile is not None and is_host_profile(term.profile):
             # A shell a host terminal bookmark opened: bookmark the host again.
             p = term.profile
@@ -11518,6 +12034,9 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         if bookmark.is_terminal:
             self._open_terminal_bookmark(bookmark)
             return
+        if bookmark.is_document:
+            self._document_bookmarks.action("open", bookmark)
+            return
         if not self._active_pane:
             return
 
@@ -11530,7 +12049,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
                 pane = self._add_pane_to_splitter(self._root_splitter, LocalFS())
                 pane.navigate_async(bookmark.path)
         else:
-            if self._active_pane.backend.name == bookmark.backend_name:
+            if self._pane_serves_bookmark(self._active_pane, bookmark):
                 self._active_pane.navigate_async(bookmark.path)
                 return
 
@@ -11581,10 +12100,15 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             profile_lookup=self._profile_manager.peek,
         )
         dialog.changed.connect(self._rebuild_bookmarks_menu)
+        wanted: list = []
+        dialog.document_action.connect(
+            lambda name, mark: (wanted.append((name, mark)), dialog.accept()))
         try:
             dialog.exec()
         finally:
             dialog.deleteLater()  # a child of the window: gone once closed
+        for name, mark in wanted:
+            self._document_bookmarks.action(name, mark)
 
     # --- Host key ---
 
@@ -11674,8 +12198,12 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         temporary status message never covers it. Once a newer version is
         found it says so ("axross 0.14.60 · Update available: 0.14.61"),
         and a click opens the update window (ui.update_ui)."""
+        from core import background_app
+        from ui import background_net_ui
         from ui.update_ui import UpdateController
 
+        # Where the question about a background connection is shown.
+        background_app.gate().set_asker(background_net_ui.ask)
         self._update_controller = UpdateController(self)
         self._update_dialog = None
         self._version_button = QPushButton()
@@ -11721,6 +12249,24 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         """Help > Check for Updates…: check now and show the answer."""
         self._update_controller.check_now()
         self.show_update_dialog()
+
+    def show_background_connections(self) -> None:
+        """Help > Background Connections…: the log and the permissions
+        (ui.background_net_ui); one non-modal window."""
+        from PyQt6 import sip
+
+        from core import background_app
+        from ui.background_net_ui import LogDialog
+
+        dialog = getattr(self, "_background_dialog", None)
+        if dialog is None or sip.isdeleted(dialog):
+            dialog = LogDialog(background_app.gate(), self)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            self._background_dialog = dialog
+        dialog.reload()
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def show_update_dialog(self) -> None:
         """One non-modal update window, raised when open."""
@@ -12735,6 +13281,38 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
         keep_until_destroyed(self)
         super().deleteLater()
 
+    #: How long quitting waits, unseen, for the changes to VMs to be taken back.
+    VM_QUIT_UNSEEN_S = 0.2
+
+    def _release_vm_changes(self) -> None:
+        """At quit: take back what the VM access changed (port forwards, shared folders, a started sshd)
+        on a worker. Not done at once, a small note with "Quit now" keeps axross alive meanwhile; the
+        window itself never waits. What is left is in the journal and is taken back at the next start."""
+        import sys
+        import threading
+
+        access = sys.modules.get("core.vm.access")
+        if access is None:
+            return
+        from core.vm import hostexec
+
+        done = threading.Event()
+
+        def work() -> None:
+            try:
+                access.release_all()
+            finally:
+                done.set()
+
+        threading.Thread(target=work, name="vm-undo", daemon=True).start()
+        if done.wait(self.VM_QUIT_UNSEEN_S):
+            hostexec.end_all()      # tools still running and their password files do not outlive axross
+            return
+        from ui.vm_dialog import VmQuitNote
+
+        self._vm_quit_note = VmQuitNote(done, hostexec.end_all)
+        self._vm_quit_note.show()
+
     def closeEvent(self, event) -> None:
         # A change written to a phone (a flash, an erase …) is never cut by
         # quitting: asked first, and on a yes it finishes on its own (ui.android_hub).
@@ -12870,6 +13448,7 @@ class MainWindow(DockBindingMixin, ExtensionPanelsMixin, WorkspaceMixin, QMainWi
             self._agent_dock.shutdown()
         self._transfer_manager.shutdown()
         self._connection_manager.disconnect_all()
+        self._release_vm_changes()
         self._cleanup_archive_tempdirs()
         log.info("Cleanup complete")
         super().closeEvent(event)

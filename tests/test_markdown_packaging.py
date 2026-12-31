@@ -30,6 +30,7 @@ sys.dont_write_bytecode, _WROTE = True, sys.dont_write_bytecode  # (no __pycache
 
 import reproducible_sdist as RS  # noqa: E402
 import reproducible_wheel as RW  # noqa: E402
+import entry as ENTRY  # noqa: E402
 import system_libraries as SL  # noqa: E402
 
 sys.dont_write_bytecode = _WROTE
@@ -116,7 +117,7 @@ def test_sad_a_library_without_its_package_stops_the_build(tmp_path):
 
 def test_sad_the_spec_prunes_the_system_libraries_and_stops_with_libcups_in():
     spec = (PACKAGING / "axross-markdown.spec").read_text(encoding="utf-8")
-    assert "system_libraries.pruned(a.binaries)" in spec and "system_libraries.notices(" in spec
+    assert "system_libraries.pruned(kept)" in spec and "system_libraries.notices(" in spec
     assert 'startswith("libcups.so")' in spec
     check = (PACKAGING / "licences_check.py").read_text(encoding="utf-8")
     assert "INDEX.txt" in check and "libcups.so" in check
@@ -617,6 +618,8 @@ def test_sad_two_builds_of_the_export_under_other_umasks_give_one_wheel(tmp_path
     sys.path.insert(0, str(ROOT / "scripts"))
     import export_standalone as ES
 
+    if not ES.lock_path("markdown").is_file():
+        pytest.skip("no lock of the markdown export here (build/ is not in an sdist)")
     first = ES.export("markdown", tmp_path / "one")
     second = tmp_path / "two"
     shutil.copytree(first, second)
@@ -649,11 +652,11 @@ def test_sad_two_builds_of_the_export_under_other_umasks_give_one_wheel(tmp_path
     assert again[0] == again[1]
     import zipfile
 
-    with zipfile.ZipFile(wheels[0]) as packed:  # (what the wheel carries: one small catalogue, no empty ones)
+    with zipfile.ZipFile(wheels[0]) as packed:  # (what the wheel carries: three small catalogues, no empty ones)
         names = packed.namelist()
         catalogues = [name for name in names if "/resources/i18n/" in name and name.endswith(".json")]
-        assert catalogues == ["axross_markdown/_ax/resources/i18n/de.json"]
-        assert packed.getinfo(catalogues[0]).file_size < 60_000
+        assert catalogues == [f"axross_markdown/_ax/resources/i18n/{lang}.json" for lang in ("de", "es", "pl")]
+        assert all(packed.getinfo(name).file_size < 60_000 for name in catalogues)
         assert not [name for name in names if name.startswith("tests/") or name.endswith(".pyc")]
 
 
@@ -775,3 +778,100 @@ def test_happy_sign_release_run_as_a_program_against_a_draft_signs_what_the_upda
                                  timeout=60, cwd=str(release))
         if "rawin" not in checked.stderr or checked.returncode == 0:  # (an OpenSSL before 3.0 has no -rawin)
             assert checked.returncode == 0 and "Signature Verified Successfully" in checked.stdout, checked.stderr
+
+
+# --- the host's fontconfig, not the build machine's old copy ---------------------------------------------
+
+_NEW_CONF = """<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <reset-dirs />
+  <dir>/usr/share/fonts</dir>
+  <match target="pattern"><test name="family"><const>monospace</const></test>
+    <edit name="family"><string>x</string></edit></match>
+  <match target="pattern"><test name="lang" compare="not_eq"><string>zz</string></test>
+    <edit name="lang"><string xsi:nil="true"/></edit></match>
+</fontconfig>
+"""
+_PROBE = (
+    "import os, sys\nos.environ['QT_QPA_PLATFORM']='offscreen'\n"
+    "from PyQt6.QtGui import QGuiApplication, QFontDatabase\n"
+    "app = QGuiApplication(sys.argv)\nprint(len(QFontDatabase.families()))\n"
+)
+
+
+def _fontconfig_run(conf: Path, tmp_path: Path):
+    import subprocess
+
+    env = dict(os.environ, FONTCONFIG_FILE=str(conf), XDG_CACHE_HOME=str(tmp_path / "cache"))
+    return subprocess.run([sys.executable, "-I", "-c", _PROBE], env=env, capture_output=True, text=True,
+                          timeout=120)
+
+
+@pytest.mark.skipif(not LINUX, reason="fontconfig")
+def test_sad_a_fontconfig_older_than_the_configuration_warns_and_the_fallback_configuration_does_not(tmp_path):
+    _qt()
+    system_conf = tmp_path / "system.conf"
+    system_conf.write_text(_NEW_CONF, encoding="utf-8")
+    fallback_conf = PACKAGING / "fonts-fallback.conf"
+    old = _fontconfig_run(system_conf, tmp_path)
+    new = _fontconfig_run(fallback_conf, tmp_path)
+    assert new.returncode == 0, new.stderr
+    assert "Fontconfig" not in new.stderr, new.stderr
+    assert int(new.stdout.split()[-1]) > 0, new.stdout
+    if _fc_version() and _fc_version() < (2, 17):
+        assert "Fontconfig" in old.stderr  # (the bug: an old library on a newer configuration)
+
+
+def _fc_version():
+    import re
+    import subprocess
+
+    try:
+        out = subprocess.run(["fc-list", "--version"], capture_output=True, text=True).stdout
+    except OSError:
+        return None
+    found = re.search(r"(\d+)\.(\d+)", out)
+    return (int(found.group(1)), int(found.group(2))) if found else None
+
+
+def test_sad_the_font_stack_leaves_the_program_and_a_copy_rides_along_for_a_system_without():
+    entries = [("libfontconfig.so.1", "/usr/lib/x86_64-linux-gnu/libfontconfig.so.1", "BINARY"),
+               ("libfreetype.so.6", "/usr/lib/x86_64-linux-gnu/libfreetype.so.6", "BINARY"),
+               ("libpng16.so.16", "/usr/lib/x86_64-linux-gnu/libpng16.so.16", "BINARY"),
+               ("PyQt6/Qt6/lib/libQt6Gui.so.6", "/x/libQt6Gui.so.6", "BINARY")]
+    kept, fonts = SL.split_font_stack(entries)
+    assert [e[0] for e in fonts] == ["libfontconfig.so.1", "libfreetype.so.6"]
+    assert [e[0] for e in kept] == ["libpng16.so.16", "PyQt6/Qt6/lib/libQt6Gui.so.6"]
+    extra = SL.fallback(fonts, fonts, kept)
+    assert [e[0] for e in extra] == ["fontconfig-fallback/libfontconfig.so.1",
+                                     "fontconfig-fallback/libfreetype.so.6"]
+    spec = (PACKAGING / "axross-markdown.spec").read_text(encoding="utf-8")
+    assert "split_font_stack(a.binaries)" in spec and "libfontconfig.so" in (PACKAGING / "licences_check.py").read_text() and "fonts-fallback.conf" in spec
+    assert "reset-dirs" not in (PACKAGING / "fonts-fallback.conf").read_text(encoding="utf-8")
+
+
+def test_sad_a_system_with_fontconfig_keeps_its_own_and_one_without_gets_the_copy(tmp_path):
+    folder = tmp_path / "fontconfig-fallback"
+    folder.mkdir()
+    for name in ("libfontconfig.so.1", "libfreetype.so.6", "fonts.conf"):
+        (folder / name).write_text("x")
+    loaded, env = [], {}
+
+    def host_has(name):
+        loaded.append(name)
+
+    assert ENTRY.font_fallback(str(tmp_path), env, host_has, "linux") is False
+    assert loaded == ["libfontconfig.so.1"] and env == {}
+
+    def host_lacks(name):
+        if not os.path.isabs(name):
+            raise OSError("not found")
+        loaded.append(os.path.basename(name))
+
+    loaded.clear()
+    assert ENTRY.font_fallback(str(tmp_path), env, host_lacks, "linux") is True
+    assert loaded == ["libfontconfig.so.1", "libfreetype.so.6"]
+    assert env == {"FONTCONFIG_FILE": str(folder / "fonts.conf")}
+    assert ENTRY.font_fallback(str(tmp_path), {}, host_lacks, "win32") is False
+    assert ENTRY.font_fallback(str(tmp_path / "none"), {}, host_lacks, "linux") is False

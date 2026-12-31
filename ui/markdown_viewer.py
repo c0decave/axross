@@ -151,6 +151,13 @@ def find_mark_format(theme) -> QTextCharFormat:
 WATCH_AT_MOST = 2.0
 
 
+def _dialog_options():
+    """The options of the file dialogs here (ui.markdown_theme_ui.file_dialog_options)."""
+    from ui.markdown_theme_ui import file_dialog_options
+
+    return file_dialog_options()
+
+
 class MarkdownViewerDialog(QDialog):
     """The Markdown file *path* of *backend*, rendered. *source_pane*: the
     pane it was opened from (Edit opens the editor of its window).
@@ -263,6 +270,13 @@ class MarkdownViewerDialog(QDialog):
         self.theme_menu = add_theme_menu(menu)
         if self._view_menu is not None:
             self._view_menu(menu)
+        # (axross's own window offers it; axross-markdown on its own has none)
+        add = getattr(VW.owner_window(self), "bookmark_document", None)
+        if add is not None:
+            menu.addSeparator()
+            action = menu.addAction(tr("Bookmark Document"))
+            action.triggered.connect(
+                lambda _c=False: add(self.backend, self.path) if self.path else None)
         self.view_button.setMenu(menu)
         self.help_button = None
         if self._help_menu is not None:
@@ -306,11 +320,6 @@ class MarkdownViewerDialog(QDialog):
         self.view.navigator = self
         self.view.link.connect(self.follow)
         self.view.zoom_changed.connect(lambda percent: self.zoom_reset.setText(f"{percent}%"))
-        self._window_ground = None
-        self.view.shown.connect(self._window_theme)  # (the window in the page's theme: with the page)
-        from ui.markdown_theme_ui import hub
-
-        hub().changed.connect(self._window_theme_soon)
         root.addWidget(self.view, 1)
         self._update_history_buttons()
         for keys, slot in (
@@ -364,21 +373,6 @@ class MarkdownViewerDialog(QDialog):
         super().focusInEvent(event)
         if not sip.isdeleted(self.view):
             self.view.browser.setFocus(event.reason())
-
-    def _window_theme_soon(self, _theme_id: str = "") -> None:
-        QTimer.singleShot(0, lambda: None if sip.isdeleted(self) else self._window_theme())
-
-    def _window_theme(self) -> None:
-        """(axross-markdown) the toolbar, the find field, the outline and the status line in the theme the
-        page shows - View > Theme chose it; "Automatic": the window's own theme again (they stayed light beside
-        a dark page). In axross the application's theme rules its windows: nothing is done there."""
-        from ui.markdown_theme_ui import standalone, window_style
-
-        want = getattr(self.view, "_ground", None) if standalone() else None
-        if want is self._window_ground:
-            return
-        self._window_ground = want
-        self.setStyleSheet(window_style(want) if want is not None else "")
 
     def changeEvent(self, event) -> None:  # noqa: N802 - Qt
         super().changeEvent(event)
@@ -1087,12 +1081,12 @@ class MarkdownViewerDialog(QDialog):
         # (the file asked for at once: the page laid out whole first took 24 s to minutes - the export works from
         # the text, the images it shows read on a worker: _prepared)
         path, _chosen = QFileDialog.getSaveFileName(self, tr("Export HTML"), self._export_name(".html"),
-                                                    tr("HTML (*.html *.htm)"))
+                                                    tr("HTML (*.html *.htm)"), "", _dialog_options())
         return self.export_html(path) if path else ""
 
     def ask_export_pdf(self) -> str:
         path, _chosen = QFileDialog.getSaveFileName(self, tr("Export PDF"), self._export_name(".pdf"),
-                                                    tr("PDF (*.pdf)"))
+                                                    tr("PDF (*.pdf)"), "", _dialog_options())
         return self.export_pdf(path) if path else ""
 
     def _prepared(self, label: str):

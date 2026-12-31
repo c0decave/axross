@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 from unittest import mock
@@ -264,6 +265,76 @@ def test_edge_deleting_the_last_image_closes_the_viewer(pics, pane):
         wait_background()  # (the delete runs in the background since N5-H1)
     assert not pics[0].exists()
     assert wait_until(lambda: not dlg.isVisible())
+
+
+def _delete_before_the_decode_read_it(pics, pane, monkeypatch, *, trash_works=True):
+    """A viewer on one picture whose decode reads the file only after the
+    Delete moved it away, and whose decode ends before the Delete does (a
+    loaded machine): the order that opened a "Cannot Preview" box over the
+    deletion and hung the suite in it. Returns (dlg, warning mock)."""
+    from core import previews as P
+    from core import trash as T
+
+    gone, release = threading.Event(), threading.Event()
+    real_decode, real_trash = P.decode_image, T.trash
+
+    def decode(*args, **kwargs):
+        assert gone.wait(10)
+        return real_decode(*args, **kwargs)
+
+    def trash(backend, path):
+        if trash_works:
+            real_trash(backend, path)
+        else:
+            os.unlink(path)  # (gone by another hand: the trash then fails)
+        gone.set()
+        assert release.wait(10)
+        if not trash_works:
+            raise OSError("no such file")
+
+    monkeypatch.setattr(P, "decode_image", decode)
+    monkeypatch.setattr(T, "trash", trash)
+    warning = mock.Mock()
+    monkeypatch.setattr(QMessageBox, "warning", warning)
+    dlg = _image_viewer(pics[:1], pane)
+    with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+        dlg.delete_current()
+        assert wait_until(lambda: not dlg._loading)  # noqa: SLF001 - the decode ended first
+        release.set()
+        assert wait_background()
+    return dlg, warning
+
+
+def test_sad_a_delete_overtaking_the_decode_opens_no_box(pics, pane, monkeypatch):
+    dlg, warning = _delete_before_the_decode_read_it(pics, pane, monkeypatch)
+    assert not pics[0].exists()
+    assert not warning.called
+    assert not dlg.isVisible()
+
+
+def test_sad_a_failed_delete_still_says_why_the_picture_is_not_shown(pics, pane, monkeypatch):
+    dlg, warning = _delete_before_the_decode_read_it(pics, pane, monkeypatch, trash_works=False)
+    assert wait_until(lambda: not dlg.isVisible())
+    assert warning.call_count == 2  # the delete's failure, then the picture's
+
+
+def test_edge_a_decode_ending_after_the_viewer_closed_says_nothing(pics, pane, monkeypatch):
+    from core import previews as P
+
+    release = threading.Event()
+
+    def decode(*args, **kwargs):
+        assert release.wait(10)
+        raise P.PreviewDecodeFailed("broken")
+
+    monkeypatch.setattr(P, "decode_image", decode)
+    warning = mock.Mock()
+    monkeypatch.setattr(QMessageBox, "warning", warning)
+    dlg = _image_viewer(pics[:1], pane)
+    dlg.reject()
+    release.set()
+    assert wait_background()
+    assert not warning.called
 
 
 def test_edge_a_zoomed_in_media_image_pans_instead_of_dragging(pics, pane):

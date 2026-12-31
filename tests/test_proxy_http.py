@@ -420,7 +420,10 @@ class ShimTest(unittest.TestCase):
         s.sendall(f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n".encode())
         head = b""
         while b"\r\n\r\n" not in head:
-            head += s.recv(1)
+            chunk = s.recv(1)
+            if not chunk:  # the peer closed early: fail, never spin on b""
+                raise AssertionError(f"connection closed early after {head!r}")
+            head += chunk
         s.settimeout(5)
         return s, head
 
@@ -442,7 +445,10 @@ class ShimTest(unittest.TestCase):
         s.sendall(b"abc")
         data = b""
         while len(data) < 9:
-            data += s.recv(9 - len(data))
+            chunk = s.recv(9 - len(data))
+            if not chunk:  # the peer closed early: fail, never spin on b""
+                raise AssertionError(f"connection closed early after {data!r}")
+            data += chunk
         self.assertEqual(data, b"HELLO\nabc")
 
     def test_upstream_refusal_becomes_502_with_the_reason(self) -> None:

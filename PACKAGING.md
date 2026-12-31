@@ -7,13 +7,14 @@ releases are built (one-file programs, AppImages, signing) is [docs/PACKAGING.md
 
 - **Source:** the sdist on PyPI (`axross-X.Y.Z.tar.gz`, with the tests) or the tag `vX.Y.Z` on GitHub.
 - **Licence:** Apache-2.0 (`LICENSE` is the licence text as published; the copyright is in `NOTICE`).
-  `THIRD_PARTY_LICENSES.md` lists the libraries axross imports (none is bundled in the source).
+  `THIRD_PARTY_LICENSES.md` lists the libraries axross imports (none is bundled in the source). The
+  wheel carries it as `resources/credits/THIRD_PARTY_LICENSES.md` (the Markdown viewer's Help > About).
 - **Build:** pure Python, PEP 517 with setuptools: `python3 -m build --wheel --no-isolation`, or
   `pip install --no-deps --no-build-isolation .`. Python 3.11 or newer.
 - **Dependencies:** `pyproject.toml` `dependencies` (PyQt6, paramiko, PySocks, keyring, Pillow, Pygments,
   cryptography, watchdog). Every optional backend is an extra; a missing optional library turns its
-  feature off and names the distribution package to install. Which package of Debian and Fedora gives
-  each library: [INSTALL.md](INSTALL.md#linux-distributions-the-systems-python-libraries).
+  feature off and names the distribution package to install (apt, dnf, pacman, zypper). Which package
+  of Debian and Fedora gives each library: [INSTALL.md](INSTALL.md#linux-distributions-the-systems-python-libraries).
 - **Version floors:** the floors in `pyproject.toml` are security floors for pip users (the first
   release free of known advisories). A distribution that backports fixes into older versions lowers
   them in its own patch; c0decave/axross-packaging carries one as an example
@@ -52,7 +53,8 @@ With it, axross makes no request at start, its update window says the package ma
 and a missing optional library is named by its distribution package. Instead of the build switch a
 package can install an empty `/etc/axross/no-update-check` (a config file; same effect). Our own
 releases keep `DISTRIBUTION_BUILD = False`. `AXROSS_NO_UPDATE_CHECK=1` switches the check off per user.
-The tests run on a switched tree as well: `tests/conftest.py` puts the switch back for the test run.
+The tests run on a switched tree as well: `tests/conftest.py` puts the switch back for the test run,
+and reads the marker files at a path that does not exist (an installed marker is no test's).
 
 ## Tests without network
 

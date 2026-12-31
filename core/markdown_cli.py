@@ -379,7 +379,7 @@ def _language(environ=None):
         before = i18n.active()
         if wanted is None or wanted == before.language:  # (English, nothing asked for: no catalogue is read)
             return lambda: None
-        language = i18n.detect_language(configured=chosen, env=environ, timezone=None)
+        language = i18n.detect_language(configured=chosen, env=environ)
         if language == before.language:
             return lambda: None
         i18n.install(language)

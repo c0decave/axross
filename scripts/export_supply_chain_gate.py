@@ -125,6 +125,8 @@ baseline_dir = "supply_chain_baseline"
 cache_dir = ".supply-chain-cache"
 # Reviewed security fixes younger than min_age_days: "NAME VERSION REASON" per line.
 young_exceptions = "young-release-exceptions.txt"
+# Advisories accepted one by one while no fix exists: "NAME==VERSION ADVISORY REASON" per line.
+accepted_advisories = "accepted-advisories.txt"
 min_age_days = 14
 user_agent = "my-project-supply-chain-gate/1"
 '''
@@ -184,7 +186,7 @@ and stop on a non-zero exit (0 clean, 1 a problem, 2 the gate could not run).
 ## Settings
 
 `supply-chain-gate.toml` (see `supply-chain-gate.example.toml`): `root`, `locks`, `scanner_lock`,
-`index_config`, `baseline_dir`, `cache_dir`, `young_exceptions`, `build_from_source`,
+`index_config`, `baseline_dir`, `cache_dir`, `young_exceptions`, `accepted_advisories`, `build_from_source`,
 `min_age_days`, `user_agent`, `capa_rules`, `capa_sigs`, `top_packages` (the last three default to
 the pinned files shipped with the gate). Environment: `SUPPLY_CHAIN_GATE_CACHE` (download cache),
 `SUPPLY_CHAIN_GATE_SCAN_WORKERS`, `SUPPLY_CHAIN_GATE_CAPA_WORKERS`, `SUPPLY_CHAIN_GATE_CAPA_MAX_MB`,
@@ -250,6 +252,7 @@ def export(out: Path) -> Path:
     doc = (ROOT / "docs" / "SUPPLY_CHAIN_GATE.md").read_text(encoding="utf-8")
     method = _section(doc, "What a pin has to pass")
     for old, new in (("build/young-release-exceptions.txt", "the young-release exceptions file"),
+                     ("build/accepted-advisories.txt", "the accepted-advisories file"),
                      ("`build/capa-", "`src/supply_chain_gate/capa-"), ("`security/", "`src/supply_chain_gate/"),
                      ("(`security/", "(`src/supply_chain_gate/"), ("axross's own", "the gate's own")):
         method = method.replace(old, new)

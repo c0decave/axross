@@ -5397,6 +5397,7 @@ _TOOL_HINTS: dict[str, tuple[str, bool, bool, bool, bool]] = {
     "metadata_read": ("Read file metadata", True, False, True, False),
     "metadata_export": ("Export file metadata", True, False, True, False),
     "metadata_remove": ("Strip metadata into copies", False, False, False, False),
+    "watermark_scan": ("Scan for watermarks and tracking marks", True, False, True, False),
     "duplicates_scan": ("Scan for duplicates", False, False, False, False),
     "duplicates_scans": ("List duplicate scans", True, False, True, False),
     "duplicates_groups": ("List duplicate groups", True, False, True, False),
@@ -5692,6 +5693,21 @@ _OUTPUT_SCHEMAS.update({
                                 "size": {"type": "integer", "minimum": 0,
                                          "description": "with out: bytes written"}},
                                "path", "format", "files", "truncated"),
+    "watermark_scan": _object({
+        "path": _STR, "is_dir": _BOOLEAN, "truncated": _BOOLEAN,
+        "files": {"type": "array", "items": _object({
+            "path": _STR, "name": _STR, "kind": {"type": ["string", "null"]}, "size": _INT0,
+            "error": _STR, "truncated": _BOOLEAN,
+            "findings": {"type": "array", "items": _object({
+                "category": {"type": "string",
+                             "enum": ["overlay", "tracking", "provenance", "stego"]},
+                "kind": _STR, "title": _STR,
+                "severity": {"type": "string", "enum": ["info", "low", "medium", "high"]},
+                "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                "evidence": _STR, "where": _STR, "heuristic": _BOOLEAN},
+                "category", "kind", "severity", "confidence")}},
+            "path", "name", "error", "findings")}},
+        "path", "is_dir", "truncated", "files"),
     "metadata_remove": _object({
         "path": _STR, "mode": {"type": "string", "const": "copy"}, "truncated": _BOOLEAN,
         "results": {"type": "array", "items": _object({

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,6 +56,22 @@ def _refuse_shell_syntax(value: str, what: str) -> None:
         raise ValueError(text.format(value=repr(value)))
 
 
+def proxy_command_route(command: str) -> str:
+    """How a ProxyCommand is named anywhere it is shown or logged: the program only - its
+    arguments can hold a password."""
+    from core.i18n import tr
+
+    try:
+        words = shlex.split(str(command or ""))
+    except ValueError:
+        words = []
+    program = next((w for w in words if not re.match(r"[A-Za-z_]\w*=", w)), "")
+    program = program.replace("\\", "/").rsplit("/", 1)[-1]
+    if not re.fullmatch(r"[A-Za-z0-9._+-]{1,40}", program):
+        return tr("via ProxyCommand")
+    return tr("via ProxyCommand ({program})").format(program=program)
+
+
 def require_confirmed_proxy_command(profile) -> None:
     """PermissionError when *profile*'s ProxyCommand came in through an
     import (an SSH config, a profiles file) and nobody confirmed it yet:
@@ -65,7 +82,7 @@ def require_confirmed_proxy_command(profile) -> None:
     if command and not getattr(profile, "proxy_command_confirmed", True):
         raise PermissionError(
             f"profile {getattr(profile, 'name', '')!r} came in through an import and its "
-            f"ProxyCommand ({command!r}) has not been confirmed; "
+            f"ProxyCommand ({proxy_command_route(command)}) has not been confirmed; "
             "confirm it in axross before it can run"
         )
 

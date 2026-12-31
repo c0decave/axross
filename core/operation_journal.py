@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import contextlib
 import json
 import logging
@@ -512,6 +513,101 @@ def append_event(event: JournalEvent, *, journal_path: Path | None = None) -> No
             dest=event.dest,
             error=event.error,
         )
+
+
+#: The profile fields that decide which machine (and account) answers: the address, the way
+#: there (proxy, ProxyCommand / jump host) and what the protocol adds (share, bucket, database).
+_MACHINE_FIELDS = (
+    "protocol", "host", "port", "username", "address_family",
+    "proxy_mode", "proxy_type", "proxy_host", "proxy_port", "proxy_username", "proxy_command",
+    "smb_share", "webdav_url", "s3_bucket", "s3_region", "s3_endpoint", "rsync_module", "rsync_ssh",
+    "nfs_export", "azure_account_name", "azure_container", "azure_share", "azure_connection_string",
+    "azure_sas_token", "onedrive_tenant_id", "sharepoint_site_url", "adb_mode", "adb_usb_serial",
+    "mtp_device_id", "iscsi_target_iqn", "iscsi_mount_point", "db_name", "exchange_email",
+    "slp_scope",
+)
+
+
+def profile_identity(profile) -> str:
+    """Which machine a connection of *profile* reaches, as a digest - two can share a name
+    (``user@127.0.0.1`` behind port forwards, one private address behind two jump hosts).
+    A virtual machine is itself, not the forwarded port. Pass the profile with its proxy
+    resolved (core.connection_manager.effective_profile) where one is at hand."""
+    alias = getattr(profile, "_host_key_alias", "")
+    if isinstance(alias, str) and alias:
+        text = f"vm:{alias}:{getattr(profile, 'protocol', '')}"
+    else:
+        values = {f: str(getattr(profile, f, "") or "") for f in _MACHINE_FIELDS}
+        from core.connection_manager import _PROFILE_NAME_KEYED
+
+        # A cloud account or a RAM workspace: only the profile's name tells them apart.
+        if not values["host"] or values["protocol"] in _PROFILE_NAME_KEYED:
+            values["name"] = str(getattr(profile, "name", ""))
+        text = json.dumps(values, sort_keys=True)
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()[:24]
+
+
+def _is_local(backend) -> bool:
+    """This computer's file system, a root-confined one (MCP) included."""
+    return any(c.__name__ == "LocalFS" for c in type(backend).__mro__)
+
+
+def connection_key(backend) -> str:
+    """Which machine *backend* reaches - the one answer for undo, bookmarks and the indexes.
+    The same for a reconnect of the same profile; a backend without a profile is only this one
+    object. Attributes only, nothing of the profile is readable from it."""
+    if backend is None:
+        return ""
+    kind = type(backend)
+    if _is_local(backend):
+        return "local"
+    if kind.__module__ == "core.vm.backend":
+        text = f"guest:{backend.vm.key}"
+        return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()[:24]
+    stamped = getattr(backend, "_axross_identity", "")  # ConnectionManager: at connect
+    if isinstance(stamped, str) and stamped:
+        return stamped
+    profile = getattr(backend, "_axross_profile", None)
+    if profile is not None:
+        return profile_identity(profile)
+    token = getattr(backend, "_axross_journal_key", "")
+    if not isinstance(token, str) or not token:
+        token = "session:" + new_operation_id()
+        with contextlib.suppress(AttributeError, TypeError):
+            backend._axross_journal_key = token
+    return token
+
+
+def is_temporary_vm(backend) -> bool:
+    """A connection axross made to a virtual machine: it is not indexed or tagged."""
+    if type(backend).__module__ == "core.vm.backend":
+        return True
+    alias = getattr(getattr(backend, "_axross_profile", None), "_host_key_alias", "")
+    return isinstance(alias, str) and bool(alias)
+
+
+def describe_connection(backend) -> str:
+    """The machine of *backend* for a sentence: ``user@host:port``, with the way there."""
+    profile = getattr(backend, "_axross_profile", None)
+    host = getattr(profile, "host", "")
+    if not isinstance(host, str) or not host:
+        return str(getattr(backend, "name", type(backend).__name__))
+    text = f"{getattr(profile, 'username', '')}@{host}:{getattr(profile, 'port', '')}".lstrip("@")
+    command = getattr(profile, "proxy_command", "")
+    if isinstance(command, str) and command:
+        from core.ssh_config import proxy_command_route
+
+        return f"{text} ({proxy_command_route(command)})"
+    via = getattr(profile, "proxy_host", "")
+    return f"{text} ({via})" if isinstance(via, str) and via else text
+
+
+def connection_details(backend, source_backend=None) -> dict[str, str]:
+    """The ``details`` that bind an entry to its connections (:func:`connection_key`)."""
+    out = {"connection": connection_key(backend)}
+    if source_backend is not None:
+        out["source_connection"] = connection_key(source_backend)
+    return out
 
 
 def start_operation(

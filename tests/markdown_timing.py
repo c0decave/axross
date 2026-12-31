@@ -297,6 +297,10 @@ BUDGETS = frozenset({
     "test_markdown_update::test_sad_a_check_and_an_update_never_run_on_the_gui_thread",
     "test_markdown_viewer::test_happy_the_editor_shows_a_live_preview",
     "test_markdown_viewer_window::test_happy_a_file_changed_on_disk_is_shown_anew_where_it_was",
+    "test_markdown_mermaid::test_sad_fuzzed_diagrams_never_raise_anything_else_and_never_hang",
+    "test_markdown_mermaid::test_sad_opening_a_file_of_pathological_diagrams_does_not_wait_for_them",
+    "test_markdown_mermaid::test_sad_pathological_input_ends_in_time_drawn_or_said",
+    "test_markdown_mermaid::test_sad_the_layout_stops_at_its_deadline",
 })
 
 #: module::test -> why it depends on elapsed time (the scan does not see it).

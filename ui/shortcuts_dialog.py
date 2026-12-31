@@ -79,6 +79,7 @@ SHORTCUTS: list[tuple[str, tuple[str, ...], str]] = [
      "Stop a running load, else clear the filter, else the selection, else drop the "
      "pending Cut"),
     ("Bookmarks", ("F8", "Ctrl+Shift+B"), "Bookmark the current folder"),
+    ("Bookmarks", ("Ctrl+Shift+O",), "Bookmark the selected files"),
     ("Bookmarks", ("Ctrl+D",), "Bookmark the current folder (in the file list)"),
     ("Bookmarks", ("Ctrl+B",), "Open the bookmarks menu"),
     ("Bookmarks", ("F12",), "Show / hide the bookmark sidebar"),
@@ -125,7 +126,19 @@ SHORTCUTS: list[tuple[str, tuple[str, ...], str]] = [
     (
         "Viewers",
         ("Left", "Right", "PageUp", "PageDown", "Space"),
-        "Previous / next file (media viewer; never a page)",
+        "Previous / next file (media viewer, pictures and PDFs; never a page)",
+    ),
+    (
+        "Viewers",
+        ("PageUp", "PageDown", "Alt+Left", "Alt+Right", "Backspace"),
+        "Previous / next file (media viewer, in a video too; Backspace: previous)",
+    ),
+    (
+        "Viewers",
+        ("Space", "K", "Left", "Right", "J", "L", "Up", "Down", "M", "Home", "End",
+         ",", ".", "[", "]", "R", "F"),
+        "Video in the media viewer: pause, skip 10 s (Shift: 60 s), volume, mute, "
+        "start / end, one frame, speed, loop, fullscreen",
     ),
     ("Viewers", ("Up", "Down"), "Previous / next page of a PDF (media viewer)"),
     ("Viewers", ("Ctrl+S",), "SQLite browser: commit the pending changes"),

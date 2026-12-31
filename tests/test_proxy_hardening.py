@@ -377,7 +377,10 @@ def _read_response(sock: socket.socket) -> bytes:
         if k.strip().lower() == b"content-length":
             length = int(v)
     while len(body) < length:
-        body += sock.recv(4096)
+        chunk = sock.recv(4096)
+        if not chunk:  # the peer closed early: fail, never spin on b""
+            raise AssertionError(f"connection closed early after {body!r}")
+        body += chunk
     return head.split(b"\r\n")[0]
 
 
@@ -614,7 +617,10 @@ class HalfCloseTest(unittest.TestCase):
                 c.sendall(b"CONNECT svc.internal:7 HTTP/1.1\r\nHost: svc.internal:7\r\n\r\n")
                 head = b""
                 while b"\r\n\r\n" not in head:
-                    head += c.recv(1)
+                    chunk = c.recv(1)
+                    if not chunk:  # the peer closed early: fail, never spin on b""
+                        raise AssertionError(f"connection closed early after {head!r}")
+                    head += chunk
                 self.assertTrue(head.startswith(b"HTTP/1.1 200"))
                 c.sendall(b"hello")
                 c.shutdown(socket.SHUT_WR)

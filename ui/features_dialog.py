@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 import threading
 
-from PyQt6.QtCore import QProcess, Qt, QUrl
+from PyQt6.QtCore import QTimer, QProcess, Qt, QUrl
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -182,7 +182,8 @@ class FeaturesDialog(QDialog):
             self.status.setText(self._why_not)
         self.reload()
         if F.is_frozen():
-            self.check_packs()
+            # (once the window is up: the question about it is shown inside it)
+            QTimer.singleShot(0, self.check_packs)
 
     # -- table -----------------------------------------------------------------------------
 
@@ -378,9 +379,21 @@ class FeaturesDialog(QDialog):
         re-issued for the installed packs (core.packs.check_reissued)."""
         from core import self_update as SU
 
-        allowed, why = SU.start_check_allowed()   # the same rules as the update check
-        if not allowed:
+        why = SU.blocked_reason()   # the same rules as the update check
+        if why:
             log.info("The packs of %s are not checked: %s", self._version, why)
+            return
+        from core import background_app
+
+        # Asked for first (core.background_net): now, after the answer, or not at all.
+        background_app.gate().request("packs_check", self._check_packs_now, window=self)
+
+    def _check_packs_now(self) -> None:
+        from PyQt6 import sip
+
+        from core import background_app
+
+        if sip.isdeleted(self):
             return
         post = GuiCall(self._packs_checked)
         opts, version = dict(self._packs), self._version
@@ -389,7 +402,8 @@ class FeaturesDialog(QDialog):
             from core import packs as P
 
             try:
-                release, stale = P.check_reissued(version, **opts)
+                with background_app.gate().session("packs_check"):
+                    release, stale = P.check_reissued(version, **opts)
                 post(release, stale, "")
             except Exception as exc:  # noqa: BLE001 - offline, rate limit, a bad signature: no offer
                 post(None, [], f"{type(exc).__name__}: {exc}")

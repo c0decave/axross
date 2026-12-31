@@ -24,6 +24,11 @@ in with its package's copyright file and an index of the source packages
 (licenses/system/INDEX.txt). The build stops when libcups.so.2 is still in
 or a kept library has no licence.
 
+The font stack is the host's: libfontconfig and libfreetype stay out (the build machine's fontconfig 2.14
+printed a warning per element of a current system's /etc/fonts on every start). A copy of them goes in under
+fontconfig-fallback/ with its own minimal fonts.conf (packaging/fonts-fallback.conf), used by
+entry.font_fallback only on a system without fontconfig.
+
 The licences go in too: THIRD_PARTY_LICENSES.txt (package data of
 axross_markdown, written by axross's scripts/export_standalone.py: what the
 binary contains, the licence texts - PyQt6's GPL-3.0, Qt's LGPL-3.0 - and
@@ -86,7 +91,13 @@ if sys.platform.startswith("linux"):
     sys.path.insert(0, HERE)
     import system_libraries  # noqa: E402 - packaging/system_libraries.py
 
-    a.binaries, left_out = system_libraries.pruned(a.binaries)
+    # The host's fontconfig/freetype, not the build machine's old copy (it warns on a current system's
+    # configuration); a copy rides along in fontconfig-fallback/ for a system without one (entry.font_fallback).
+    kept, fonts = system_libraries.split_font_stack(a.binaries)
+    a.binaries, left_out = system_libraries.pruned(kept)
+    a.binaries += system_libraries.fallback(fonts, fonts + left_out, a.binaries)
+    a.datas += [(f"{system_libraries.FALLBACK_DIR}/{system_libraries.FALLBACK_CONF}",
+                 os.path.join(HERE, "fonts-fallback.conf"), "DATA")]
     print(f"axross-markdown.spec: {len(left_out)} system libraries no kept binary loads left out:",
           " ".join(sorted(os.path.basename(name) for name, _source, _kind in left_out)))
     if any(os.path.basename(name).startswith("libcups.so") for name, _source, _kind in a.binaries):

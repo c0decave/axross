@@ -39,7 +39,8 @@ from core.proxy import (
     enable_tcp_nodelay,
 )
 from core.redaction import redact_text
-from core.ssh_config import expand_proxy_command, require_confirmed_proxy_command
+from core.ssh_config import (expand_proxy_command, proxy_command_route,
+                             require_confirmed_proxy_command)
 from core.subprocess_env import clean_child_env
 from models.file_item import FileItem
 from security.protocol_line_split import split_lf_only_stream
@@ -1165,6 +1166,23 @@ class CleanEnvProxyCommand(paramiko.ProxyCommand):
         )
         self.timeout = None
 
+    # paramiko's failure quotes the whole command line: only the program is named.
+    def send(self, content):
+        try:
+            return super().send(content)
+        except paramiko.ssh_exception.ProxyCommandFailure as exc:
+            raise self._without_arguments(exc) from None
+
+    def recv(self, size):
+        try:
+            return super().recv(size)
+        except paramiko.ssh_exception.ProxyCommandFailure as exc:
+            raise self._without_arguments(exc) from None
+
+    def _without_arguments(self, exc):
+        program = self.cmd[0].rsplit("/", 1)[-1] if self.cmd else ""
+        return paramiko.ssh_exception.ProxyCommandFailure(program, exc.error)
+
 
 def dropped_connection(name: str) -> ConnectionAbortedError:
     """The error for a request on an SSH connection the other side or the
@@ -1416,7 +1434,7 @@ def _route_of(profile) -> str:
     proxy; "" when direct."""
     command = getattr(profile, "proxy_command", "") or ""
     if command:
-        return redact_text(command)
+        return proxy_command_route(command)
     kind = (getattr(profile, "proxy_type", "") or "none").lower()
     if kind != "none" and getattr(profile, "proxy_host", ""):
         return f"{kind} {profile.proxy_host}:{profile.proxy_port}"
@@ -1757,7 +1775,7 @@ class SSHSession(SessionLifecycle):
                     username=profile.username,
                     resolve_profile=resolve_profile,
                 )
-                log.info("Using ProxyCommand for %s: %s", profile.host, redact_text(cmd))
+                log.info("Connecting to %s %s", profile.host, proxy_command_route(cmd))
                 sock = CleanEnvProxyCommand(cmd)
             elif (profile.proxy_type or "none").lower() != "none":
                 if not profile.proxy_host:
@@ -1833,6 +1851,9 @@ class SSHSession(SessionLifecycle):
         return load_known_hosts(self._known_hosts_path)
 
     def _host_key_aliases(self) -> list[str]:
+        alias = getattr(self._profile, "_host_key_alias", "")
+        if alias:  # a VM reached through a temporary port forward (core.vm.access)
+            return [alias]
         return host_key_aliases(self._profile.host, self._profile.port)
 
     def _prefer_known_host_key_types(self) -> None:

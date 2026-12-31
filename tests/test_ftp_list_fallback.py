@@ -31,9 +31,12 @@ EPOCH = datetime.fromtimestamp(0)
 
 
 def _tree(tmp_path: Path) -> Path:
+    """The served files, every mode the tests read set here: not the umask's (a distribution's build may
+    run under 077 or 002, where index.html came out 0o600 or 0o664)."""
     root = tmp_path / "srv"
     (root / "site" / "img").mkdir(parents=True)
     (root / "site" / "index.html").write_text("<h1>hi</h1>\n")
+    os.chmod(root / "site" / "index.html", 0o644)
     (root / "site" / "secret.txt").write_text("x")
     os.chmod(root / "site" / "secret.txt", 0o640)
     os.chmod(root / "site" / "img", 0o750)
@@ -84,6 +87,19 @@ def _listed(srv: _DirFtpServer, s: FC.FtpSession, path: str):
 
 
 # --- happy ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("umask", [0o077, 0o002, 0o022])
+def test_edge_the_served_modes_do_not_follow_the_umask(tmp_path, umask):
+    old = os.umask(umask)
+    try:
+        root = _tree(tmp_path)
+    finally:
+        os.umask(old)
+    modes = {name: os.stat(root / "site" / name).st_mode & 0o7777 for name in ("index.html", "secret.txt", "img")}
+    assert modes == {"index.html": 0o644, "secret.txt": 0o640, "img": 0o750}
+    assert os.stat(root / "dots" / ".env").st_mode & 0o7777 == 0o600
+
 
 
 def test_happy_list_line_fills_mode_owner_and_group(server):

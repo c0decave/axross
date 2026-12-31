@@ -31,6 +31,7 @@ build/*
 !build/requirements-standalone-*.txt
 !build/sysroot/
 !build/young-release-exceptions.txt
+!build/accepted-advisories.txt
 !build/capa-rules.txt
 !build/capa-sigs.txt
 !build/standalone.spec

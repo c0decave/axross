@@ -123,7 +123,9 @@ def test_sad_a_view_of_computed_huge_values_is_bounded_and_stops(tmp_path):
                         "c1, randomblob(150000000) c2 FROM t;")
     session = SB.open_session(path)
     # (review 8, A1: no heap limit any more - a read's memory is watched instead)
-    assert session.report.get("memory_watch") == SB.MEMORY_BUDGET
+    # (no meter where _sqlite3 is built into the interpreter: nothing is watched there)
+    watched = SB.MEMORY_BUDGET if SB.memory_meter() is not None else 0
+    assert session.report.get("memory_watch") == watched
     info = session.describe("v")
     calls = []
     real = session.conn.execute
@@ -255,7 +257,9 @@ def test_sad_writing_a_virtual_tables_storage_by_hand_is_refused(tmp_path):
     session = SB.open_session(path, read_only=False)
     try:
         plan = session.classify("UPDATE f_data SET block = x'00'")
-        assert plan.refused and "storage of a virtual table" in plan.refused
+        # (a SQLite that guards shadow tables itself refuses before axross's own check)
+        assert ("storage of a virtual table" in plan.refused
+                or "may not be modified" in (plan.error or ""))
         assert not session.classify("INSERT INTO f VALUES ('more')").refused
     finally:
         session.close()

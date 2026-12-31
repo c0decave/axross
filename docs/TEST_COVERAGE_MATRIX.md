@@ -5,9 +5,9 @@ refresh it with the commands under *How to refresh*.
 
 ## Summary
 
-- Main features: **85** (in 10 groups)
-- Features with at least one end-to-end test: **85**; with one that runs on the host (not only in the lab): **82**
-- Features whose tests include happy, sad and edge cases: **85**
+- Main features: **86** (in 10 groups)
+- Features with at least one end-to-end test: **86**; with one that runs on the host (not only in the lab): **83**
+- Features whose tests include happy, sad and edge cases: **86**
 - Measured code (`core/`, `ui/`, `resources/extensions/`, `main.py`): 101911 statements, line coverage **88.8 %**, 30650 branches, branch coverage **81.5 %**
 
 Command that produced the coverage data:
@@ -73,6 +73,9 @@ Lines / branches: coverage of the feature's main modules together. Tests: test f
 | Messages: SMS, MMS and contacts of a phone over ADB (companion app) and Bluetooth (MAP / PBAP) (`messages`) | 11 | 80.7 % | 65.1 % | 6 | 67 / 65 / 26 | `fake-server`, `ui` |
 | Android: the Android Devices window, fastboot (flash, unlock), Install on, the pane's phone switch, fast ADB over a USB cable (`android`) | 11 | 84.8 % | 72.2 % | 10 | 126 / 29 / 2 | `backend`, `ui` |
 | RamFS volatile workspace (`backend-ramfs`) | 3 | 91.4 % | 81.9 % | 58 | 453 / 352 / 363 | `ui` |
+| VM access: files and a shell of running VirtualBox, VMware, libvirt and Hyper-V machines (network ladder, guest channel, undo journal), its dialog and command line (`vm-access`) | 1 | not measured yet | not measured yet | 3 | - | `ui` |
+| Fetch App: F-Droid, GitHub and GitLab releases (signed index, hashes, v1/v2/v3 signatures, signer pins) and Analyse App for an APK or IPA in a child process (`fetch-app`) | 29 | not measured yet | not measured yet | 8 | - | `fake-server`, `process`, `ui` |
+| Fetch App: Google Play (pinned apkeep, token only in the keyring) and the App Store (pinned ipatool through a pty, nothing persisted), the on-demand pinned tool download and the supply-chain gate's binary-tools category (`fetch-app-stores`) | 11 | not measured yet | not measured yet | 10 | - | `process`, `ui` |
 
 ### Panes & layout
 
@@ -117,6 +120,7 @@ Lines / branches: coverage of the feature's main modules together. Tests: test f
 | Archives as folders (browse, nested, extract) (`archive-browse`) | 2 | 90.4 % | 83.1 % | 16 | 80 / 61 / 39 | `ui` |
 | Pack into an archive (`pack`) | 2 | 87.8 % | 84.0 % | 5 | 27 / 21 / 18 | `ui` |
 | Metadata view / strip / export (`metadata`) | 3 | 86.1 % | 77.0 % | 6 | 50 / 45 / 38 | `ui` |
+| Watermark Spy (watermarks, tracking IDs, provenance, hidden data) (`watermark-spy`) | 21 | 76.8 % | 64.7 % | 6 | 42 / 24 / 7 | `ui` |
 | Encryption overlay (.axenc) (`encryption`) | 1 | 93.1 % | 88.9 % | 7 | 24 / 27 / 10 | `ui` |
 | File type by content (`file-type`) | 2 | 93.3 % | 85.0 % | 5 | 39 / 29 / 35 | `ui` |
 | Disk images, loop mount, Forensic Tools (`disk-images`) | 4 | 91.2 % | 84.9 % | 10 | 58 / 73 / 52 | `backend`, `ui` |
@@ -174,6 +178,7 @@ Lines / branches: coverage of the feature's main modules together. Tests: test f
 | Extensions host, manager and small bundled extensions (`extensions`) | 11 | 87.3 % | 77.4 % | 38 | 314 / 177 / 221 | `ui` |
 | Self-update (`self-update`) | 3 | 91.0 % | 83.0 % | 8 | 56 / 73 / 41 | `ui` |
 | Packs: units an axross-base adds from its release (`packs`) | 3 | not measured yet | not measured yet | 2 | - | `ui` |
+| Background connections: asked for first, logged (`background-connections`) | 3 | not measured yet | not measured yet | 2 | - | `ui` |
 | Proxy, PAC, TLS verification (`proxy`) | 7 | 91.4 % | 84.4 % | 33 | 474 / 237 / 81 | `fake-server` |
 | Security modes, production tarpit, redacted logs, log dock (`security`) | 6 | 95.6 % | 90.3 % | 44 | 369 / 312 / 227 | `ui` |
 | Logging per area: Settings > Logging, repeat collapse, Log dock area filter (`logging`) | 3 | 97.9 % | 94.4 % | 6 | 39 / 20 / 28 | `ui` |
@@ -221,6 +226,25 @@ Lines / branches: coverage of the feature's main modules together. Tests: test f
   - `tests/test_pop3_stat.py::Pop3StatTest::test_happy_stat_reports_the_message_size` (fake-server)
   - `tests/test_imap_connection_state.py::ImapConnectionStateTest::test_happy_select_once_per_connection` (fake-server)
   - `tests/test_protocols.py::TestImap::test_imap_write_read_cycle` (lab)
+- `fetch-app`:
+  - `tests/test_fetch_app_fdroid.py::test_happy_download_verifies_hash_and_signature_and_writes_the_layout` (fake-server)
+  - `tests/test_fetch_app_releases.py::test_happy_a_release_is_downloaded_verified_and_filed` (fake-server)
+  - `tests/test_fetch_app_gui.py::test_happy_search_choose_a_version_download_and_analyse_without_touching_the_gui_thread` (ui)
+  - `tests/test_fetch_app_gui.py::test_sad_a_server_that_never_answers_never_freezes_the_window_and_cancel_returns_at_once` (ui)
+  - `tests/test_fetch_app_gui.py::test_sad_the_analysis_of_a_zip_bomb_answers_with_an_error_and_the_window_keeps_ticking` (ui)
+  - `tests/test_fetch_app_analyse.py::test_sad_a_zip_bomb_ends_with_an_error_within_a_few_seconds` (process)
+  - `tests/test_fetch_app_cli.py::test_happy_a_real_axross_process_analyses_a_file_without_a_window` (process)
+- `fetch-app-stores`:
+  - `tests/test_fetch_app_play.py::test_happy_fetch_with_splits_verifies_and_writes_pkg_version` (process)
+  - `tests/test_fetch_app_play.py::test_the_token_goes_by_stdin_only_never_argv_environment_or_file` (process)
+  - `tests/test_fetch_app_appstore.py::test_login_feeds_the_id_password_and_passphrase_through_a_pty_and_nowhere_else` (process)
+  - `tests/test_fetch_app_appstore.py::test_sign_out_revokes_and_wipes_the_private_folder` (process)
+  - `tests/test_fetch_app_stores_gui.py::test_happy_google_risk_signin_download_and_analyse_without_freezing` (ui)
+  - `tests/test_fetch_app_stores_gui.py::test_freeze_a_hanging_google_tool_keeps_the_window_alive_and_cancel_returns_fast` (ui)
+  - `tests/test_fetch_app_stores_cli.py::test_google_list_and_fetch_through_the_cli` (process)
+  - `tests/test_supply_chain_tools.py::test_happy_the_committed_pins_are_clean_against_a_matching_release` (process)
+  - `tests/test_fetch_app_stores_privacy.py::test_a_script_child_cannot_import_or_reach_the_account_code_or_the_keyring` (process)
+  - `tests/test_fetch_app_hardening.py::test_f6_a_swap_between_the_hash_and_the_exec_runs_what_was_hashed` (process)
 - `arcade`:
   - `tests/test_arcade_window.py::test_happy_every_game_starts_ticks_paints_and_steers` (ui)
 - `mail-analysis`:

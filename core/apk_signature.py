@@ -6,9 +6,10 @@ v2 block (``0x7109871a``); an APK with neither (JAR signing, "v1", only) is
 not taken here at all. :func:`signer_of` repeats what ``apksigner verify``
 does for those blocks, bounded at every step:
 
-* the ZIP's End of Central Directory (EOCD, no ZIP64, no multi-disk), the
-  Central Directory right before it, and the APK Signing Block right before
-  that (its size at both ends, the magic ``APK Sig Block 42``);
+* the ZIP's End of Central Directory (EOCD, no ZIP64, no multi-disk; one
+  parser, core.zip_layout), the Central Directory right before it, and the
+  APK Signing Block right before that (its size at both ends, the magic
+  ``APK Sig Block 42``);
 * the block's ID-value pairs (an ID twice is refused); a v3.1 block
   (``0x1b93ad61``, key rotation for Android 13 and newer: there Android
   takes another certificate than v3's) is refused rather than guessed at;
@@ -30,26 +31,43 @@ does for those blocks, bounded at every step:
 
 The result is the SHA-256 of the first certificate's DER bytes - what
 ``apksigner verify --print-certs`` calls the certificate's SHA-256 digest.
-Not checked: v1 (JAR) signatures, the v4 / verity files, the proof-of-
-rotation lineage of v3 (its certificate is the one Android uses), the v2
-block's stripping-protection attribute, and the certificate's own validity
-(Android does not check it either).
+* the v2 signed data's stripping-protection attribute (``0xbeeff00d``): a
+  v2 block that says "a v3 block was there" without one is refused;
+* the ZIP structure itself is read by core.zip_layout, the one parser: the
+  signing block must sit after the last entry (zero bytes may lie between),
+  no byte of the file is outside what the digest covers.
+* like Android's verifier, bytes after the attributes inside a signed data
+  are ignored (they are signed): apksigner / AGP write 4 zero bytes there in
+  a v2 signed data.
+
+Refused rather than guessed at (with a text that says so): a v3 block with
+a proof-of-rotation lineage (key rotation), a v3.1 block, several signers.
+Not checked here: v1 (JAR) signatures (core.fetch_app.jar_verify and
+core.fetch_app.apk_verify do that), the v4 / verity files, and the
+certificate's own validity (Android does not check it either).
 """
 
 from __future__ import annotations
 
 import hashlib
+import mmap
 import os
 import stat
 import struct
 from dataclasses import dataclass
 
+from core import zip_layout
+
 V2_BLOCK_ID = 0x7109871A
 V3_BLOCK_ID = 0xF05368C0
 V31_BLOCK_ID = 0x1B93AD61
-MAGIC = b"APK Sig Block 42"
-EOCD_SIG = b"PK\x05\x06"
-EOCD_SIZE = 22
+#: v2 signed data: the attribute that names the schemes that must also be present.
+STRIPPING_PROTECTION_ID = 0xBEEFF00D
+#: v3 signed data: the proof-of-rotation lineage.
+LINEAGE_ID = 0x3BA06F8C
+MAGIC = zip_layout.MAGIC
+EOCD_SIG = zip_layout.EOCD_SIG
+EOCD_SIZE = zip_layout.EOCD_SIZE
 #: The largest APK read (the companion's bound too).
 MAX_APK = 64 * 1024 * 1024
 #: ID-value pairs, signers, signatures, certificates and digests read at most.
@@ -73,11 +91,20 @@ class ApkSignatureError(ValueError):
     """The APK has no signer that verifies; the text says why."""
 
 
+class NoSigningBlock(ApkSignatureError):
+    """The APK has no APK Signing Block, or none with a v2 / v3 signature
+    (signed with v1 only, or not signed)."""
+
+
 @dataclass(frozen=True)
 class ApkSigner:
     scheme: int                 # 3 or 2: the block Android uses on a current phone
     certificate_sha256: str     # hex, of the first certificate's DER bytes
     certificate: bytes
+    #: every scheme whose block verified (3 and / or 2)
+    schemes: tuple = ()
+    #: the schemes the v2 signed data's stripping-protection attribute names
+    protects: tuple = ()
 
 
 def read_apk(path, max_bytes: int = MAX_APK) -> bytes:
@@ -88,10 +115,15 @@ def read_apk(path, max_bytes: int = MAX_APK) -> bytes:
         fd = os.open(path, flags)
     except OSError as exc:
         raise ApkSignatureError(f"the APK cannot be read: {exc.strerror or exc}") from None
-    with os.fdopen(fd, "rb") as handle:
-        st = os.fstat(handle.fileno())
+    try:
+        st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise ApkSignatureError("the APK is no regular file")
+        handle = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with handle:
         if st.st_size > max_bytes:
             raise ApkSignatureError(f"the APK is larger than {max_bytes} bytes")
         data = handle.read(max_bytes + 1)
@@ -134,41 +166,22 @@ class _Reader:
         return items
 
 
-def _zip_sections(data: bytes) -> tuple[int, int, int]:
-    """(central directory offset, its size, EOCD offset)."""
-    if len(data) < EOCD_SIZE:
-        raise ApkSignatureError("the file is no ZIP archive (too short)")
-    low = max(0, len(data) - EOCD_SIZE - 0xFFFF)
-    at = len(data) - EOCD_SIZE
-    while at >= low:
-        if data[at:at + 4] == EOCD_SIG and \
-                struct.unpack_from("<H", data, at + 20)[0] == len(data) - at - EOCD_SIZE:
-            break
-        at -= 1
-    else:
-        raise ApkSignatureError("the file is no ZIP archive (no end of central directory)")
-    disk, cd_disk, here, total, cd_size, cd_offset = struct.unpack_from("<HHHHII", data, at + 4)
-    if disk or cd_disk or here != total:
-        raise ApkSignatureError("a ZIP archive of several disks is no APK")
-    if cd_offset == 0xFFFFFFFF or cd_size == 0xFFFFFFFF:
-        raise ApkSignatureError("a ZIP64 archive is not taken")
-    if cd_offset + cd_size != at:
-        raise ApkSignatureError("the central directory does not end where the archive's end "
-                                "record begins")
-    return cd_offset, cd_size, at
+def layout_of(data, max_entries: int = zip_layout.MAX_ENTRIES) -> zip_layout.ZipLayout:
+    """The strict :class:`core.zip_layout.ZipLayout` of *data*; ApkSignatureError
+    when the archive is not one every reader reads the same way."""
+    try:
+        return zip_layout.parse(data, max_entries=max_entries)
+    except zip_layout.ZipLayoutError as exc:
+        raise ApkSignatureError(str(exc)) from None
 
 
-def _signing_block(data: bytes, cd_offset: int) -> tuple[int, dict[int, memoryview]]:
+def _signing_block(data, layout: zip_layout.ZipLayout) -> tuple[int, dict[int, memoryview]]:
     """(the block's offset, its pairs ID -> value)."""
-    if cd_offset < 32 or data[cd_offset - 16:cd_offset] != MAGIC:
-        raise ApkSignatureError("the APK has no APK Signing Block (signed with v1 only, or "
-                                "not signed): no v2 / v3 signature")
-    size = struct.unpack_from("<Q", data, cd_offset - 24)[0]
-    if size < 24 or size > cd_offset - 8:
-        raise ApkSignatureError("the APK Signing Block's size is wrong")
-    start = cd_offset - size - 8
-    if struct.unpack_from("<Q", data, start)[0] != size:
-        raise ApkSignatureError("the APK Signing Block's two sizes differ")
+    start = layout.signing_block_start
+    if start is None:
+        raise NoSigningBlock("the APK has no APK Signing Block (signed with v1 only, or "
+                             "not signed): no v2 / v3 signature")
+    cd_offset = layout.cd_offset
     view = memoryview(data)[start + 8:cd_offset - 24]
     pairs: dict[int, memoryview] = {}
     pos = 0
@@ -184,6 +197,16 @@ def _signing_block(data: bytes, cd_offset: int) -> tuple[int, dict[int, memoryvi
         pairs.setdefault(ident, view[pos + 12:pos + 8 + length])
         pos += 8 + length
     return start, pairs
+
+
+def _attributes(raw_sequence: list[memoryview], what: str) -> dict[int, bytes]:
+    """The additional attributes (ID -> value) of a signed data."""
+    out: dict[int, bytes] = {}
+    for raw in raw_sequence:
+        entry = _Reader(raw, what)
+        ident = entry.u32()
+        out.setdefault(ident, bytes(entry.data[entry.pos:]))
+    return out
 
 
 def _content_digest(data: bytes, hash_name: str, block_start: int, cd_offset: int,
@@ -230,7 +253,7 @@ def _verify_signature(kind: str, hash_name: str, public_key, signature: bytes,
     return True
 
 
-def _signer(value: memoryview, scheme: int, data: bytes, block_start: int, cd_offset: int,
+def _signer(value: memoryview, scheme: int, data, block_start: int, cd_offset: int,
             eocd: int) -> ApkSigner:
     from cryptography import x509
     from cryptography.exceptions import UnsupportedAlgorithm
@@ -268,7 +291,7 @@ def _signer(value: memoryview, scheme: int, data: bytes, block_start: int, cd_of
             serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
         own_key = public_key.public_bytes(serialization.Encoding.DER,
                                           serialization.PublicFormat.SubjectPublicKeyInfo)
-    except (ValueError, TypeError, UnsupportedAlgorithm) as exc:
+    except (ValueError, TypeError, UnsupportedAlgorithm, x509.InvalidVersion) as exc:
         raise ApkSignatureError(f"{what}: its key or certificate cannot be read ({exc})") from None
     if cert_key != own_key:
         raise ApkSignatureError(f"{what}: the certificate's key is not the signer's key")
@@ -285,27 +308,107 @@ def _signer(value: memoryview, scheme: int, data: bytes, block_start: int, cd_of
         verified += 1
     if not verified:
         raise ApkSignatureError(f"{what} uses no signature algorithm checked here")
-    return ApkSigner(scheme, hashlib.sha256(certificates[0]).hexdigest(), certificates[0])
+    # (the attributes are read after the signature over them verified)
+    attributes = _attributes(signed.sequence(), what)
+    # Bytes after the attributes are signed (covered above) and ignored, as
+    # Android's verifier ignores them: apksigner / AGP write one more empty
+    # length-prefixed element (4 zero bytes) after a v2 signed data's attributes.
+    protects: tuple = ()
+    if scheme == 3 and LINEAGE_ID in attributes:
+        raise ApkSignatureError(
+            "the v3 signature carries a proof-of-rotation lineage (the signing key was rotated): "
+            "this is not supported here, the signer cannot be established, the APK is refused")
+    if scheme == 2 and STRIPPING_PROTECTION_ID in attributes:
+        raw_value = attributes[STRIPPING_PROTECTION_ID]
+        if len(raw_value) % 4 or not raw_value:
+            raise ApkSignatureError(f"{what}: its stripping-protection attribute is malformed")
+        protects = struct.unpack(f"<{len(raw_value) // 4}I", raw_value)
+    return ApkSigner(scheme, hashlib.sha256(certificates[0]).hexdigest(), certificates[0],
+                     (scheme,), protects)
 
 
-def signer_of(data: bytes) -> ApkSigner:
+def signer_of(data, max_bytes: int = MAX_APK,
+              layout: zip_layout.ZipLayout | None = None) -> ApkSigner:
     """The verified signer of the APK *data* (see the module):
-    ApkSignatureError when there is none."""
-    if len(data) > MAX_APK:
-        raise ApkSignatureError(f"the APK is larger than {MAX_APK} bytes")
-    cd_offset, _cd_size, eocd = _zip_sections(data)
-    block_start, pairs = _signing_block(data, cd_offset)
+    ApkSignatureError when there is none. *data* is any buffer that slices
+    to bytes - bytes, or the mmap of :func:`signer_of_path`. *layout* is the
+    :func:`layout_of` of *data* when the caller already read it (the one
+    parser)."""
+    if len(data) > max_bytes:
+        raise ApkSignatureError(f"the APK is larger than {max_bytes} bytes")
+    if layout is None:
+        layout = layout_of(data)
+    cd_offset, eocd = layout.cd_offset, layout.eocd_offset
+    block_start, pairs = _signing_block(data, layout)
     if V31_BLOCK_ID in pairs:
-        raise ApkSignatureError("the APK carries a v3.1 signature (key rotation): not taken")
+        raise ApkSignatureError("the APK carries a v3.1 signature (key rotation for Android 13 "
+                                "and newer): this is not supported here, the APK is refused")
     found = [(scheme, pairs[ident]) for scheme, ident in ((3, V3_BLOCK_ID), (2, V2_BLOCK_ID))
              if ident in pairs]
     if not found:
-        raise ApkSignatureError("the APK Signing Block has no v2 or v3 signature (v1 only)")
+        raise NoSigningBlock("the APK Signing Block has no v2 or v3 signature (v1 only)")
     signers = [_signer(value, scheme, data, block_start, cd_offset, eocd)
                for scheme, value in found]
     if len({s.certificate_sha256 for s in signers}) != 1:
         raise ApkSignatureError("the APK's v2 and v3 signatures name different certificates")
-    return signers[0]
+    present = {s.scheme for s in signers}
+    for signer in signers:
+        for wanted in signer.protects:
+            if wanted == 3 and 3 not in present:
+                raise ApkSignatureError(
+                    "the v2 signature says the APK was also signed with v3, but its v3 block "
+                    "is gone: a stripped signature (downgrade)")
+            if wanted not in (2, 3):
+                raise ApkSignatureError(
+                    f"the v2 signature's stripping protection names scheme {wanted}, which "
+                    "is not known here")
+    first = signers[0]
+    return ApkSigner(first.scheme, first.certificate_sha256, first.certificate,
+                     tuple(sorted(present, reverse=True)), first.protects)
+
+
+def signer_of_handle(handle, size: int, max_bytes: int = 4 << 30,
+                     layout: zip_layout.ZipLayout | None = None) -> ApkSigner:
+    """:func:`signer_of` of the open regular file *handle* (*size* bytes),
+    read through a memory map: the file is never held in memory, so the
+    64 MiB bound of :func:`read_apk` does not apply (*max_bytes*, 4 GiB by
+    default: a ZIP without ZIP64). *layout* as for :func:`signer_of`."""
+    if size > max_bytes:
+        raise ApkSignatureError(f"the APK is larger than {max_bytes} bytes")
+    if size < EOCD_SIZE:
+        raise ApkSignatureError("the file is no ZIP archive (too short)")
+    try:
+        mapped = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
+    except (OSError, ValueError) as exc:
+        raise ApkSignatureError(f"the APK cannot be read: {exc}") from None
+    try:
+        return signer_of(mapped, max_bytes, layout)
+    finally:
+        try:
+            mapped.close()
+        except BufferError:   # a traceback still holds a slice: freed with it
+            pass
+
+
+def signer_of_path(path, max_bytes: int = 4 << 30) -> ApkSigner:
+    """:func:`signer_of` of the regular file *path* (no symbolic link
+    followed), see :func:`signer_of_handle`."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) \
+        | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise ApkSignatureError(f"the APK cannot be read: {exc.strerror or exc}") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ApkSignatureError("the APK is no regular file")
+        handle = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with handle:
+        return signer_of_handle(handle, st.st_size, max_bytes)
 
 
 def certificate_sha256(data: bytes) -> str:
@@ -313,5 +416,5 @@ def certificate_sha256(data: bytes) -> str:
     return signer_of(data).certificate_sha256
 
 
-__all__ = ["ApkSignatureError", "ApkSigner", "MAX_APK", "certificate_sha256", "read_apk",
-           "signer_of"]
+__all__ = ["ApkSignatureError", "ApkSigner", "MAX_APK", "NoSigningBlock", "certificate_sha256",
+           "layout_of", "read_apk", "signer_of", "signer_of_handle", "signer_of_path"]

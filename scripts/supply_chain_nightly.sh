@@ -18,6 +18,8 @@ export AXROSS_SUPPLY_CHAIN_CACHE="$WORK/supply-chain-cache"
 PY=$(uv python find 3.12)
 # the scanners from their vetted lock, checked before and after installing
 python3 -I security/supply_chain_gate.py check --report "$WORK/gate"
+# the binary tools Fetch App downloads on demand (apkeep, ipatool): pins against the real releases
+python3 -I security/supply_chain_tools.py check --download --strict
 rm -rf "$WORK/scan-venv"
 "$PY" -m venv "$WORK/scan-venv"
 "$WORK/scan-venv/bin/pip" install -q --require-hashes --only-binary=:all: -r build/requirements-scan-tools.txt

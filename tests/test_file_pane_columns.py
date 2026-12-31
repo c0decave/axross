@@ -356,7 +356,7 @@ class NameFitsBeforeOtherColumnsTest(_PaneTestBase):
         header is never clipped). A theme a window shown earlier in the run
         left on the application pads the header (16 px more): then the
         "Permissions" label needs 111 px, one more than its default 110."""
-        return [max(d, pane._label_width(c)) for c, d in zip(range(1, 5), (90, 150, 110, 150))]
+        return [max(d, pane._label_width(c)) for c, d in zip(range(1, 5), (100, 150, 110, 150))]
 
     def _least(self, pane, col: int) -> int:
         """Narrowest the fitting may make *col*: its content, or its default

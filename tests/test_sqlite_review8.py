@@ -51,6 +51,8 @@ def on_disk(path: str, sql: str) -> list:
 def _library():
     import _sqlite3
 
+    if not hasattr(_sqlite3, "__file__"):
+        pytest.skip("_sqlite3 is built into this interpreter: its library cannot be opened")
     lib = ctypes.CDLL(_sqlite3.__file__)
     lib.sqlite3_hard_heap_limit64.restype = ctypes.c_int64
     lib.sqlite3_hard_heap_limit64.argtypes = [ctypes.c_int64]
@@ -410,7 +412,9 @@ def test_sad_shadow_tables_are_told_by_sqlite_not_by_their_names(tmp_path):
     try:
         assert not session.classify("UPDATE docs_notes SET x = 2").refused
         assert session.describe("docs_notes").can_update
-        assert session.classify("UPDATE g_data SET block = x'00' WHERE id = 1").refused
+        plan = session.classify("UPDATE g_data SET block = x'00' WHERE id = 1")
+        # (refused by axross, or by a SQLite that guards shadow tables itself)
+        assert plan.refused or "may not be modified" in (plan.error or "")
         assert not session.describe("g_data").can_update
     finally:
         session.close()

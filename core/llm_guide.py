@@ -19,6 +19,8 @@ import json
 import sys
 from pathlib import Path
 
+from core.i18n import tr
+
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "docs" / "mcp-tools.json"
 SCRIPTING_MANIFEST = ROOT / "docs" / "scripting-api.json"
@@ -252,7 +254,7 @@ def _live_schema() -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--check", action="store_true", help="exit 1 when anything is stale")
+    parser.add_argument("--check", action="store_true", help=tr("exit 1 when anything is stale"))
     args = parser.parse_args(argv)
     stale: list[str] = []
     wanted_manifest = render_scripting_manifest(_live_schema())
@@ -279,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
             GUIDE.write_text(wanted, encoding="utf-8")
     if args.check and stale:
         for name in stale:
-            print(f"{name} is stale; run python -m core.llm_guide", file=sys.stderr)
+            print(tr("{name} is stale; run python -m core.llm_guide").format(name=name), file=sys.stderr)
         return 1
     return 0
 

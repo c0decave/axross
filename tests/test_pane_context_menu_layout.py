@@ -244,8 +244,8 @@ def test_happy_entries_are_grouped_in_a_fixed_order(window) -> None:
     # the last entry - in one group. Pack ▸ under More (its toolbar button
     # and the Actions menu keep it at hand).
     top = _top(_menu(pane, "notes.txt"))
-    assert list(top)[:6] == ["open", "open-with", "new-folder", "new-file",
-                             "send-to-workspace", "terminal"], list(top)
+    assert list(top)[:7] == ["open", "open-with", "new-folder", "new-file",
+                             "send-to-workspace", "terminal", "edit-notepad"], list(top)
     assert group_of("terminal") == group_of("open") == group_of("new-file")
     assert group_of("copy") == group_of("rename") == group_of("cut") \
         == group_of("copy-to-target") == group_of("move-to-target") \

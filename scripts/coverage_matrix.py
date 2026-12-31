@@ -808,18 +808,21 @@ FEATURES: tuple[Feature, ...] = (
     _f(
         "Search & organise",
         "bookmarks",
-        "Bookmarks, groups, terminal bookmarks, manager",
+        "Bookmarks, groups, terminal and document bookmarks, manager",
         [
             "core/bookmarks.py",
             "ui/bookmark_sidebar.py",
             "ui/bookmark_manager_dialog.py",
             "ui/bookmark_edit_dialog.py",
+            "ui/document_bookmarks.py",
         ],
         [
             (
                 "tests/test_bookmark_manager_dialog.py::test_happy_e2e_a_change_in_the_manager_shows_in_the_sidebar_and_menu_at_once",
                 "ui",
-            )
+            ),
+            ("tests/test_document_bookmarks.py::test_opening_picks_the_viewer_of_a_double_click",
+             "ui"),
         ],
     ),
     _f(
@@ -865,6 +868,19 @@ FEATURES: tuple[Feature, ...] = (
         "Metadata view / strip / export",
         ["core/metadata_tools.py", "core/metadata_formats.py", "ui/metadata_dialog.py"],
         [("tests/test_metadata_ui.py::test_e2e_folder_show_recursive_export_remove_undo", "ui")],
+    ),
+    _f(
+        "Files & formats",
+        "watermark-spy",
+        "Watermark Spy (watermarks, tracking IDs, provenance, hidden data)",
+        ["ui/watermark_spy.py"] + [
+            f"core/watermark/{name}.py"
+            for name in ("__init__", "c2pa", "clean", "fields", "images", "isobmff", "limits",
+                         "media", "media_tags", "model", "office", "online", "pdf", "quick",
+                         "report", "scan", "stego", "textscan", "worker", "yellowdots")
+        ],
+        [("tests/test_watermark_ui.py::test_e2e_context_menu_and_tools_menu_open_the_window",
+          "ui")],
     ),
     _f(
         "Files & formats",
@@ -924,6 +940,10 @@ FEATURES: tuple[Feature, ...] = (
             "ui/editor_text.py",
             "core/open_limits.py",
             "ui/viewer_file_actions.py",
+            "core/notepad.py",
+            "ui/notepad_launch.py",
+            "ui/notepad_editor.py",
+            "ui/notepad_icon.py",
         ],
         [
             (
@@ -1051,6 +1071,7 @@ FEATURES: tuple[Feature, ...] = (
         [
             "ui/image_viewer.py",
             "ui/media_viewer.py",
+            "ui/video_controls.py",
             "ui/viewer_window.py",
             "core/media_collect.py",
             "core/media_load.py",
@@ -1078,10 +1099,15 @@ FEATURES: tuple[Feature, ...] = (
             "core/markdown_term.py",
             "core/markdown_cli.py",
             "core/markdown_themes.py",
+            "core/mermaid.py",
+            "core/mermaid_layout.py",
+            "core/mermaid_parse.py",
+            "core/mermaid_sequence.py",
             "core/markdown_settings.py",
             "core/markdown_update.py",
             "core/ed25519_pure.py",
             "ui/markdown_theme_ui.py",
+            "ui/markdown_chrome.py",
             "ui/markdown_update_ui.py",
             "ui/markdown_about.py",
         ],
@@ -1376,6 +1402,98 @@ FEATURES: tuple[Feature, ...] = (
         ],
     ),
     _f(
+        "Connections & backends",
+        "vm-access",
+        "VM access: files and a shell of running VirtualBox, VMware, libvirt and Hyper-V "
+        "machines (network ladder, guest channel, undo journal), its dialog and command line",
+        ["ui/vm_dialog.py"],
+        [
+            ("tests/test_vm_dialog.py::test_lists_the_vms_of_every_hypervisor_with_ip_os_and_state", "ui"),
+            ("tests/test_vm_dialog.py::test_files_runs_the_ladder_off_the_gui_thread_and_emits_the_result", "ui"),
+            ("tests/test_vm_dialog.py::test_cancel_in_the_middle_takes_the_changes_back", "ui"),
+        ],
+    ),
+    _f(
+        "Connections & backends",
+        "fetch-app",
+        "Fetch App: F-Droid, GitHub and GitLab releases (signed index, hashes, v1/v2/v3 "
+        "signatures, signer pins) and Analyse App for an APK or IPA in a child process",
+        [
+            "core/fetch_app/__init__.py", "core/fetch_app/consts.py", "core/fetch_app/model.py",
+            "core/fetch_app/zipguard.py", "core/fetch_app/jar_verify.py", "core/zip_layout.py",
+            "core/fetch_app/rss.py",
+            "core/fetch_app/apk_verify.py", "core/fetch_app/net.py", "core/fetch_app/fdroid.py",
+            "core/fetch_app/fdroid_index.py", "core/fetch_app/releases.py",
+            "core/fetch_app/layout.py", "core/fetch_app/settings.py", "core/fetch_app/service.py",
+            "core/fetch_app/worker.py", "core/fetch_app/cli.py",
+            "core/fetch_app/analyse/__init__.py", "core/fetch_app/analyse/limits.py",
+            "core/fetch_app/analyse/axml.py", "core/fetch_app/analyse/dex_strings.py",
+            "core/fetch_app/analyse/apk.py", "core/fetch_app/analyse/plist.py",
+            "core/fetch_app/analyse/macho.py", "core/fetch_app/analyse/ipa.py",
+            "core/fetch_app/analyse/certs.py", "core/fetch_app/analyse/urls.py",
+            "core/fetch_app/analyse/trackers.py", "core/fetch_app/analyse/report.py",
+            "ui/fetch_app_dialog.py", "ui/fetch_app_report.py",
+        ],
+        [
+            ("tests/test_fetch_app_fdroid.py::"
+             "test_happy_download_verifies_hash_and_signature_and_writes_the_layout", "fake-server"),
+            ("tests/test_fetch_app_releases.py::"
+             "test_happy_a_release_is_downloaded_verified_and_filed", "fake-server"),
+            ("tests/test_fetch_app_gui.py::"
+             "test_happy_search_choose_a_version_download_and_analyse_without_touching_the_gui_thread",
+             "ui"),
+            ("tests/test_fetch_app_gui.py::"
+             "test_sad_a_server_that_never_answers_never_freezes_the_window_and_cancel_returns_at_once",
+             "ui"),
+            ("tests/test_fetch_app_gui.py::"
+             "test_sad_the_analysis_of_a_zip_bomb_answers_with_an_error_and_the_window_keeps_ticking",
+             "ui"),
+            ("tests/test_fetch_app_analyse.py::"
+             "test_sad_a_zip_bomb_ends_with_an_error_within_a_few_seconds", "process"),
+            ("tests/test_fetch_app_cli.py::"
+             "test_happy_a_real_axross_process_analyses_a_file_without_a_window", "process"),
+            ("tests/test_fetch_app_review_fixes.py::"
+             "test_sad_a_gap_between_entries_is_refused", "process"),
+            ("tests/test_fetch_app_review_fixes.py::"
+             "test_sad_a_child_over_its_memory_budget_is_killed_by_the_parent", "process"),
+        ],
+    ),
+    _f(
+        "Connections & backends",
+        "fetch-app-stores",
+        "Fetch App: Google Play (pinned apkeep, token only in the keyring) and the App Store "
+        "(pinned ipatool through a pty, nothing persisted), the on-demand pinned tool download "
+        "and the supply-chain gate's binary-tools category",
+        [
+            "core/fetch_app/tool_pins.py", "core/fetch_app/exttool.py", "core/fetch_app/privacy.py",
+            "core/fetch_app/store_settings.py", "core/fetch_app/play.py", "core/fetch_app/appstore.py",
+            "core/fetch_app/cli_stores.py", "ui/fetch_app_stores.py", "security/supply_chain_tools.py",
+            "core/fetch_app/account.py", "core/import_guard.py",
+        ],
+        [
+            ("tests/test_fetch_app_play.py::test_happy_fetch_with_splits_verifies_and_writes_pkg_version",
+             "process"),
+            ("tests/test_fetch_app_play.py::"
+             "test_the_token_goes_by_stdin_only_never_argv_environment_or_file", "process"),
+            ("tests/test_fetch_app_appstore.py::"
+             "test_login_feeds_the_id_password_and_passphrase_through_a_pty_and_nowhere_else", "process"),
+            ("tests/test_fetch_app_appstore.py::test_sign_out_revokes_and_wipes_the_private_folder",
+             "process"),
+            ("tests/test_fetch_app_stores_gui.py::"
+             "test_happy_google_risk_signin_download_and_analyse_without_freezing", "ui"),
+            ("tests/test_fetch_app_stores_gui.py::"
+             "test_freeze_a_hanging_google_tool_keeps_the_window_alive_and_cancel_returns_fast", "ui"),
+            ("tests/test_fetch_app_stores_cli.py::"
+             "test_google_list_and_fetch_through_the_cli", "process"),
+            ("tests/test_supply_chain_tools.py::"
+             "test_happy_the_committed_pins_are_clean_against_a_matching_release", "process"),
+            ("tests/test_fetch_app_stores_privacy.py::"
+             "test_a_script_child_cannot_import_or_reach_the_account_code_or_the_keyring", "process"),
+            ("tests/test_fetch_app_hardening.py::"
+             "test_f6_a_swap_between_the_hash_and_the_exec_runs_what_was_hashed", "process"),
+        ],
+    ),
+    _f(
         "MCP & agent",
         "voice",
         "Voice: push-to-talk, speech output, audio settings",
@@ -1490,6 +1608,14 @@ FEATURES: tuple[Feature, ...] = (
         "Packs: units an axross-base adds from its release",
         ["core/packs.py", "core/units.py", "ui/packs_dialog.py"],
         [("tests/test_packs.py::test_happy_the_packs_dialog_lists_adds_and_removes", "ui")],
+    ),
+    _f(
+        "System",
+        "background-connections",
+        "Background connections: asked for first, logged",
+        ["core/background_net.py", "core/background_app.py", "ui/background_net_ui.py"],
+        [("tests/test_background_net_ui.py::test_the_card_asks_without_taking_focus_or_blocking", "ui"),
+         ("tests/test_background_net_guard.py::test_the_start_of_the_window_connects_nowhere", "ui")],
     ),
     _f(
         "System",
@@ -1643,7 +1769,7 @@ INFRASTRUCTURE: dict[str, str] = {
     "core/qt_exit.py": "deletes Python-owned Qt objects before PyQt's exit clean-up",
     "ui/qt_lifetime.py": "keeps a deleteLater()'d object's Python side until Qt has deleted it",
     "core/dep_floors.py": "the advisory floors of the libraries, said at the start of a pip install",
-    "core/distro_packages.py": "a missing library named by the distribution's package (apt, dnf)",
+    "core/distro_packages.py": "a missing library named by the distribution's package (apt, dnf, pacman, zypper)",
     "core/session_lock.py": "one lock per protocol handle",
     "core/storage_identity.py": "which storage a path lives on (used by transfers, trash)",
     "core/subprocess_env.py": "the environment handed to child processes",

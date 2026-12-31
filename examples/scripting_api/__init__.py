@@ -19,6 +19,7 @@ MODULES = (
     "protocol_recipes",
     "docker_protocol_smoke",
     "metadata_workflows",
+    "watermark_workflows",
 )
 
 

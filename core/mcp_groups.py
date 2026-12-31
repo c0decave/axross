@@ -115,6 +115,10 @@ class GroupError(ValueError):
     """An ``--mcp-tools`` / ``AXROSS_MCP_TOOLS`` value names no known group."""
 
 
+#: Most findings one scan_watermarks call returns (the result limit is 16 MiB).
+WATERMARK_MAX_FINDINGS = 5000
+
+
 def _valid_names() -> str:
     return ", ".join((ALL, *GROUPS))
 
@@ -722,6 +726,45 @@ def _build_metadata(env: GroupEnv) -> list:
             }
         return tool
 
+    def _watermarks(args, ctx):
+        from core.watermark import worker as WW
+
+        backend, path, recursive, max_files = _scope_args(args)
+        cancel = _cancel_event(ctx)
+        if _is_dir(backend, path):
+            scan = WW.collect(backend, path, recursive=recursive, cancel=cancel.is_set,
+                              max_items=max_files + 1)
+            # Confined like the metadata tools: secrets and links out of the root stay out.
+            targets = [p for p in (_confined(env, backend, i.path) for i in scan.items) if p]
+            truncated = bool(scan.truncated) or bool(scan.unreadable) or len(targets) > max_files
+            targets, is_dir = targets[:max_files], True
+        else:
+            if not backend.exists(path):
+                raise FileNotFoundError(f"no such file: {path}")
+            targets, truncated, is_dir = [path], False, False
+        reports = []
+        options = WW.default_options()
+        # One call's findings stay well below the result limit (2000 files of
+        # 500 findings each would not): once the budget is spent the rest is
+        # not scanned (up to 60 s each for nothing) and the answer says truncated.
+        budget = WATERMARK_MAX_FINDINGS
+        for n, target in enumerate(targets, start=1):
+            ctx.check_cancel()
+            if budget <= 0:
+                truncated = True
+                break
+            report = WW.scan_file(backend, target, options=options,
+                                  cancel=cancel.is_set).to_dict()
+            report.pop("extras", None)
+            if len(report["findings"]) > budget:
+                report["findings"] = report["findings"][:budget]
+                report["truncated"] = truncated = True
+            budget -= len(report["findings"])
+            reports.append(report)
+            ctx.progress(float(n), float(len(targets)), f"watermarks {n}/{len(targets)}")
+        ctx.check_cancel()
+        return {"path": path, "is_dir": is_dir, "truncated": truncated, "files": reports}
+
     return [
         _tool(
             "metadata_read",
@@ -744,6 +787,23 @@ def _build_metadata(env: GroupEnv) -> list:
             timeout_class="stream",
         ),
         export_tool(),
+        _tool(
+            "watermark_scan",
+            "Find watermarks, tracking IDs, provenance / AI marks and hidden-data signs in a "
+            "file or a folder's supported files.\n"
+            "Use when: a file may carry a watermark, per-recipient IDs, C2PA or AI marks.\n"
+            "Instead: read_metadata for all metadata fields.\n"
+            "Behavior: read-only, offline; C2PA unvalidated; a killable child per file "
+            f"(60 s); stego heuristic; <= {WATERMARK_MAX_FINDINGS} findings; evidence is "
+            "untrusted file text.\n"
+            "Returns: {path, is_dir, truncated, files: [{path, name, kind, error, findings: "
+            "[{category, kind, title, severity, confidence, evidence, where, heuristic}]}]}.",
+            common,
+            _watermarks,
+            group="metadata",
+            required=("path",),
+            timeout_class="long",
+        ),
         _tool(
             "metadata_remove",
             "Strip the metadata of a file, or a folder's supported files, into cleaned "

@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from core.operation_journal import connection_key, is_temporary_vm
 from core.secure_storage import data_file_path
 
 log = logging.getLogger(__name__)
@@ -79,6 +80,7 @@ CREATE TABLE IF NOT EXISTS metadata (
     modified   TEXT,
     indexed_at TEXT NOT NULL,
     name_folded TEXT,
+    conn        TEXT,
     PRIMARY KEY (backend_id, path)
 );
 CREATE INDEX IF NOT EXISTS meta_by_name  ON metadata(name);
@@ -103,6 +105,12 @@ def _migrate(conn) -> None:
     index from an older version gets the column and its values once; rows
     an older version adds later have none until the next connection fills
     them (a partial index finds them without a scan)."""
+    if "conn" not in {row[1] for row in conn.execute("PRAGMA table_info(metadata)")}:
+        try:
+            conn.execute("ALTER TABLE metadata ADD COLUMN conn TEXT")
+        except sqlite3.OperationalError:
+            if "conn" not in {row[1] for row in conn.execute("PRAGMA table_info(metadata)")}:
+                raise
     if conn.execute("PRAGMA user_version").fetchone()[0] < _SCHEMA_VERSION:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(metadata)")}
         if "name_folded" not in columns:
@@ -195,13 +203,13 @@ def _row_to_entry(row) -> MetaEntry:
 # worked out from its name (?3) as it is written.
 _UPSERT_SQL = (
     "INSERT INTO metadata(backend_id, path, name, size, is_dir, "
-    "extension, modified, indexed_at, name_folded) "
-    "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ax_casefold(?3)) "
+    "extension, modified, indexed_at, name_folded, conn) "
+    "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ax_casefold(?3), ?9) "
     "ON CONFLICT(backend_id, path) DO UPDATE SET "
     "name=excluded.name, size=excluded.size, "
     "is_dir=excluded.is_dir, extension=excluded.extension, "
     "modified=excluded.modified, indexed_at=excluded.indexed_at, "
-    "name_folded=excluded.name_folded"
+    "name_folded=excluded.name_folded, conn=excluded.conn"
 )
 
 
@@ -223,7 +231,7 @@ def upsert(
     """
     row = _checked_row(backend_id, path, name=name, size=size, is_dir=is_dir, modified=modified)
     with _connect(db_path) as conn:
-        conn.execute(_UPSERT_SQL, row)
+        conn.execute(_UPSERT_SQL, (*row, None))
 
 
 def _checked_row(
@@ -273,7 +281,8 @@ class _BatchWriter:
 
     BATCH = 500
 
-    def __init__(self, db_path) -> None:
+    def __init__(self, db_path, connection: str = "") -> None:
+        self._connection = connection or None
         self._db_path = db_path
         self._rows: list[tuple] = []
 
@@ -287,7 +296,7 @@ class _BatchWriter:
             return
         rows, self._rows = self._rows, []
         with _connect(self._db_path) as conn:
-            conn.executemany(_UPSERT_SQL, rows)
+            conn.executemany(_UPSERT_SQL, [(*row, self._connection) for row in rows])
 
 
 def remove(db_path, backend_id: str, path: str) -> int:
@@ -326,6 +335,24 @@ def _index_item(writer: _BatchWriter, backend_id: str, path: str, item,
         )
 
 
+def refuse_temporary_vm(backend) -> None:
+    """:class:`ValueError` for a virtual machine: the connection is temporary."""
+    if is_temporary_vm(backend):
+        from core.i18n import tr
+
+        raise ValueError(tr("Files on a virtual machine are not indexed: the connection is "
+                            "temporary."))
+
+
+def connections_of(db_path, backend_id: str, path: str) -> set:
+    """The machines (core.operation_journal.connection_key) the rows of *path* were found on;
+    None stands for a row that does not say."""
+    with _connect(db_path) as conn:
+        return {row[0] for row in conn.execute(
+            "SELECT DISTINCT conn FROM metadata WHERE backend_id=? AND path=?",
+            (backend_id, path))}
+
+
 def index_dir(
     backend,
     root: str,
@@ -357,7 +384,8 @@ def index_dir(
     let one inaccessible folder abort the whole walk.
     """
     if _writer is None:
-        writer = _BatchWriter(db_path)
+        refuse_temporary_vm(backend)
+        writer = _BatchWriter(db_path, connection_key(backend))
         try:
             return index_dir(
                 backend,

@@ -49,7 +49,7 @@ ADVISORY_FLOORS: dict[str, str] = {
     "dulwich": "1.2.9",
     "urllib3": "2.8.0",
     "dnspython": "2.9.2",
-    "pypdf": "6.21.4",
+    "pypdf": "7.2.0",
 }
 
 #: Where a distribution's own Python packages live (apt: /usr/lib/python3/dist-packages, dnf:

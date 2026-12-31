@@ -852,6 +852,19 @@ _SECURITY_ICONS = {
                         '<path d="M10.6 14.6a1.5 1.5 0 1 1 2.1 1.4c-.4.2-.7.5-.7.9"/><path d="M12 19v.01"/>'),
 }
 
+#: Programs' own logos, in several colours, added by the module that offers
+#: the program (register_logo): name -> (size, tint) -> QIcon. Not offered in
+#: the bookmark icon picker.
+_LOGOS: dict = {}
+
+
+def register_logo(name: str, draw, svg: str) -> None:
+    """A logo drawn by *draw(size, tint)*; *svg* is its full drawing."""
+    _LOGOS[name] = draw
+    ICONS[name] = svg
+    _render_icon.cache_clear()
+
+
 ICONS: dict[str, str] = {**_TOOL_ICONS, **_BOOKMARK_ICONS, **_EMOJI_ICONS, **_THEME_ICONS,
                          **_SECURITY_ICONS}
 
@@ -1226,6 +1239,8 @@ def _render_icon(name: str, size: int = 32, color: str | None = None) -> QIcon:
     flag flips, ``set_monochrome`` calls ``cache_clear`` so the next
     ``icon()`` call re-rasterises fresh.
     """
+    if name in _LOGOS:
+        return _LOGOS[name](size, _tint)
     svg_src = ICONS.get(name) or ICONS["unknown"]
     if color:
         # An explicit per-bookmark colour beats the theme tint: telling
@@ -1243,6 +1258,10 @@ def _render_icon(name: str, size: int = 32, color: str | None = None) -> QIcon:
                 'stroke="currentColor"',
                 f'stroke="{colour}"',
             )
+    return QIcon(svg_pixmap(svg_src, size))
+
+
+def svg_pixmap(svg_src: str, size: int) -> QPixmap:
     renderer = QSvgRenderer(QByteArray(svg_src.encode("utf-8")))
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)
@@ -1251,7 +1270,7 @@ def _render_icon(name: str, size: int = 32, color: str | None = None) -> QIcon:
         renderer.render(painter)
     finally:
         painter.end()
-    return QIcon(pixmap)
+    return pixmap
 
 
 def icon(name: str, size: int = 32, color: str | None = None) -> QIcon:

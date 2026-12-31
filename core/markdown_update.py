@@ -87,6 +87,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from core import background_net as BN
 from core import build_config
 
 log = logging.getLogger(__name__)
@@ -515,6 +516,7 @@ def fetch(url: str, fetcher, max_bytes: int, *, sink=None, progress=None, cancel
     for _hop in range(MAX_REDIRECTS + 1):
         check_url(url)
         _in_time(began, seconds, 0, False, url)
+        BN.contacted(url)
         try:
             reply = fetcher.get(url)
         except (OSError, http.client.HTTPException) as exc:  # (a fetcher's own: said as the network's)
@@ -569,6 +571,7 @@ def _read(reply: Reply, max_bytes: int, sink, progress, cancel, url: str, began:
         if not chunk:
             break
         count += len(chunk)
+        BN.received(len(chunk))
         if count > max_bytes:
             raise TooLarge(f"{url.rsplit('/', 1)[-1][:80]} is more than {max_bytes} bytes - refused")
         if sink is None:
@@ -1149,9 +1152,70 @@ def mode(path=None) -> str:
 def set_mode(value: str, path=None) -> None:
     if value not in MODES:
         raise ValueError(f"the update mode is one of {', '.join(MODES)}, not {value!r}")
-    from core.markdown_settings import write_setting
+    from core.markdown_settings import write_setting, write_settings
 
-    write_setting(SETTING_MODE, value, path)
+    stored = _policies() if path is None else {}
+    if "markdown_update" not in stored:
+        # (the mode itself says it: _legacy_policy)
+        write_setting(SETTING_MODE, value, path)
+        return
+    # A mode chosen replaces an answer given to the question before.
+    write_settings({SETTING_MODE: value,
+                    BN.SETTING: {pid: v for pid, v in stored.items() if pid != "markdown_update"}})
+
+
+# -- the permission and the log of the checks by themselves (core.background_net) ----------------
+
+_GATE: list = []
+
+
+def _policies() -> dict:
+    from core.markdown_settings import read_setting
+
+    value = read_setting(BN.SETTING, {})
+    return value if isinstance(value, dict) else {}
+
+
+def _save_policy(pid: str, value: str) -> None:
+    from core.markdown_settings import update_mode, write_settings
+
+    values = {BN.SETTING: {**_policies(), pid: value}}
+    if value == BN.NEVER:
+        values[SETTING_MODE] = "off"  # (an older axross-markdown reads only the mode)
+    elif update_mode(default=None) == "off":
+        values[SETTING_MODE] = DEFAULT_MODE
+    write_settings(values)
+
+
+def _legacy_policy(_pid: str):
+    """What the mode says while no permission is stored: a stored "off" stays
+    never, a stored "notify" / "auto" was chosen by the user; no mode at all
+    (the old default) is asked."""
+    from core.markdown_settings import update_mode
+
+    chosen = update_mode(default=None)
+    if chosen is None:
+        return None
+    return BN.NEVER if chosen == "off" else BN.ALLOW
+
+
+def _log_path():
+    from core.markdown_settings import state_path
+
+    return state_path().with_name("background-net.log")
+
+
+def background_gate() -> BN.Gate:
+    """The program's one gate for connections it starts by itself."""
+    if not _GATE:
+        _GATE.append(BN.Gate(lambda pid: _policies().get(pid), _save_policy, BN.ConnectionLog(_log_path),
+                             legacy=_legacy_policy, blocked=lambda _pid: checks_allowed()[1].split(" (")[0]))
+    return _GATE[0]
+
+
+def reset_background_gate() -> None:
+    """A new gate at the next use (tests)."""
+    _GATE.clear()
 
 
 def last_check(path=None) -> float | None:
@@ -1282,7 +1346,7 @@ class Scheduler:
 __all__ = ["ALLOWED_HOSTS", "AlreadyInstalled", "Asset", "Cancelled", "CheckResult", "ChecksumError", "DEFAULT_MODE",
            "DowngradeRefused", "Downloaded", "HostRefused", "Install", "Installed", "MODES", "NO_CHECK_ENV",
            "NotWritable", "PIP_HINT", "pip_hint", "Release", "Reply", "Scheduler", "SelfTestFailed", "SignatureError",
-           "TRUSTED_KEYS", "TooLarge", "UpdateError", "Web", "asset_name", "check", "check_url", "checks_allowed",
+           "TRUSTED_KEYS", "TooLarge", "UpdateError", "Web", "asset_name", "background_gate", "check", "check_url", "checks_allowed",
            "cleanup_partials", "cleanup_previous", "detect_install", "download", "due", "fetch", "install",
            "is_newer", "last_check", "mode", "parse_release", "parse_sums", "parse_version", "printable", "record_check",
            "roll_back", "seen_newer", "self_test", "self_test_answer", "set_mode", "signed_sums", "update",

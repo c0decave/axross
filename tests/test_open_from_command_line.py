@@ -193,7 +193,7 @@ def test_axross_mcp_set_with_a_path_is_refused():
 
 def test_a_missing_profile_or_path_ends_with_exit_code_two(tmp_path):
     # (the matrix's "Open in axross" learns from the exit code that it failed)
-    env = dict(os.environ, PYTHONPATH=str(ROOT), HOME=str(tmp_path), QT_QPA_PLATFORM="offscreen")
+    env = dict(os.environ, PYTHONPATH=str(ROOT), HOME=str(tmp_path), QT_QPA_PLATFORM="offscreen", AXROSS_LANG="en")
     env.pop("AXROSS_MCP", None)
     out = subprocess.run([sys.executable, "-m", "axross", "--profile=nope", "--", "/srv/x"],
                          cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
@@ -380,7 +380,7 @@ def test_sad_more_paths_than_the_command_line_takes_end_with_exit_code_two(tmp_p
     assert said is not None and "name their folder" in said
     assert main.command_line_targets_problem(
         main.build_parser().parse_args(["--", *many[:main.MAX_COMMAND_LINE_PATHS]])) is None
-    env = _smoke_env(tmp_path)
+    env = dict(_smoke_env(tmp_path), AXROSS_LANG="en")
     out = subprocess.run([sys.executable, "-m", "axross", "--", *[f"/hung/f{k}" for k in range(5000)]],
                          cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
     assert out.returncode == 2, out.stderr[-2000:]

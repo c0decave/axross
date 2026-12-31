@@ -25,6 +25,13 @@ if getattr(sys, "frozen", False):
         index = open(os.path.join(system, "INDEX.txt"), encoding="utf-8").read()
         bundled = [name for name in os.listdir(sys._MEIPASS) if ".so" in name]  # noqa: SLF001
         assert not any(name.startswith("libcups.so") for name in bundled), "libcups.so.2 is bundled"
+        # the host's font stack, not the build machine's old one (it warns on a current /etc/fonts); the copy for
+        # a system without fontconfig is in fontconfig-fallback/ only, next to its own fonts.conf
+        every = [os.path.join(d, f) for d, _dirs, files in os.walk(sys._MEIPASS) for f in files]  # noqa: SLF001
+        stray = [p for p in every if os.path.basename(p).startswith(("libfontconfig.so", "libfreetype.so"))
+                 and os.path.basename(os.path.dirname(p)) != "fontconfig-fallback"]
+        assert not stray, f"the build machine's font stack is bundled: {stray}"
+        assert os.path.isfile(os.path.join(sys._MEIPASS, "fontconfig-fallback", "fonts.conf"))  # noqa: SLF001
         for line in index.splitlines():
             if "licences: licenses/system/" in line:
                 text = line.rsplit("licenses/system/", 1)[1].strip()

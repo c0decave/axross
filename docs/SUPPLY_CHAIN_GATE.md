@@ -33,6 +33,10 @@ over time.
    baseline that says so.
 3. **OSV** (api.osv.dev) - no advisory, and no malicious-package entry
    (`MAL-*`, the OpenSSF malicious-packages feed). Without OSV the gate fails.
+   While no fixed release exists, the maintainer can accept one advisory for
+   one exact version in `build/accepted-advisories.txt`, with the reason (the
+   vulnerable code is not reached). It fails again as soon as OSV knows a
+   fixed release or another version is locked; `MAL-*` is never accepted.
 4. **Names** - a package new to the baseline must not look like a typo of a
    popular one (edit distance, separators, look-alike characters, prefixes and
    suffixes against `security/top_pypi_packages.txt`, the 15 000 most
@@ -151,6 +155,26 @@ against the reviewed version), `accept` records it, `survey DIR` and
 sources with an upstream release tarball and records the result in the
 crate's baseline entry.
 
+## Binary tools (`security/supply_chain_tools.py`)
+
+Programs axross downloads on demand rather than ships (Fetch App: apkeep for Google Play,
+ipatool for the App Store) are pinned by version and SHA-256 per platform in
+`core/fetch_app/tool_pins.py`; the gate keeps those pins honest. Standard library only.
+
+| Check | What fails |
+|---|---|
+| pin | an asset URL that is not the project's own `https://github.com/<repo>/releases/download/<tag>/<file>`, a hash that is not SHA-256 hex, a licence that is not MIT / Apache-2.0 / BSD, a tag that does not carry the version |
+| release | the release does not exist (GitHub API), is a draft or pre-release, or was published at another time than the pin says |
+| age | published less than 14 days ago, unless `build/young-release-exceptions.txt` has a line `NAME==VERSION ...` for exactly that version (a bare name or another version covers nothing; ipatool 2.8.3 and 2.8.2 are too young: 2.8.1 is pinned) |
+| assets | the release lacks the file, GitHub's `digest` (`sha256:...`) or the size differs from the pin; `--download` fetches every file, hashes it itself and the program inside an archive |
+| baseline | `security/supply_chain_tools.json` has no entry of this version (licence, upstream and release URLs, release date, the digests seen) or the pin differs from it |
+| dependency audit | the tool's own lock (Cargo.lock, go.sum) is `pending` (a notice, a failure with `--strict`), or `reviewed` without its OSV result file (`security/osv/NAME-VERSION.json`, made by `security/osv_lock_audit.py LOCK --json OUT`), advisory count and written assessment; also the pinned archive-member hashes must equal the recorded ones |
+| download | without `--download` the assets were not hashed here: a notice, a failure with `--strict` |
+
+    python3 -I security/supply_chain_tools.py check [--download] [--strict] [--offline]
+
+The nightly script runs it with `--download --strict`. The **release gate (`scripts/build_dist.sh`, before anything is installed) runs `check --download --strict`**: a re-uploaded asset, a pending audit or an unhashed asset blocks the release. Every bump of a pin repeats the OSV audit (`security/osv_lock_audit.py` needs `api.osv.dev:443`).
+
 ## Night sessions
 
 `scripts/supply_chain_nightly.sh [BUDGET_MINUTES] [WORKERS]` runs capa
@@ -187,7 +211,7 @@ and copy back - the files are the same apart from the rewrites.
 
 Settings (`supply-chain-gate.toml` in the project, or `--config FILE`): `root`,
 `locks`, `scanner_lock`, `index_config`, `baseline_dir`, `cache_dir`,
-`young_exceptions`, `build_from_source`, `min_age_days`, `user_agent`,
+`young_exceptions`, `accepted_advisories`, `build_from_source`, `min_age_days`, `user_agent`,
 `capa_rules`, `capa_sigs`, `top_packages`.
 
 ## The first review (2026-11-04 / 2026-11-05)

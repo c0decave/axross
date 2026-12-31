@@ -392,6 +392,9 @@ class ConnectionManager:
             str(profile.ftp_passive),
             str(profile.ftps_verify_tls),
             profile.smb_share,
+            # A VM reached by axross (core.vm.access): two VMs can have one address and one
+            # login, and must never share a session.
+            getattr(profile, "_host_key_alias", ""),
             profile.smb_client_name,
             profile.s3_bucket,
             profile.s3_region,
@@ -498,6 +501,9 @@ class ConnectionManager:
         # Create new session based on protocol. Not under the lock: it is
         # network I/O (and may wait for a host-key prompt).
         session = self._create_session(resolved, password, key_passphrase, on_unknown_host)
+        hook = getattr(profile, "_session_hook", None)
+        if hook is not None:
+            hook(session)       # a VM's way in (core.vm.access): the snapshot guard, the undo
 
         # Another thread may have connected the same key meanwhile (two
         # panes opening one profile). Keep the registered session so both
@@ -613,12 +619,17 @@ class ConnectionManager:
         try:
             setattr(session, "_axross_profile", profile)
             setattr(session, "_axross_profile_key", _health_key(key))
+            from core.operation_journal import profile_identity
+
+            setattr(session, "_axross_identity", profile_identity(effective_profile(profile)))
             setattr(session, "_axross_session_label", _profile_label(profile))
         except Exception as exc:  # noqa: BLE001
             log.debug("ConnectionManager: cannot decorate session: %s", exc)
 
     @staticmethod
     def _record_visit(profile: ConnectionProfile) -> None:
+        if getattr(profile, "_host_key_alias", ""):
+            return          # a VM's temporary way in: nothing to connect to again later
         try:
             from core.visit_history import record_visit
 
@@ -1396,6 +1407,12 @@ class ConnectionManager:
         if session and self._is_connected(session):
             return session
         return None
+
+    def sessions_snapshot(self) -> list:
+        """Every registered session, without asking any of them whether it is alive (no network:
+        a Telnet session's liveness is a command). For the GUI thread; the caller checks flags."""
+        with self._lock:
+            return list(self._sessions.values())
 
     def active_sessions(self) -> list:
         """Return all active sessions."""

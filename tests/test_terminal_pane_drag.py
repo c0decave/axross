@@ -629,6 +629,12 @@ def test_happy_a_dragged_terminal_is_saved_and_restored_in_its_new_workspace(hom
         win._on_pane_drop(str(id(term)), target, "right")
         pump()
         assert win.workspace_of(term) is second
+        # The forked shell changes folder on its own time: saved before that, the folder
+        # /proc names is still axross's.
+        deadline = time.monotonic() + 10
+        while term.working_directory() != str(shell_dir) and time.monotonic() < deadline:
+            pump()
+            time.sleep(0.01)
         win._save_session()
     finally:
         _destroy(win)

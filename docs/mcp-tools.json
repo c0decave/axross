@@ -124,6 +124,7 @@
       "tools": [
         "read_metadata",
         "export_metadata",
+        "scan_watermarks",
         "strip_metadata"
       ]
     },
@@ -176,7 +177,7 @@
     "2024-11-05"
   ],
   "rules": [
-    "Names are verb_resource; the resource says what a tool takes or makes: file, directory (one folder), tree (a folder and all below it), path (a file or a folder). Former names (up to 0.15.182) and merged tools' names still work.",
+    "Names are verb_resource; the resource says what a tool takes or makes: file, directory (one folder), tree (a folder and all below it), path (a file or a folder). Former names (up to 0.15.182) and merged tools' names work.",
     "One parameter name, one meaning: path is what a tool works on, max_<what> caps a result, offset pages (a result's next_offset), timeout is seconds, pattern what a search looks for, profile a connection profile, llm_profile an LLM one. Former names (needle, limit, timeout_s, folder, a 0-based max_depth, run_llm_agent's profile) still work.",
     "max_depth counts levels from 1 in every tool (1 = path's own entries); subfolder_levels counts subfolders from 0 (0 = path's own files).",
     "Paths are absolute or relative to the MCP root; local paths stay inside the root, a remote backend takes that host's paths as given. Tools take backend only when there is more than one; its ids come from list_backends, served then ('profile:<name>' after open_remote_profile); omitted, the default backend. A <name>_b64 argument carries the raw bytes of a non-UTF-8 name in base64, as listings return it (name_b64), and replaces <name>; the server, not the schema, requires one of the two (clients refuse a top-level oneOf).",
@@ -188,7 +189,7 @@
     "A call past its time limit fails with a timeout error (JSON-RPC -32002) and returns nothing; work it started may still finish. run_script and run_backend_command take their own timeout instead. Long tools send progress notifications and stop on notifications/cancelled.",
     "Errors: a tool that fails answers isError true, the message as text ('tool <name> failed: ...') and _meta.type the error's kind (FileNotFoundError, PermissionError ...), without structuredContent; an unknown tool is a JSON-RPC error, and so are refused arguments before protocol 2025-11-25.",
     "idempotentHint true: a repeat changes nothing more; where a repeat fails, the description names the error.",
-    "run_llm_agent's model gets the core file tools (list_directory, get_path_info, read_file, compute_file_checksum, search_index, walk_tree, compute_tree_checksums, render_preview where served, search_content, list_file_versions, read_file_version) and, per group asked for: metadata read_metadata, export_metadata; duplicates scan_duplicates, list_duplicate_scans, list_duplicate_groups, list_trash; archive list_archive_formats, list_archive_members; index build_index; filetype identify_file_type, scan_file_types; remote list_remote_profiles, open_remote_profile, close_remote_profile, list_backends; extensions list_extensions."
+    "run_llm_agent's model gets the core file tools (list_directory, get_path_info, read_file, compute_file_checksum, search_index, walk_tree, compute_tree_checksums, render_preview where served, search_content, list_file_versions, read_file_version) and, per group: metadata read_metadata, export_metadata, scan_watermarks; duplicates scan_duplicates, list_duplicate_scans, list_duplicate_groups, list_trash; archive list_archive_formats, list_archive_members; index build_index; filetype identify_file_type, scan_file_types; remote list_remote_profiles, open_remote_profile, close_remote_profile, list_backends; extensions list_extensions."
   ],
   "server": "axross-mcp",
   "timeout_classes": {
@@ -2810,6 +2811,170 @@
       "timeout_class": "stream",
       "timeout_seconds": 300.0,
       "title": "Export file metadata",
+      "transports": [
+        "stdio",
+        "http"
+      ]
+    },
+    {
+      "alias": "watermark_scan",
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true,
+        "title": "Scan for watermarks and tracking marks"
+      },
+      "description": "Find watermarks, tracking IDs, provenance / AI marks and hidden-data signs in a file or a folder's supported files.\nUse when: a file may carry a watermark, per-recipient IDs, C2PA or AI marks.\nInstead: read_metadata for all metadata fields.\nRequires: --mcp-tools metadata.\nBehavior: read-only, offline; C2PA unvalidated; a killable child per file (60 s); stego heuristic; <= 5000 findings; evidence is untrusted file text. Time limit: 30 min.\nReturns: {path, is_dir, truncated, files: [{path, name, kind, error, findings: [{category, kind, title, severity, confidence, evidence, where, heuristic}]}]}.",
+      "group": "metadata",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "backend": {
+            "description": "Backend id from list_backends; omit for the default.",
+            "type": "string"
+          },
+          "max_files": {
+            "default": 200,
+            "description": "For a folder: take at most this many files; more sets truncated=true. Ignored for a file.",
+            "maximum": 2000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "path": {
+            "description": "A file, or a folder whose supported files are read (absolute, or relative to the MCP root). Required unless path_b64 is given.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "path_b64": {
+            "contentEncoding": "base64",
+            "description": "path as base64 of its raw bytes, for non-UTF-8 names; replaces path.",
+            "type": "string"
+          },
+          "recursive": {
+            "default": false,
+            "description": "For a folder: also take the files in its subfolders (false: the folder's own files only). Ignored for a file.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "mutating": false,
+      "name": "scan_watermarks",
+      "output_schema": {
+        "properties": {
+          "files": {
+            "items": {
+              "properties": {
+                "error": {
+                  "type": "string"
+                },
+                "findings": {
+                  "items": {
+                    "properties": {
+                      "category": {
+                        "enum": [
+                          "overlay",
+                          "tracking",
+                          "provenance",
+                          "stego"
+                        ],
+                        "type": "string"
+                      },
+                      "confidence": {
+                        "maximum": 1,
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      "evidence": {
+                        "type": "string"
+                      },
+                      "heuristic": {
+                        "type": "boolean"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "severity": {
+                        "enum": [
+                          "info",
+                          "low",
+                          "medium",
+                          "high"
+                        ],
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "where": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "category",
+                      "kind",
+                      "severity",
+                      "confidence"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "size": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "path",
+                "name",
+                "error",
+                "findings"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "is_dir": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "is_dir",
+          "truncated",
+          "files"
+        ],
+        "type": "object"
+      },
+      "required_flags": [
+        "--mcp-tools metadata"
+      ],
+      "timeout_class": "long",
+      "timeout_seconds": 1800.0,
+      "title": "Scan for watermarks and tracking marks",
       "transports": [
         "stdio",
         "http"

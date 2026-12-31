@@ -1499,25 +1499,56 @@ class MessagesWindow(QDialog):
 
     def check_companion_update(self, manual: bool = True) -> None:
         """*manual* (the menu): GitHub is asked now; else the automatic
-        check - at most once a day, under the rules of the self-update's
-        check at start (core.messages_companion_update.auto_check_allowed).
-        The verified cache is looked at either way. Off the GUI thread."""
+        check - at most once a day, and only after a yes to the question
+        about background connections (core.messages_companion_update.
+        auto_check_allowed, core.background_net). The verified cache is
+        looked at either way. Off the GUI thread."""
         from core import messages_companion_update as CU
 
         if manual:
-            allowed, why = True, ""
-        else:
-            allowed, why = CU.auto_check_allowed()
-            if not allowed:
-                log.info("Messages: no automatic companion update check: %s", why)
+            self._look_for_companion(online=True, manual=True)
+            return
+        allowed, why = CU.auto_check_allowed()
+        if not allowed:
+            log.info("Messages: no automatic companion update check: %s", why)
+            from core import background_app
+            from core import self_update as SU
+
+            gate = background_app.gate()
+            if not SU.blocked_reason() and gate.policy("companion_check") == "never":
+                gate.request("companion_check", lambda: None, window=self)  # (the refusal logged)
+            self._look_for_companion(online=False, manual=False)
+            return
+        from core import background_app
+
+        started: list[bool] = []
+
+        def go() -> None:
+            started.append(True)
+            if not sip.isdeleted(self) and not self._closing:
+                self._look_for_companion(online=True, manual=False)
+
+        background_app.gate().request("companion_check", go, window=self)
+        if not started:  # not answered (yet), or no: what is here already is looked at
+            self._look_for_companion(online=False, manual=False)
+
+    def _look_for_companion(self, *, online: bool, manual: bool) -> None:
+        import contextlib
+
+        from core import background_app
+        from core import messages_companion_update as CU
+
         state = self._companion_state()
         installed = state.version if state is not None else ""
+        logged = contextlib.nullcontext if manual else \
+            (lambda: background_app.gate().session("companion_check"))
 
         def work(cancel):
             message, failed = "", False
-            if allowed:
+            if online:
                 try:
-                    message = CU.check(cancel=cancel, installed=installed).message
+                    with logged():
+                        message = CU.check(cancel=cancel, installed=installed).message
                 except CU.CompanionUpdateError as exc:
                     message, failed = str(exc), True
             return CU.newest_cached(), message, failed

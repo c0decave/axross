@@ -111,13 +111,25 @@ and the voice packages (faster-whisper, ctranslate2; Fedora 45 has piper-tts 1.4
 1.8) by neither. 7z archives need py7zr 1.0 (Debian 13 has 0.22, which axross names and does not use; Fedora has none); PDF metadata removal needs pypdf 5.0 (Fedora 44 has 4.2). zstd archives need Python 3.14 (Fedora) or backports.zstd (not packaged; Debian 13 has
 Python 3.13); OMEMO needs omemo 2.x (Debian 13 has 1.2).
 
+The install hints of a distribution's package (`core/distro_packages.py`, also those of
+`net_helpers.whois()` and `mac_lookup()`) name the packages of the trees such a package goes into:
+Debian sid / forky (`python3-azure-storage` brings Azure; pysnmp 7, py7zr 1.1, adb-shell and bumble are
+in; fusepy is gone), Fedora rawhide, Arch (official repositories only: pacman does not install from the
+AUR) and openSUSE Tumbleweed (`zypper`, the `python313-`/`python314-` package of the Python that runs
+axross). The libraries of `axross[all]` they do not package:
+
+- Debian: smbprotocol, tftpy, manuf, ipwhois
+- Fedora: py7zr, manuf, ipwhois
+- Arch: azure-storage-blob, azure-storage-file-share, msal, manuf, ipwhois, ntplib (in the AUR)
+- Tumbleweed: adb-shell, tftpy, manuf
+
 PyQt6 6.12 ships no QtPdf (Riverbank's separate `PyQt6-Pdf` has it; Debian's `python3-pyqt6.qtpdf`
 too): without it a PDF opens in the generic viewer and the message names the package.
 
 ### Security floors
 
 The floors in `pyproject.toml` - what pip installs - are the first releases free of the security
-advisories known for each library (Pillow 13.0.0, pypdf 6.21.4, urllib3 2.8.0, cryptography 50.0.0,
+advisories known for each library (Pillow 13.0.0, pypdf 7.2.0, urllib3 2.8.0, cryptography 50.0.0,
 paramiko 5.0, ...; to build: setuptools 84.1.0, wheel 0.46.2). The table is `ADVISORY_FLOORS` in
 `core/dep_floors.py`; the one-file builds lock these or newer releases (`build/requirements-bundle.in`),
 `python -m core.dep_floors` prints the table for an installation and `python -m security.dep_floor_audit`

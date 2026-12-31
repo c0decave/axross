@@ -1,0 +1,222 @@
+{
+ "findings": [
+  {
+   "aliases": [],
+   "fixed": [
+    "0.58.1-0.20261009181718-2f1f834330b2"
+   ],
+   "id": "GO-2026-5932",
+   "packages": [
+    "golang.org/x/crypto v0.57.0"
+   ],
+   "summary": "The golang.org/x/crypto/openpgp package is unmaintained, unsafe by design, and has known security issues",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "BIT-golang-2026-78659",
+    "CVE-2026-78659"
+   ],
+   "fixed": [
+    "0.60.0",
+    "1.26.9",
+    "1.27.2"
+   ],
+   "id": "GO-2026-6603",
+   "packages": [
+    "golang.org/x/net v0.58.0"
+   ],
+   "summary": "HTTP/2 server memory exhaustion due to Trailer headers in net/http",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "BIT-golang-2026-78660",
+    "CVE-2026-78660"
+   ],
+   "fixed": [
+    "0.60.0",
+    "1.26.9",
+    "1.27.2"
+   ],
+   "id": "GO-2026-6610",
+   "packages": [
+    "golang.org/x/net v0.58.0"
+   ],
+   "summary": "HTTP/2 transport accepts malformed framing-related headers in net/http",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "BIT-golang-2026-78669",
+    "CVE-2026-78669"
+   ],
+   "fixed": [
+    "0.60.0",
+    "1.26.9",
+    "1.27.2"
+   ],
+   "id": "GO-2026-6611",
+   "packages": [
+    "golang.org/x/net v0.58.0"
+   ],
+   "summary": "Excessive CPU consumption from repeated initial window changes in net/http",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "BIT-golang-2026-78663",
+    "CVE-2026-78663"
+   ],
+   "fixed": [
+    "0.60.0",
+    "1.26.9",
+    "1.27.2"
+   ],
+   "id": "GO-2026-6612",
+   "packages": [
+    "golang.org/x/net v0.58.0"
+   ],
+   "summary": "Double flow control refund on HTTP/2 server streams in net/http",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "BIT-golang-2026-97032",
+    "CVE-2026-97032"
+   ],
+   "fixed": [
+    "0.60.0",
+    "1.26.9",
+    "1.27.2"
+   ],
+   "id": "GO-2026-6617",
+   "packages": [
+    "golang.org/x/net v0.58.0"
+   ],
+   "summary": "HTTP/2 server crash due to HPACK encoder race in net/http",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-78661",
+    "GHSA-75pg-wvh3-34jr"
+   ],
+   "fixed": [
+    "0.62.0"
+   ],
+   "id": "GO-2026-6860",
+   "packages": [
+    "golang.org/x/net v0.58.0"
+   ],
+   "summary": "Avoid quadratic complexity when coalescing text nodes in html in golang.org/x/net",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-97045"
+   ],
+   "fixed": [
+    "0.62.0"
+   ],
+   "id": "GO-2026-6866",
+   "packages": [
+    "golang.org/x/net v0.58.0"
+   ],
+   "summary": "Check all ancestor namespace transitions when rendering raw text in html in golang.org/x/net",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "BIT-brotli-2026-111497",
+    "BIT-dotnet-2026-111497",
+    "BIT-dotnet-sdk-2026-111497",
+    "BIT-node-2026-111497",
+    "BIT-node-min-2026-111497",
+    "BIT-powershell-2026-111497",
+    "CVE-2026-111497",
+    "GHSA-9v8h-qqgm-4m35",
+    "GHSA-c9gr-gmg4-2vqv",
+    "PYSEC-2026-4322",
+    "PYSEC-2026-4323"
+   ],
+   "fixed": [
+    "1.2.7"
+   ],
+   "id": "GO-2026-6888",
+   "packages": [
+    "github.com/andybalholm/brotli v1.2.1"
+   ],
+   "summary": "Excessive memory allocation when decompressing crafted streams in github.com/andybalholm/brotli",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "BIT-golang-2026-97044",
+    "CVE-2026-97044"
+   ],
+   "fixed": [
+    "0.64.0",
+    "1.26.12",
+    "1.27.5"
+   ],
+   "id": "GO-2026-7051",
+   "packages": [
+    "golang.org/x/net v0.58.0"
+   ],
+   "summary": "Excessive CPU consumption in IDNA processing in net/http",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "BIT-golang-2026-97047",
+    "CVE-2026-97047"
+   ],
+   "fixed": [
+    "0.64.0",
+    "1.26.12",
+    "1.27.5"
+   ],
+   "id": "GO-2026-7052",
+   "packages": [
+    "golang.org/x/net v0.58.0"
+   ],
+   "summary": "Excessive CPU usage in ReverseProxy when forwarding many trailers in net/http/httputil",
+   "withdrawn": ""
+  }
+ ],
+ "go_stdlib_1.26.5": [
+  "GO-2026-5026",
+  "GO-2026-5942",
+  "GO-2026-5972",
+  "GO-2026-6088",
+  "GO-2026-6089",
+  "GO-2026-6090",
+  "GO-2026-6091",
+  "GO-2026-6218",
+  "GO-2026-6599",
+  "GO-2026-6600",
+  "GO-2026-6603",
+  "GO-2026-6604",
+  "GO-2026-6605",
+  "GO-2026-6607",
+  "GO-2026-6608",
+  "GO-2026-6609",
+  "GO-2026-6610",
+  "GO-2026-6611",
+  "GO-2026-6612",
+  "GO-2026-6613",
+  "GO-2026-6617",
+  "GO-2026-6809",
+  "GO-2026-6859",
+  "GO-2026-7037",
+  "GO-2026-7039",
+  "GO-2026-7049",
+  "GO-2026-7051",
+  "GO-2026-7052"
+ ],
+ "note": "go.sum is the module graph (a superset). The released linux-amd64 binary was built with go1.26.5 and links golang.org/x/net v0.58.0 and x/text v0.42.0; x/crypto (openpgp) and andybalholm/brotli are NOT linked.",
+ "packages": 105,
+ "queried": "2026-12-26",
+ "source": "https://api.osv.dev/v1/querybatch"
+}

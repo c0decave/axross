@@ -68,11 +68,11 @@ Usenet, Cisco IOS, Drucker-FS, BSD r-services — alle in derselben
 Split-Pane-UI, alle aufrufbar über dieselbe `axross.*`-Python-API,
 alle erreichbar über MCP für einen LLM-Agenten.
 
-Die Oberfläche selbst gibt es auf Englisch und Deutsch: **Edit →
-Settings… → General → Language**, wirksam beim nächsten Start. Ohne
-Auswahl folgt sie der Locale (`LC_ALL`, `LC_MESSAGES`, `LANG`), oder
-der Zeitzone (Europe/Berlin, Europe/Vienna), wenn die Locale keine
-Sprache nennt; alles andere startet auf Englisch.
+Die Oberfläche selbst gibt es auf Englisch, Deutsch, Spanisch und
+Polnisch: **Edit → Settings… → General → Language**, wirksam beim nächsten
+Start; `--lang xx` und `AXROSS_LANG` wählen die Sprache für einen Lauf. Ohne
+Auswahl folgt sie der Locale (`LC_ALL`, `LC_MESSAGES`, `LANG`), wenn diese
+eine der vier ist; alles andere startet auf Deutsch.
 
 ---
 
@@ -118,7 +118,7 @@ Weitere Screenshots, jeder mit Erklärung: **[die Slideshow](../slideshow_de.md)
    `triage`, `shells-quad`. `Strg+Alt+L` rotiert vorwärts,
    `Strg+Alt+Shift+L` zurück.
 
-4. **Eingebetteter Python-REPL mit 122 öffentlichen Scripting-Namen.** Console-
+4. **Eingebetteter Python-REPL mit 124 öffentlichen Scripting-Namen.** Console-
    Dock unten in der GUI, kuratierte `axross.*`-API mit Datei-Verben,
    Ping/Whois/SNMP/TLS/HTTP-Helpern, Diagnostics, Recovery, Safety-
    Previews und Result-Klassen, persistente History, side-effect-
@@ -467,6 +467,7 @@ Weitere Screenshots, jeder mit Erklärung: **[die Slideshow](../slideshow_de.md)
     behält das alte; **Restart Now** prüft
     es erneut, bevor es die neue Version startet.
 
+    Vor jeder Verbindung von selbst wird gefragt (**Hilfe → Verbindungen im Hintergrund…**).
 43. **Mitgelieferte Beispiele laufen direkt.** **Run** oder **Run in
     Console** auf einem mitgelieferten Beispiel im Scripts-Dock zeigt
     seinen Usage-Aufruf zum Anpassen und führt das Beispiel damit aus;

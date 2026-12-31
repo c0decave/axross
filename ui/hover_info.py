@@ -112,6 +112,9 @@ class EntryInfo:
     permissions: int | None = None
     owner: str = ""
     group: str = ""
+    #: What Watermark Spy's cheap check saw (core.watermark.quick), read
+    #: off the GUI thread; a row only when it found something.
+    provenance: str | None = None
     #: More rows, after the standard ones: (label, value), both shown as given.
     extra: list[tuple[str, str]] = field(default_factory=list)
     #: Lines below the rows (tags, an unreadable entry, a hint).
@@ -124,7 +127,7 @@ class EntryInfo:
 
     def apply(self, found: dict) -> None:
         for key, value in found.items():
-            if key in ("created", "link_target"):
+            if key in ("created", "link_target", "provenance"):
                 setattr(self, key, value)
         self.pending.clear()
 
@@ -218,6 +221,8 @@ def card_rows(info: EntryInfo) -> list[tuple[str, str]]:
         rows.append((tr("Owner"), info.owner))
     if info.group:
         rows.append((tr("Group"), info.group))
+    if info.provenance:
+        rows.append((tr("Provenance"), info.provenance))
     rows.extend(info.extra)
     # (an owner, a group, a link's target are a server's words: no line
     # break of theirs makes a row, no override turns a value round)

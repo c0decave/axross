@@ -167,7 +167,7 @@ def test_edge_actions_menu_entries_have_letters_without_a_selection(window):
     # Open Terminal Here; the stand-ins for the selection's commands in the
     # group after them.
     assert texts[:3] == ["&New Folder", "New &File…", "S&end to Workspace"], texts
-    assert texts[4:7] == ["Copy to Tar&get Pane", "Mo&ve to Target Pane", "Pac&k…"], texts
+    assert texts[5:8] == ["Copy to Tar&get Pane", "Mo&ve to Target Pane", "Pac&k…"], texts
     assert "Copy to Target" not in [t.replace("&", "") for t in texts]
 
 

@@ -8,20 +8,24 @@ Idiomas: [English](USAGE.md) · [Deutsch](USAGE_de.md) · **Español**
 
 ## De un vistazo
 
-axross es un gestor de ficheros estilo Total Commander para más de 30
-protocolos, construido en torno a tres ideas:
+axross es un gestor de ficheros para más de 30 protocolos, al estilo de Total
+Commander: trabajas con servidores, almacenamiento en la nube y buzones de
+correo (SFTP, SMB, WebDAV, S3, IMAP, …) igual que con los ficheros de tu
+ordenador - en la misma ventana y con las mismas teclas.
 
-- **Layout multi-panel.** Divide horizontal o verticalmente en
-  tantos panels como quepan en la ventana; cada panel se conecta a su propio backend
-  (local, SFTP, S3, IMAP, lo que sea).
-- **Primitivas agnósticas al backend.** Papelera, escrituras
-  atómicas, overlays cifrados, línea temporal de versiones,
-  almacenamiento direccionable por contenido — todo funciona en
-  cada protocolo, incluso aquellos cuya API nativa no lo soporta.
-- **Modo servidor MCP.** axross puede correr headless y exponer
-  cualquier backend configurado como herramientas MCP, de modo que
-  un cliente LLM puede manejarlo. Solo lectura por defecto;
-  `--mcp-write` opt-in para mutaciones.
+- **Tantos panes como quepan en la ventana.** Divide la ventana en horizontal
+  o en vertical; cada pane tiene su propia conexión - tu ordenador a la
+  izquierda, un servidor a la derecha, un bucket de la nube debajo. F5 copia
+  de un pane al otro, F6 mueve.
+- **Las mismas funciones en cada conexión.** La papelera, el guardado seguro
+  (un fichero nunca queda a medio escribir), los ficheros cifrados, las
+  versiones anteriores de un fichero y la búsqueda de ficheros duplicados
+  funcionan en todas partes - también en servidores que no pueden hacerlo por
+  sí mismos.
+- **Un programa de IA puede ayudar.** axross puede ejecutarse sin ventana como
+  servidor MCP; un programa LLM como Claude Desktop llega entonces a tus
+  conexiones a través de axross. Al principio solo puede leer - la escritura
+  la permites expresamente con `--mcp-write` (véase [Servidor MCP](#servidor-mcp)).
 
 ## Manual y tours
 
@@ -1355,7 +1359,11 @@ propio Find Files de axross (`core.file_search`, `core.file_categories`,
 ## Path bar
 
 - **Auto-refresh ◉** suscribe el panel a `core.watch`; refresh
-  debounced en cambios del backend.
+  debounced en cambios del backend. Activado por defecto para carpetas
+  locales (inotify mediante watchdog, o un sondeo local barato cuando se
+  alcanza el límite de inotify); desactivado para las remotas, donde
+  volvería a listar la carpeta cada 2 segundos: un clic lo activa para ese
+  panel.
 - **Filtro en vivo** escribe en la path bar para filtrar el listado
   en tiempo real. **Ctrl+F** salta al campo del filtro; **Esc** allí
   borra el filtro y vuelve a la lista. Esc en la lista detiene primero
@@ -1371,20 +1379,58 @@ propio Find Files de axross (`core.file_search`, `core.file_categories`,
   tiene el foco). Una ruta con un control bidi o un carácter invisible se
   queda tal cual en la barra, con una bandera naranja al final; su tooltip
   nombra la ruta como la muestra la lista (ese carácter como �).
-- **Marcadores** como dock izquierdo; F8 marca el path actual, F12
-  alterna el dock. Las carpetas arrastradas desde un pane al dock
-  (espacio libre, un grupo o entre dos entradas) se convierten allí en
-  marcadores, las remotas con su connection profile. Los ficheros y
-  carpetas soltados *sobre* un marcador se mueven a su carpeta (Ctrl
-  copia), con la misma comprobación de nombres existentes que F5 / F6;
-  una carpeta que falta o un remoto que no responde se notifica y no se
-  encola nada, y un marcador remoto sin conexión abierta conecta
-  primero y luego transfiere. Los grupos de marcadores se anidan hasta 16
+- **Marcadores** (dock izquierdo, o el botón de marcadores de la barra de
+  herramientas) para navegar con un clic; F8 marca la ruta actual (el nombre,
+  el icono, el color y el grupo se eligen en el diálogo), F12 alterna el
+  dock. Los marcadores se pueden agrupar (los grupos se anidan y se pliegan
+  con un clic; el menú Bookmarks los muestra como submenús al pasar el
+  ratón), reordenar arrastrando y soltando o con Move Up / Down en el menú
+  contextual, y llevan un icono del conjunto SVG integrado más un color. Las
+  carpetas arrastradas desde un pane al dock (espacio libre, un grupo o entre
+  dos entradas) se convierten allí en marcadores, las remotas con su
+  connection profile. Los ficheros y carpetas soltados *sobre* un marcador se
+  mueven a su carpeta (Ctrl copia), con la misma comprobación de nombres
+  existentes que F5 / F6; una carpeta que falta o un remoto que no responde
+  se notifica y no se encola nada, y un marcador remoto sin conexión abierta
+  conecta primero y luego transfiere. Ctrl+clic y Mayús+clic seleccionan
+  varias entradas: se arrastran juntas y el menú contextual las mueve (*Move
+  to Group*) o las elimina tras una sola pregunta. El menú contextual de un
+  grupo lo ordena (*Sort* por nombre, ruta, nombre + ruta o antigüedad, cada
+  uno también invertido; los grupos quedan primero, el orden se guarda; los
+  marcadores anteriores a que se registrara la fecha de creación se ordenan
+  al final). **View → Bookmarks → Manage Bookmarks…** muestra el mismo árbol
+  con la ubicación y la conexión de cada entrada y hace lo mismo con
+  botones: Edit…, Rename… (F2), New Group…, New Terminal Bookmark…, Move Up /
+  Down / to Top, Move to Group, Sort, Delete… (Supr, para una selección).
+  Trabaja sobre el mismo almacén, así que la barra lateral y el menú cambian
+  al momento. Los grupos de marcadores se anidan hasta 16
   niveles; un grupo más profundo se rechaza. Un marcador creado por un
   axross más nuevo cuyo tipo esta versión no conoce se abre como carpeta y
   se guarda tal cual, con cada campo que esta versión no conoce. Las
   entradas que no se pueden leer se guardan en
   `bookmarks.json.unreadable-<hora>-<id>` antes del siguiente guardado.
+- **Marcadores de documentos:** guardan un archivo (`.txt`, `.md`, `.pdf`,
+  documentos de oficina, libros electrónicos: cualquier archivo normal).
+  Añádelos con *Añadir documento a marcadores* en el menú contextual de un
+  archivo (en *Más ▸*, también para varios archivos seleccionados), con
+  *Marcadores → Añadir los archivos seleccionados a marcadores*
+  (Ctrl+Mayús+O) para los seleccionados en el panel activo,
+  arrastrando archivos a la barra lateral (espacio libre, un grupo o la
+  sección **Documentos**), con *Archivo → Añadir a marcadores* en el editor,
+  *Ver → Añadir documento a marcadores* en el visor de Markdown o el botón
+  del visor multimedia (PDF). El mismo archivo no se añade dos veces.
+  Aparecen en **Documentos** en la barra lateral, en *Administrar
+  marcadores* y en el menú de marcadores. Un clic abre el archivo en el
+  mismo visor que un doble clic; nunca se ejecuta. El menú contextual ofrece
+  *Abrir*, *Editar archivo*, *Mostrar en la carpeta*, *Copiar ruta*, *Renombrar…*,
+  *Propiedades del marcador…* (icono, color, grupo) y *Eliminar marcador*,
+  que quita solo el marcador, nunca el archivo. Un documento en un servidor
+  conecta primero con su perfil (sin una conexión guardada no se añade); no se guarda ninguna contraseña ni la ruta
+  de una copia temporal. Si el archivo falta o se ha movido, se indica al
+  abrirlo, con *Mostrar carpeta*, *Elegir de nuevo el archivo…* y *Eliminar
+  marcador*; para dibujar la lista no se consulta ningún archivo. Un PDF se
+  abre en la primera página. Las versiones anteriores de axross conservan
+  estos marcadores; un clic indica allí que la ruta no es una carpeta.
 - **Marcadores de terminal** abren una shell en vez de una carpeta: una
   shell local, una en un profile SSH (SFTP/SCP), Telnet, rsh (rlogin),
   ADB o WinRM o una en un host sin
@@ -1407,6 +1453,57 @@ propio Find Files de axross (`core.file_search`, `core.file_categories`,
   hecho desde una shell guarda su modo de historial y - si se marca - su
   fuente, tamaño y esquema de colores. Se guarda en el mismo fichero que
   antes: un fichero de marcadores antiguo muestra allí sus shells tal cual.
+- **Las carpetas se cargan en segundo plano**: abrir una carpeta, subir /
+  atrás / adelante, actualizar o escribir una ruta deja utilizable el
+  listado actual; la línea de estado muestra *Loading …* con un botón Cancel
+  (Esc también sirve) y un clic nuevo reemplaza una carga que sigue en
+  curso. Una carga fallida o cancelada te deja donde estabas. Auto-refresh
+  actualiza en silencio y nunca te interrumpe.
+- **Lista de archivos**: **Retroceso**, el botón Arriba y `..` abren la
+  carpeta superior con la carpeta que acabas de dejar seleccionada, de modo
+  que Intro vuelve a entrar en ella; los caracteres invisibles en los nombres
+  (espacio de ancho cero, separadores de línea, caracteres de etiqueta) se
+  muestran como �, las marcas de derecha a izquierda se quedan; pasar el
+  ratón sobre un nombre lo muestra entero (en la tarjeta de información
+  mientras está activada); arrastrar desde un espacio vacío dibuja un cuadro
+  de selección (Ctrl añade); arrastrar la cabecera de una columna la mueve y
+  cada pane que se abra después muestra el nuevo orden; el divisor a la
+  derecha de *Name* reparte espacio entre *Name* y la columna siguiente, hasta
+  el ancho que *Name* necesita; un doble clic en un divisor ajusta la columna
+  a sus entradas (las filas a la vista y las más largas de la carpeta, rápido
+  en cualquier carpeta; en el divisor de *Name* solo ensancha *Name*, tomando
+  el sitio de la columna siguiente); el menú contextual de la cabecera lista
+  las columnas en su orden para mostrarlas u ocultarlas; los botones atrás /
+  adelante del ratón recorren el historial de carpetas y un clic de rueda abre
+  la fila bajo el puntero.
+- **Ordenación**: un clic en la cabecera de una columna ordena por ella, el
+  siguiente al revés; `.` y `..` se quedan arriba y las carpetas antes que los
+  archivos. **Size** y **Modified** empiezan con el más grande o el más
+  reciente primero y tienen dos pasos más: el tercer y el cuarto clic mezclan
+  las carpetas con los archivos: por *Modified* la entrada más reciente (luego
+  la más antigua) va primero, sea carpeta o archivo; por *Size* el archivo más
+  grande (luego el más pequeño), con las carpetas cuyo tamaño no se midió
+  (*Calculate Size*) al final. `..` se queda arriba y los valores iguales van
+  por nombre. La etiqueta de la cabecera recibe entonces un `*`; su tooltip, el
+  nombre de la columna para el lector de pantalla y la línea de estado dicen
+  *carpetas mezcladas* y el quinto clic vuelve a empezar. Otra columna empieza
+  de nuevo con las carpetas arriba; *Name*, *Permissions* y *Owner* conservan
+  sus dos pasos. La ordenación se mantiene mientras el pane está abierto,
+  también en otras carpetas.
+- **Columnas en un pane estrecho**: las columnas llenan el pane y *Name* toma
+  lo que dejan las demás. En un pane más estrecho las demás columnas se
+  reducen primero hasta su contenido y su cabecera y luego *Name* hasta lo que
+  necesita; aún más estrecho, ninguna columna se oculta: el pane se desplaza
+  hacia los lados. Aparece una barra de desplazamiento horizontal,
+  **Mayús+rueda** y una rueda lateral o un touchpad desplazan a derecha e
+  izquierda, la rueda sola desplaza arriba y abajo y moverse con las flechas
+  mantiene a la vista la celda actual. Las columnas que ocultaste siguen
+  ocultas y los anchos que arrastraste se mantienen; cambiar el tamaño del pane
+  no escribe nada en los ajustes de columnas. Mientras el pane se desplaza, el
+  divisor a la derecha de *Name* (arrastrado o con doble clic) ensancha *Name*
+  mismo, durante esta sesión. La vista previa de archivos comprimidos, la lista
+  de Transfers y los resultados de búsqueda se desplazan igual en vez de cortar
+  sus columnas bajo las etiquetas de la cabecera.
 
 ## Editores y visores
 
@@ -1836,9 +1933,9 @@ vídeos y bases de datos en los editores, en todas partes igual.
   único cambio, sin destellos: la página conserva sus colores antiguos
   hasta que está compuesta con los nuevos. El axross-markdown
   independiente tiene el mismo menú y guarda tu elección en
-  `~/.config/axross-markdown/settings.json`. Allí eliges los colores de la
-  propia ventana en *View → Window Theme*; si no eliges ninguno, siguen el
-  esquema claro u oscuro del escritorio. Sus programas de un solo archivo
+  `~/.config/axross-markdown/settings.json`. Hay un único tema para la página
+  y la ventana (Automático sigue el esquema claro u oscuro del
+  escritorio); un antiguo tema de ventana se ignora. Sus programas de un solo archivo
   se actualizan desde versiones firmadas (*Help → Updates*: apagado,
   avisar o instalar automáticamente; `--check-update`, `--update`). Con
   `axross-mdcat --theme NAME` usas los mismos temas en la terminal, y
@@ -1870,7 +1967,19 @@ vídeos y bases de datos en los editores, en todas partes igual.
   Space van al fichero anterior / siguiente (se paran en el primer y
   último elemento; también dentro de un PDF, y la slideshow solo pasa
   páginas de un PDF abierto solo; mantener pulsada una flecha pasa como
-  mucho tres imágenes o páginas por segundo). Un PDF se abre y se dibuja
+  mucho tres imágenes o páginas por segundo). **Un vídeo** tiene su
+  propia barra bajo la imagen (reproducir / pausa, barra de posición con el
+  tiempo transcurrido y total, -60 / -10 / +10 / +60 s, fotograma a fotograma en
+  pausa, volumen y silencio, velocidad 0,5-2x, repetir, pantalla completa) y sus
+  propias teclas, así que Izquierda / Derecha / Space no lo abandonan: Space o K
+  pausa, Izquierda / Derecha (o J / L) saltan 10 s, con Mayús 60 s, Arriba / Abajo
+  cambian el volumen, M silencia, Inicio / Fin van al principio / final del vídeo,
+  `,` / `.` avanzan un fotograma en pausa, `[` / `]` cambian la velocidad, R
+  repite, F o F11 es pantalla completa (Esc la abandona primero). **RePág /
+  AvPág, Alt+Izquierda / Alt+Derecha y Retroceso (anterior) van siempre al
+  fichero anterior / siguiente**, también con el foco en un control de la barra.
+  El volumen y el silencio elegidos se guardan (Ajustes > Audio, «Media
+  preview»). Un PDF se abre y se dibuja
   en un proceso aparte: una página que tarda más de 15 segundos o lo hace
   fallar muestra el motivo, y las demás páginas se dibujan igual; una
   página que no se pudo dibujar se intenta una vez más cuando vuelves a
@@ -2200,6 +2309,70 @@ sobre el contenido del fichero. Scripts: `axross.metadata`,
 `axross.remove_metadata`, `axross.export_metadata` (ver
 [SCRIPTING_es.md](SCRIPTING_es.md)).
 
+### Espía de marcas de agua
+
+Clic derecho → *Más* → *Metadatos* → **Espía de marcas de agua…** (o
+*Herramientas → Espía de marcas de agua…*) examina los archivos
+seleccionados, o la carpeta, en busca de cuatro tipos de marcas y las
+lista por archivo, agrupadas por tipo, con gravedad, confianza y lugar:
+
+- **marcas de agua visibles**: anotaciones y capas de marca de agua en
+  PDF, objetos de marca de agua de Acrobat, texto o imágenes repetidos
+  en cada página (girados o semitransparentes valen más), formas de
+  marca de agua de Word / LibreOffice, superposiciones semitransparentes
+  o en mosaico en imágenes;
+- **huellas de rastreo**: ID de documento y de instancia (XMP, el `/ID`
+  del PDF, `docId` y `rsid` de Word), autores, empresas, rutas de
+  plantillas, propiedades personalizadas, números de serie, ID de cuenta
+  de tiendas en archivos de música, nombres y cuentas de revisores en el
+  control de cambios y en comentarios, datos de SharePoint y metadatos
+  de imágenes dentro de archivos de Office, autores de anotaciones PDF y
+  formularios rellenados, texto oculto / blanco / diminuto o fuera de la
+  página, caracteres de ancho cero y otros invisibles (no los que
+  necesita una escritura o un emoji), patrones de espaciado de dos
+  valores, puntos de rastreo de impresora en escaneos;
+- **procedencia y marcas de IA**: Content Credentials C2PA (leídas, no
+  validadas), DigitalSourceType de IPTC / XMP, parámetros y nombres de
+  generadores de IA;
+- **datos ocultos** (heurístico, con confianza): estadística LSB de
+  imágenes sin pérdida y de audio WAV / FLAC, ocultación por eco, datos
+  tras el final de un archivo.
+
+Cada archivo se analiza en un proceso aparte que se termina a los 60 s;
+las imágenes, los PDF y los archivos de Office se leen hasta 256 MiB (o
+hasta el *límite de apertura*, si es mayor); los archivos remotos se
+copian a una carpeta temporal privada y se borran después. *Mostrar* abre un PDF en la
+página o el visor hexadecimal en el desplazamiento; *Exportar JSON…* /
+*Exportar Markdown…* guardan el informe. **Crear una copia limpia…**
+pregunta primero y luego escribe `name.clean.ext` junto al original sin
+los *metadatos* identificativos (con un `/ID` de PDF nuevo y aleatorio,
+sin `rsid` / `docId` de Word, sin nombres ni ID de cuenta de revisores,
+datos de SharePoint ni metadatos de imágenes, sin autores de anotaciones
+PDF), vuelve a analizar la copia, dice si aún queda algo identificativo
+e indica qué se quitó, qué queda y - si ese análisis no terminó - qué
+no está confirmado; el resultado queda en una fila *Copia limpia* bajo
+el archivo. El original nunca se modifica, y las marcas de agua
+visibles, el texto oculto, el texto eliminado con control de cambios
+(aceptar todos los cambios lo quita), los comentarios y el resto del
+contenido nunca se quitan. Si el archivo tiene Content Credentials C2PA,
+la pregunta ofrece *Quitar también la procedencia (C2PA)*: pueden probar
+de dónde viene una imagen, un vídeo o un PDF, y pueden identificar a su
+autor; las conservadas dejan de validar en cuanto se quitan otros
+metadatos, y el resultado lo dice.
+Nada sale a la red, salvo *Comprobar el certificado en línea…* para un
+archivo, tras una pregunta que nombra el host
+(`verify.contentauthenticity.org`); el resultado dice si el firmante del
+manifiesto activo está en la lista de confianza C2PA y si se verificó su
+firma (los firmantes de manifiestos anteriores, los ingredientes, se
+indican aparte) - no si el archivo es auténtico. *Cancelar* la termina
+al instante. Con la tarjeta de información, una imagen o un
+PDF local cuyos primeros y últimos bytes muestran marcas C2PA o de IA
+recibe una fila *Procedencia* (*Distintivo en la tarjeta de
+información* la activa; los marcadores de posición en la nube y las
+unidades de red no se leen para ello). Diseño, detectores y límites:
+[WATERMARK-SPY.md](WATERMARK-SPY.md). MCP: `scan_watermarks`; scripts:
+`axross.watermark_scan`, `axross.watermark_clean`.
+
 ## Herramientas
 
 Ventanas de los menús *View* y *Tools* que no son un panel. **F1** en
@@ -2223,6 +2396,19 @@ ese escaneo y *Clear Whole Index…* todas las filas - los archivos se
 quedan donde están. Las filas indexadas antes de que se registraran los
 escaneos forman una entrada *earlier*: se puede mostrar y quitar, no
 volver a escanear (su carpeta es desconocida).
+
+### Obtener app y Analizar app
+
+*Herramientas → Obtener app…* descarga una app de F-Droid (el repositorio oficial o uno
+añadido con la huella de su firma) o de los releases de un proyecto de GitHub o GitLab y la
+guarda como `PKG-VERSION/` con un `info.json`; se comprueban el hash, la firma (APK v1, v2,
+v3) y el firmante, y un archivo que no pasa se borra. *Analizar → Analizar app (APK / IPA)…*,
+en el menú contextual de un APK o IPA del disco local, lo lee con analizadores propios en un
+proceso aparte con límites y muestra permisos, componentes, firma, rastreadores y URL (en un
+IPA, plists, entitlements y firma de código), con exportación a JSON y Markdown. En la línea
+de órdenes: `--analyse-app`, `--fetch-search`, `--fetch-list`, `--fetch-app`. La guía
+completa: [FETCH_APP_es.md](FETCH_APP_es.md).
+
 
 ### Disk Usage
 
@@ -2284,114 +2470,256 @@ siguiente guardado.
 
 ### Mensajes
 
-**Tools → Messages…** (Ctrl+Alt+M) abre los SMS y MMS de un
-teléfono, sus conversaciones y sus contactos en una ventana propia -
-leídos, escritos y enviados - por USB (ADB, con la app compañera) o
-Bluetooth. También se abre desde la ventana Android Device (*SMS → Open
-Messages…*) y desde el panel Bluetooth (*Messages…* en un teléfono
-emparejado). **Una ventana por teléfono:** una ventana pertenece a un
-teléfono toda su vida - su número de serie ADB o su dirección Bluetooth -
-y dos teléfonos, también dos del mismo modelo, tienen dos ventanas que no
-comparten nada. La lista *Phone* de arriba nombra cada teléfono conectado
-(modelo, número de serie o nombre de perfil y el camino); elegir otro
-abre la ventana de ese teléfono.
+**Tools → Messages…** (Ctrl+Alt+M) abre los SMS y MMS de un teléfono, sus
+conversaciones y sus contactos en una ventana propia - leídos, escritos y
+enviados - por USB (ADB, con la app compañera) o Bluetooth. También se abre
+desde la ventana Android Device (*SMS → Open Messages…*) y desde el panel
+Bluetooth (*Messages…* en un teléfono emparejado). **Una ventana por
+teléfono:** una ventana pertenece a un teléfono toda su vida - el número de
+serie propio del teléfono (un teléfono por USB y por la red es una sola
+ventana) o su dirección Bluetooth - y dos teléfonos, también dos del mismo
+modelo, tienen dos ventanas que no comparten nada. La lista *Phone* de arriba
+nombra cada teléfono conectado ahora (modelo, número de serie o nombre de
+perfil y la forma de llegar a él); elegir otro abre la ventana de ese
+teléfono.
 
-- **Conversaciones y chat.** A la izquierda, las conversaciones (foto o
-  iniciales, nombre, el último mensaje, su hora, los no leídos),
-  filtradas por el campo de búsqueda al escribir; Intro busca en los
-  mensajes del teléfono. *Contacts* muestra la agenda; Intro o doble clic
-  escribe a un contacto. A la derecha, el chat: los recibidos a la
-  izquierda, los tuyos a la derecha con su estado (… enviando, ✓
-  enviado, ✓✓ entregado, ⚠ fallido - clic derecho *Send Again*), una
-  línea por día, las imágenes de un MMS en el chat. Los mensajes más
-  antiguos se leen al subir - una conversación de 100.000 mensajes se lee
-  página a página, nunca entera. Cambiar mensajes (marcar, borrar) solo
-  lo permite Android a la app de SMS predeterminada.
-- **Escribir.** Ctrl+Intro o *Send* envía - nada más. *New Message*
-  (Ctrl+N) acepta destinatarios por nombre (completado desde los
-  contactos) o número, separados por comas; más de uno pregunta antes
-  (con la app compañera como mucho 10 destinatarios por envío, 5000
-  caracteres, 30 partes y 20 mensajes por minuto, 100 por hora). La
-  línea bajo el texto cuenta como el teléfono: GSM-7 (160 caracteres por
-  parte, 153 si se divide) o UCS-2 (70, 67 si se divide) y las partes. Un
-  teléfono con dos SIM muestra una lista de SIM.
-- **Mensajes nuevos** aparecen al momento, con una notificación de
-  escritorio (que solo nombra al remitente salvo que actives *Show the
-  Text in Notifications*).
-- **Exportar y copia de seguridad.** Texto, página HTML o CSV; *Back Up
-  All Messages…* escribe todos los mensajes en un archivo (formato
-  abajo); *Restore a Backup to the Phone…* (solo con la app compañera)
-  tras confirmar en el teléfono. Cada archivo es legible solo por ti
-  (modo 0600).
-- **Solo lectura** con un perfil marcado como producción y en el modo de
-  seguridad paranoico. Mensajes y contactos nunca se registran ni salen
-  del ordenador; la única red es la descarga de la app compañera cuando
-  la pides.
+- **Conversaciones y chat.** A la izquierda se listan las conversaciones
+  (foto o iniciales, nombre, el último mensaje, su hora, el recuento de no
+  leídos), filtradas por el campo de búsqueda al escribir; Intro en él busca
+  en los mensajes del teléfono. *Contacts* lista la agenda; Intro o doble
+  clic escribe a un contacto. A la derecha está el chat: los mensajes
+  recibidos a la izquierda, los tuyos a la derecha con su estado (… enviando,
+  ✓ enviado, ✓✓ entregado, ⚠ fallido - clic derecho *Send Again*; ? quizá
+  enviado - clic derecho *Ask the Phone*, o *Forget This Message* cuando
+  hayas mirado en el teléfono), una línea por día, las imágenes de un MMS en
+  el chat (doble clic: *Save Attachments…*). Los mensajes más antiguos se
+  leen al subir - una conversación de 100.000 mensajes se lee página a
+  página, nunca entera. Clic derecho en una conversación: *Mark Read*, *Mark
+  Unread*, *Export Conversation…*, *Delete Conversation…*; en un mensaje:
+  *Copy Text*, *Save Attachments…*, *Delete…* (pregunta; Android solo deja
+  cambiar mensajes a la app de SMS predeterminada - véase abajo).
+- **Escribir.** Escribe bajo el chat; Ctrl+Intro o *Send* envía - nada más.
+  *New Message* (Ctrl+N) acepta destinatarios por nombre (completado desde
+  los contactos) o número, varios separados por comas; más de uno pregunta
+  antes, nombrándolos, y cada uno recibe un SMS propio (con la app compañera
+  como mucho 10 destinatarios por envío, 5000 caracteres, 30 partes y 20
+  mensajes por minuto, 100 por hora - sus límites). La línea bajo el texto
+  cuenta como el teléfono: GSM-7 (160 caracteres por parte, 153 si se
+  divide; `€ [ ] { } \ ^ ~ |` cuentan doble) o UCS-2 (70, 67 si se divide; un
+  emoji cuenta doble y una parte nunca termina dentro de una bandera, una
+  secuencia de emoji o una letra con sus acentos, como corta Android) y las
+  partes. Un teléfono con dos SIM muestra una lista de SIM. Todo envío pasa
+  las mismas comprobaciones - también la pregunta de varios destinatarios -,
+  también *Send Again*, que solo se ofrece para un SMS (las imágenes de un
+  MMS se perderían).
+- **¿Se envió?** Un envío es un solo mensaje toda su vida: al pulsar *Send*
+  recibe un identificador, aparece su burbuja (también con *New Message*) y se
+  anota en la bandeja de salida del teléfono en este ordenador antes de que
+  salga nada - solo entonces se vacía el cuadro de texto. *Stop* detiene un
+  envío que aún no ha salido: nunca llega al teléfono y su texto vuelve. Cuando
+  el final de un envío no está claro - el cable desconectado mientras salía,
+  su respuesta perdida, detenido cuando iba de camino - el mensaje muestra
+  **?** «quizá enviado», un aviso sobre el cuadro de texto lo dice y axross
+  pregunta al teléfono por el identificador del envío (al momento, tras
+  reconectar, tras reiniciar axross) hasta que el teléfono lo diga: nunca «no
+  enviado» para un mensaje que puede haber salido: cualquier fallo después de
+  entregar un envío - del tipo que sea - es «?», y solo un rechazo que el
+  teléfono respondió (o un envío que demostrablemente nunca salió) es «no
+  enviado». La app compañera guarda los identificadores de sus envíos 24
+  horas, también tras sus propios reinicios, y rechaza un identificador dos
+  veces, de modo que un envío que se reintenta nunca llega dos veces. «El
+  teléfono nunca lo recibió» solo se cree con la prueba propia de la app
+  compañera (0.1.3: ningún envío de esa conexión se ha descartado jamás de su
+  almacén - ningún reloj interviene, así que un reloj del teléfono que salte
+  no puede falsearlo), dicha dos veces con al menos tres segundos de
+  diferencia; entonces *Send Again* lo envía con su propio identificador. Un
+  destinatario que la red rechazó, y un mensaje sobre el que el teléfono ya no
+  puede decir nada (una app compañera más antigua, sus datos borrados, de más
+  de un día, cualquier envío por Bluetooth que terminó sin claridad - también
+  uno que terminó en error después de empezar), solo se reenvía como mensaje
+  *nuevo* tras una pregunta: mira antes en el teléfono, puede llegar dos
+  veces. Por Bluetooth un envío detenido a medias muestra cada destinatario
+  como está: enviado, ? (el envío que iba de camino) o no enviado. Un envío en
+  espera tras otro cuando se cierra la ventana no salió: la siguiente ventana
+  del teléfono lo muestra como no enviado, con *Send Again*. Solo un envío así
+  - uno que esta ventana puso en cola - pasa a «no enviado» al cerrar; un envío
+  que una ventana anterior dejó de camino conserva su estado y se vuelve a
+  preguntar por él. Un mensaje no enviado se queda, en su conversación y en la
+  bandeja de salida, hasta que lo reenvías o lo olvidas: la lista de
+  conversaciones marca su conversación como *Not sent* y el aviso sobre el
+  cuadro de texto lo cuenta, con *Show*.
+- **Los mensajes nuevos** aparecen al momento (el aviso de la app compañera,
+  el informe de eventos de Bluetooth - o una mirada cada minuto donde el
+  teléfono no envía ninguno), con una notificación de escritorio cuando la
+  ventana o la conversación no está delante - como mucho una cada cinco
+  segundos («12 mensajes nuevos, de …»). *Messages → Notify of New Messages*
+  la desactiva; *Show the Text in Notifications* (desactivado por defecto)
+  pone el texto en ella - si no, solo nombra al remitente. Las fotos de los
+  contactos y las imágenes de los MMS se decodifican en segundo plano, una a
+  una; solo se decodifican JPEG, PNG, GIF, WebP y BMP, reconocidos por sus
+  primeros bytes (nunca por el tipo que declaró un remitente - una «imagen»
+  SVG, svgz o PDF nunca se representa), y un JPEG de más de 40 megapíxeles,
+  otra imagen de más de 12 o un archivo de más de 32 MB muestra iniciales o un
+  marcador en su lugar.
+- **La bandeja de salida.** Los envíos cuyo final aún no se conoce se guardan
+  en `~/.config/axross/messages-outbox/` (una carpeta por teléfono, modo 0700,
+  con un archivo por envío, legible solo por ti, modo 0600) con sus
+  destinatarios y texto, de modo que un mensaje que puede no haber salido no
+  se pierde al cerrar axross - se escribe al pulsar *Send*, antes de que
+  salga (en segundo plano: la ventana nunca espera al disco; el cuadro de
+  texto conserva el texto hasta que el archivo existe). El archivo de un envío
+  desaparece en cuanto se conoce su final o eliges *Forget This Message*; uno
+  cuyo final no se conoce, o que no se envió y no has atendido, nunca se
+  descarta solo, diga lo que diga el reloj del ordenador. Dos ventanas o
+  procesos de axross nunca se sobrescriben los envíos; cuando otro axross
+  tiene la bandeja de salida de un teléfono más de cinco segundos (detenido,
+  colgado), *Send* lo dice y no envía nada. Un archivo que no se puede leer se
+  guarda aparte (terminado en `.corrupt`) y cada ventana lo dice hasta que eliges
+  *Dismiss* (se queda, como `.corrupt.seen`); los restos de un fallo se quitan
+  al abrir la bandeja de salida, y los envíos guardados con una app compañera
+  anterior del mismo teléfono - el mismo teléfono por su propio id de
+  dispositivo, no solo por su modelo y serie - se asumen.
+- **Hide Names, Numbers and Texts** (menú *Messages*, Ctrl+Shift+P): un modo de
+  presentación para capturas de pantalla y pantalla compartida - todos son
+  «Contact 1», «Contact 2», sin fotos, los textos son puntos, los adjuntos solo
+  muestran su tipo, el título de la ventana no nombra ningún teléfono, el campo
+  de destinatarios muestra puntos y no ofrece contactos, el borrador no se
+  dibuja (tampoco con los Themes de axross), *Copy Text* está desactivado, los
+  resultados de búsqueda, las preguntas, los diálogos de exportación abiertos
+  y las notificaciones de escritorio no nombran a nadie. Vale para toda
+  ventana Messages y sigue activado hasta que lo desactivas (ajuste
+  `messages_private`).
+- **Exportar y copia de seguridad.** *Messages → Export…* escribe esta
+  conversación o todas como texto, una página HTML (sin script ni recurso
+  externo) o CSV (una celda que empezaría una fórmula recibe un `'`). *Back Up
+  All Messages…* escribe todos los mensajes, partes de MMS incluidas, en un
+  solo archivo (el formato de abajo). *Restore a Backup to the Phone…* (solo
+  con la app compañera) escribe de vuelta los SMS de una copia de seguridad
+  después de que el usuario del teléfono pulsó allí *Restore*. Cada archivo es
+  legible solo por ti (modo 0600) y aparece solo cuando está completo.
+- **Solo lectura.** Un teléfono cuyo perfil de conexión está marcado como
+  producción, y todo teléfono en el modo de seguridad paranoico, solo se lee:
+  sin envío, sin borrado, sin marcar como leído, sin restaurar, sin instalar la
+  app compañera - comprobado de nuevo en cada cambio, así que activar el modo
+  con la ventana abierta cuenta al momento.
+- **Nada sale del ordenador.** Los mensajes y contactos nunca se registran
+  (área de registro *Messages*, que solo registra recuentos y códigos de
+  error) ni se envían a ninguna parte; el único uso de red es descargar el APK
+  de la app compañera cuando lo pides y buscar una app compañera más reciente
+  (abajo).
 
-**Por USB (ADB): la app compañera** *axross-android-companion* tiene los
-permisos de SMS y contactos y habla con axross por un socket local
-abstracto al que solo llega ADB (acepta solo el usuario shell o root). La
-ventana muestra lo que falta: *no instalada* (**Install Companion…**
-instala la versión a la que axross está fijado, con su SHA-256 integrado
-en axross, con `adb install`, y concede sus permisos con `pm grant`),
-*necesita permisos* (**Grant Permissions** o **Open the App on the
-Phone**), *conectada*. Ambos lados se prueban: axross arranca el servicio
-con un token secreto (`--es token`, solo la shell puede) y la app
-compañera debe demostrar que lo conoce antes de recibir nada; una app que
-solo lleva el nombre de la compañera no recibe permisos ni token: cuenta
-solo la APK fijada, byte a byte (comprobada de nuevo antes de cada token),
-sea quien sea quien la firmó. Marcar y borrar necesitan la app compañera como app de
-SMS predeterminada (solo con un toque en el teléfono): **Open Default Apps
-on the Phone** y **Check Again**; mientras lo sea, los MMS que llegan no
-se reciben y los mensajes de chat (RCS) se detienen (la ventana lo dice
-mientras lo sea). Un envío es un solo mensaje toda su vida: al pulsar
-*Send* recibe un identificador, aparece su burbuja y se anota en la
-bandeja de salida del teléfono en este ordenador
-(`~/.config/axross/messages-outbox/`, un archivo por envío, modo 0600,
-hasta que se sabe cómo acabó o lo olvidas; uno sin final conocido nunca se
-borra solo, diga lo que diga el reloj; un archivo ilegible se guarda
-aparte como `.corrupt` y se avisa hasta que lo descartas) antes de salir;
-se escribe en segundo plano, sin que la ventana espere al disco. Un mensaje
-no enviado se queda, marcado *No enviado* en la lista de conversaciones,
-hasta que lo reenvías o lo olvidas. Cualquier fallo después de
-entregar un envío es «?»; «no enviado» solo con un rechazo del teléfono.
-«El teléfono nunca lo recibió» solo se cree con la prueba de la propia app
-compañera 0.1.3, sin reloj alguno. Un envío cuyo final
-no está claro se muestra como **?** («quizá enviado»), con un aviso
-sobre el campo de texto, y axross pregunta al teléfono por su
-identificador, también tras reconectar o reiniciar axross; la app
-compañera recuerda sus envíos 24 horas, también tras sus reinicios,
-y nunca envía dos veces el mismo. Lo que el teléfono ya no puede decir
-solo se reenvía como mensaje *nuevo* tras una pregunta. Solo se
-decodifican JPEG, PNG, GIF, WebP y BMP, reconocidos por sus primeros
-bytes (nunca SVG ni PDF). *Hide Names, Numbers and Texts* (Ctrl+Shift+P)
-oculta nombres, números, textos, adjuntos, notificaciones y resultados de
-búsqueda para capturas de pantalla, en todas las ventanas y hasta que lo
-desactives. **Sin la app compañera** los mensajes se leen con `content
-query` donde Android lo permite, y *Send* abre la app de SMS del teléfono
-con el texto: alguien pulsa Enviar allí.
+**Por USB (ADB): la app compañera.** Android deja que un ordenador lea SMS
+por ADB solo en algunas compilaciones y nunca enviar uno.
+*axross-android-companion* (una app de código abierto del proyecto axross)
+tiene los permisos de SMS y contactos en el teléfono y habla con axross por
+un socket local abstracto al que solo se llega por ADB - acepta solo al
+usuario shell (ADB) o a root, nunca a otra app, y no se abre ningún puerto
+TCP. Ambos lados se prueban: axross arranca el servicio de la app compañera
+con un token secreto nuevo (`am start-foreground-service … --es token`; el
+servicio solo lo puede arrancar la shell, no una app), y la app compañera
+debe demostrar que conoce el token en su primera respuesta (un HMAC sobre dos
+números aleatorios) antes de que axross le envíe nada - una app que tomó el
+nombre del socket mientras la app compañera no se ejecutaba se rechaza («Algo
+más responde en el socket de la app compañera»); también una que rechaza
+todos los tokens que se le dan. Antes de que axross conceda permisos a la
+app, la arranque, se conecte a ella o le dé un token - otra vez antes de cada
+token nuevo, también horas después - comprueba que la app instalada con el
+nombre de la app compañera *es* la app compañera: su APK es, byte a byte, la
+versión a la que axross está fijado (o una fijada anterior, o tu propio APK
+en `messages_companion_apk`). Cualquier otra cosa - una app que solo lleva el
+nombre, la haya firmado quien la haya firmado - se rechaza y no recibe
+ningún permiso; reinstala la app compañera desde axross. La compilación de
+depuración (`io.github.c0decave.axross.companion.debug`) solo cuenta con el
+ajuste `messages_companion_debug` en `true` en `settings.json`. La ventana
+muestra lo que necesita la app compañera:
 
-**Por Bluetooth: MAP y PBAP** mediante `obexd` de BlueZ: Message Access
-lista, lee, envía, marca y borra; Phone Book Access lee los contactos.
-No hace falta app en el teléfono; el teléfono pregunta una vez si este
-ordenador puede ver sus mensajes y contactos. MAP no tiene conversaciones
-(axross agrupa por interlocutor) ni acuse de entrega: ✓ significa que el
-teléfono aceptó el mensaje.
+- *no instalada* - **Install Companion…** instala la versión de la app
+  compañera a la que está fijado este axross (por su etiqueta, nunca «la más
+  reciente»): su SHA-256 debe ser el integrado en axross y el `SHA256SUMS` de
+  la versión y el resumen de GitHub deben coincidir; el APK en caché se
+  vuelve a comprobar antes de cada instalación. El ajuste
+  `messages_companion_apk` nombra en su lugar un APK propio (desarrollo: no
+  se comprueba contra la fijación y la ventana lo dice). Luego `adb install`
+  y `pm grant`;
+- *necesita permisos* - **Grant Permissions** (`pm grant`); lo que el
+  teléfono rechaza por ADB (la «depuración USB (ajustes de seguridad)» de
+  algunos fabricantes) se concede en la app: **Open the App on the Phone**;
+- *conectada* - axross arranca el servicio de la app compañera
+  (`am start-foreground-service`; donde Android lo rechaza, mediante la
+  actividad de inicio de la app compañera, que solo la shell puede abrir),
+  muestra «axross is connected» en el teléfono y se detiene cinco minutos
+  después de que se cierre la última ventana.
+
+**Actualizaciones de la app compañera desde el ordenador.** La app compañera
+no tiene permiso de internet; axross busca por ella una versión más reciente
+en GitHub. **Messages ▸ Check for Companion Updates** pregunta al momento;
+cuando un teléfono se conecta, axross pregunta por sí mismo como mucho una
+vez al día y solo donde su propia comprobación de actualizaciones al inicio
+puede ejecutarse (no con `AXROSS_NO_UPDATE_CHECK=1`, la comprobación de
+Settings ▸ Updates desactivada, un paquete de distribución o el modo de
+seguridad paranoico). Una versión solo se toma cuando su `SHA256SUMS.sig` se
+verifica con la clave de versiones de la app compañera integrada en axross,
+su `SHA256SUMS` nombra exactamente la versión (`# axross-android-companion
+X.Y.Z`) y el APK, el APK tiene ese SHA-256 (y el resumen de GitHub) y está
+firmado con el certificado de la app compañera. Se guarda en la caché privada
+de axross y se vuelve a comprobar cada vez que se usa; a partir de entonces
+un teléfono que la ejecuta es la app compañera también para Messages. La
+ventana dice entonces **Update available: companion X → Y** con **Update
+Companion…** (`pm install -r`, nunca una versión anterior, nunca la misma).
+Una app compañera instalada y firmada con otra clave no se puede actualizar:
+la ventana dice que la desinstales en el teléfono y vuelvas a instalar la
+app compañera - axross nunca desinstala por sí mismo. Con **Messages ▸ Update
+the Companion Automatically** (ajuste `messages_companion_auto_update`,
+desactivado por defecto) una app compañera más reciente y verificada se
+instala sola cuando el teléfono se conecta - solo cuando nada se ejecuta en
+la ventana (ningún envío en curso, nada escrito, ninguna petición pendiente)
+y la ventana lo dice después.
+
+Marcar como leído y borrar necesitan la app compañera como app de SMS
+predeterminada del teléfono (regla de Android; solo un toque en el teléfono
+lo logra). Cuando pides una de ellas, la ventana lo dice y ofrece **Open
+Default Apps on the Phone** y **Check Again**. **Mientras la app compañera es
+la app de SMS predeterminada, los MMS que llegan no se reciben y los mensajes
+de chat (RCS) se detienen**: vuelve a poner tu propia app de mensajería como
+predeterminada justo después; la ventana lo dice mientras la app compañera
+tiene el papel. Una restauración hace de la app compañera la predeterminada
+mientras dura y el teléfono te recuerda que vuelvas a cambiarlo. **Sin la app
+compañera** (*Read Without It*) los mensajes se leen con `content query`
+donde Android deja a la shell, y *Send* pasa a ser *Open on the Phone*: la
+app de SMS del teléfono se abre con el número y el texto y una persona pulsa
+Enviar allí.
+
+**Por Bluetooth: MAP y PBAP.** Un teléfono emparejado se alcanza mediante el
+servicio OBEX de BlueZ (`obexd`, paquete `bluez-obexd` o parte de `bluez`):
+Message Access (MAP) lista, lee y envía (*PushMessage*) los mensajes, los
+marca como leídos y los borra; Phone Book Access (PBAP) lee los contactos
+con sus fotos. No hace falta ninguna app en el teléfono; el teléfono pregunta
+una vez si este ordenador puede ver sus mensajes y contactos (en Android:
+ajustes de Bluetooth → el ordenador → permitir *Mensajes de texto* y
+*Contactos*). MAP no tiene conversaciones - axross agrupa los mensajes por
+interlocutor - ni acuse de entrega: ✓ significa que el teléfono aceptó el
+mensaje. La ventana nombra lo que falta: sin obexd, el teléfono sin
+emparejar, sin Message Access en el teléfono.
 
 #### Formato de la copia de seguridad
 
-**JSON Lines**, UTF-8: la línea 1 es la cabecera,
+Una copia de seguridad es el archivo de copia del protocolo de la app
+compañera: **JSON Lines**, UTF-8. La línea 1 es la cabecera,
 
 ```json
 {"format": "axross-sms-backup", "version": 1, "created": 1764150000000, "device": {"label": "Pixel 7 · 1A2B3C4D · USB"}, "app_version": "0.1.0", "transport": "adb"}
 ```
 
-y luego un objeto de mensaje por línea, tal como lo describe el protocolo
-de la app compañera (su docs/PROTOCOL.md, sección 6): `kind`, `id`,
-`thread_id`, `date`, `box`, `read`, `sub_id`; un SMS con `address`, `body`
-y `status`; un MMS con `addresses`, `subject`, `text` y `parts` (los datos
-como `"data": {"base64": "...", "mime": "..."}`). Un lector debe ignorar
-los campos desconocidos.
+y luego un objeto de mensaje por línea, tal como lo describe el protocolo de
+la app compañera (su docs/PROTOCOL.md, sección 6): `kind` (`sms` o `mms`),
+`id`, `thread_id`, `date` y `date_sent` (milisegundos desde 1970, UTC), `box`
+(`inbox`, `sent`, `draft`, `outbox`, `failed`, `queued`), `read`, `sub_id`;
+un SMS tiene `address`, `body` y `status` (`none`, `complete`, `pending`,
+`failed`); un MMS tiene `addresses` (`address`, `role`: `from`, `to`, `cc`,
+`bcc`), `subject`, `text` y `parts` (`part_id`, `mime`, `name` y los datos
+como `"data": {"base64": "...", "mime": "..."}`). Una copia hecha por
+Bluetooth tiene la misma forma (sus ids están numerados). Un lector debe
+ignorar los campos desconocidos.
 
 ## Extensiones incluidas
 
@@ -2626,8 +2954,8 @@ nuevo. La ventana conserva su tamaño.
 
 ## Scripting y REPL embebida
 
-axross trae una superficie Python curada (``axross.*``) con 122
-nombres públicos (111 funciones + 11 clases: los tipos de resultado
+axross trae una superficie Python curada (``axross.*``) con 124
+nombres públicos (113 funciones + 11 clases: los tipos de resultado
 de los helpers de red, grep y archivos, NonInteractiveError). Tres
 puertas al mismo surface:
 
@@ -3481,9 +3809,12 @@ El agente de un dock solo tiene las herramientas de correo (`mail_list_new`, `ma
 `mail_read`, `mail_analyse`, `mail_draft`, `mail_send`, `dock_report`) y no escribe
 ficheros. El contenido de un correo se marca como no fiable en cada resultado; un correo
 no puede añadir destinatarios ni cambiar la política. `dock_report` deja una nota a otro
-dock, que la lee en su siguiente ejecución. Un correo cuenta como atendido cuando el
-agente lo ha leído, analizado o contestado; uno que solo vio en `mail_list_new`, o uno de
-una ejecución que falló o se detuvo, vuelve a ser nuevo en la siguiente. SMTP: STARTTLS o TLS con el certificado
+dock (*Reports to* limita a cuáles); el otro dock la lee en su siguiente ejecución, que una nota
+sola inicia. Una ejecución sin correo nuevo ni notas no pregunta nada al modelo. Un correo cuenta
+como atendido cuando el agente lo ha leído, analizado o contestado, y cada correo que
+`mail_list_new` listó cuenta como atendido cuando la ejecución termina con una respuesta; tras
+una ejecución que falló o se detuvo, un correo que solo se listó vuelve a ser nuevo en la
+siguiente. SMTP: STARTTLS o TLS con el certificado
 comprobado, sin cifrar solo a esta máquina; la contraseña queda en el llavero.
 
 **Tools → Mail → Mail Project…** importa ficheros `.eml` y `.msg` de Outlook, ficheros de datos de
@@ -3497,8 +3828,11 @@ dice el nombre). La lista se ordena por sospecha; la pestaña *Message* muestra 
 el HTML desactivado (sin scripts, estilos, marcos ni formularios, nada se carga, cada enlace
 con su destino real al lado, se abre solo tras preguntar). *Check SPF / DKIM / DMARC in DNS*
 (desactivado por defecto: las consultas revelan qué dominios miras) comprueba SPF, cada
-firma DKIM contra la clave publicada y la política DMARC. *Ask the Agent…* abre una pestaña del
-Agent sobre la carpeta, solo lectura, con un prompt de analista.
+firma DKIM contra la clave publicada y la política DMARC (`core/mail_dns.py`); un mail dock tiene el mismo
+interruptor para su `mail_analyse`. *Ask the Agent…* abre una pestaña del
+Agent sobre la carpeta, solo lectura, con un prompt de analista. La carpeta guarda
+cada mensaje tal como se importó (`messages/<sha256>`), su informe
+(`reports/<sha256>.json`), `index.sqlite`, `index.csv` y `PROJECT.md`.
 
 ## Settings
 
@@ -3701,6 +4035,26 @@ comprueba contra esa lista. Se usa el proxy por defecto (*Network &
 Proxy*); sin él, `https_proxy` del entorno. El check al arrancar no se
 ejecuta con `AXROSS_NO_UPDATE_CHECK=1` en el entorno ni en el paranoid
 security mode; *Check Now* sigue funcionando.
+
+## Conexiones en segundo plano
+
+axross no se conecta por su cuenta sin preguntar. Antes de buscar una versión
+nueva al arrancar, de buscar la app complementaria cuando un teléfono se
+conecta en Messages y de comprobar los paquetes de un programa de un solo
+fichero, una tarjeta en la ventana pregunta: **Siempre** (a partir de ahora sin
+preguntar), **Sí** (esta vez), **No** (ahora no; la próxima se vuelve a
+preguntar). Cerrar la tarjeta es No, y antes de la respuesta no se envía nada.
+Lo que inicias tú nunca se pregunta. La comprobación al arrancar (arriba)
+también espera tu sí.
+
+**Ayuda → Conexiones en segundo plano…** muestra lo que se conectó por su
+cuenta –hora, finalidad, host, resultado, bytes–, también lo que configuraste y
+corre sin ti (reconexiones, un chat que conecta al arrancar, tareas
+programadas, paneles de correo según su temporizador), y lo que se rechazó.
+Allí pones cada finalidad en **Preguntar siempre**, **Permitir siempre** o
+**Nunca**, y **Vaciar el registro** lo borra. La línea de órdenes, el servidor
+MCP y los scripts no tienen ventana: allí solo conecta lo que está en
+*Permitir siempre*.
 
 ## Ficheros de configuración
 

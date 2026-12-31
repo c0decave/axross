@@ -2,7 +2,7 @@
 .SH NAME
 axross \- multi\-protocol file manager
 .SH SYNOPSIS
-axross [\-h] [\-\-version] [\-\-debug] [\-v] [\-\-foreground] [\-\-safe\-mode] [\-\-profile NAME] [\-\-connection\-manager [NAME]] [\-\-script ...] [\-\-mcp\-server] [\-\-mcp\-write] [\-\-mcp\-allow\-scripts] [\-\-mcp\-allow\-exec] [\-\-mcp\-tools GROUP[,GROUP...]] [\-\-mcp\-list\-tools] [\-\-mcp\-allow\-secret\-reads] [\-\-mcp\-root MCP_ROOT] [\-\-mcp\-http MCP_HTTP] [\-\-mcp\-cert MCP_CERT] [\-\-mcp\-key MCP_KEY] [\-\-mcp\-ca MCP_CA] [PATH ...]
+axross [\-h] [\-\-version] [\-\-lang XX] [\-\-debug] [\-v] [\-\-foreground] [\-\-safe\-mode] [\-\-profile NAME] [\-\-connection\-manager [NAME]] [\-\-script ...] [\-\-mcp\-server] [\-\-mcp\-write] [\-\-mcp\-allow\-scripts] [\-\-mcp\-allow\-exec] [\-\-mcp\-tools GROUP[,GROUP...]] [\-\-mcp\-list\-tools] [\-\-mcp\-allow\-secret\-reads] [\-\-mcp\-root MCP_ROOT] [\-\-mcp\-http MCP_HTTP] [\-\-mcp\-cert MCP_CERT] [\-\-mcp\-key MCP_KEY] [\-\-mcp\-ca MCP_CA] [\-\-analyse\-app FILE] [\-\-fetch\-search TEXT] [\-\-fetch\-list SOURCE] [\-\-fetch\-app SOURCE[@VERSION]] [\-\-fetch\-output DIR] [\-\-fetch\-abi ABI] [\-\-fetch\-repo URL] [\-\-fetch\-fingerprint SHA256] [\-\-fetch\-analyse] [\-\-fetch\-accept\-signer\-change] [\-\-fetch\-trust\-signer SHA256] [\-\-fetch\-forget\-pin SOURCE] [\-\-app\-format {text,json,markdown}] [\-\-fetch\-status] [\-\-fetch\-enable STORE] [\-\-fetch\-disable STORE] [\-\-fetch\-tool\-install TOOL] [\-\-fetch\-login STORE] [\-\-fetch\-logout STORE] [\-\-fetch\-yes] [\-\-fetch\-accept\-tos] [\-\-fetch\-no\-splits] [\-\-fetch\-obb] [\-\-fetch\-dex\-metadata] [\-\-fetch\-locale en_US] [\-\-fetch\-timezone UTC] [\-\-fetch\-profile\-file FILE] [\-\-fetch\-platform {iphone,ipad}] [\-\-fetch\-store {fdroid,app\-store}] [\-\-vms] [\-\-on HOST] [\-\-vm\-connect HYPERVISOR:NAME|UUID] [\-\-vm\-user USER] [\-\-vm\-files PATH] [\-\-vm\-run COMMAND] [\-\-vm\-format {text,json}] [PATH ...]
 .SH DESCRIPTION
 axross opens local folders and remote systems (SFTP, SCP, FTP, SMB, WebDAV, S3, rsync, NFS, Android over ADB or MTP and more) side by side in one window, with an editor and viewers, a scripting API (\-\-script) and an MCP server (\-\-mcp\-server).
 .SH OPTIONS
@@ -12,6 +12,9 @@ show this help message and exit
 .TP
 \fB\-\-version\fR
 show program's version number and exit
+.TP
+\fB\-\-lang\fR \fIXX\fR
+Interface language for this run: de, en, es or pl (also AXROSS_LANG)
 .TP
 \fB\-\-debug\fR
 Enable debug logging (also on the terminal)
@@ -23,7 +26,7 @@ Log to the terminal as well as to the log file; stays in the foreground
 Keep the terminal: started from a terminal, the window otherwise runs in the background and the prompt returns at once
 .TP
 \fB\-\-safe\-mode\fR
-Load no extension at the start (they stay switched on; Extensions > Manage Extensions... can still switch one on). For a start that hangs or crashes in an extension
+Load no extension at the start (they stay switched on; Extensions › Manage Extensions... can still switch one on). For a start that hangs or crashes in an extension
 .TP
 \fB\-\-profile\fR \fINAME\fR
 Open the PATH on this saved connection (Connection Manager) instead of the local disk: axross \-\-profile=NAME \-\- /remote/path. Connects as Quick Connect does (it asks for a password that is not stored).
@@ -41,7 +44,7 @@ Run a Python script against the axross scripting surface (headless, no GUI). Use
 Run as an MCP (Model Context Protocol) server on stdio instead of launching the GUI (\-\-mcp\-http: over HTTP). Can also be enabled via AXROSS_MCP=1.
 .TP
 \fB\-\-mcp\-write\fR
-When running as an MCP server, expose the nine write tools (write_file, restore_file_version, create_directory, delete_path, move_path, copy_file, copy_tree, create_link, set_permissions) and the mutating tools of the \-\-mcp\-tools groups. Needs \-\-mcp\-root. Off by default \(em read\-only is safe.
+When running as an MCP server, expose the nine write tools (write_file, restore_file_version, create_directory, delete_path, move_path, copy_file, copy_tree, create_link, set_permissions) and the mutating tools of the \-\-mcp\-tools groups. Needs \-\-mcp\-root. Off by default \(en read\-only is safe.
 .TP
 \fB\-\-mcp\-allow\-scripts\fR
 Expose the list_scripts, get_script_api, read_script, write_script, run_script and delete_script tools to the MCP client. run_script executes arbitrary Python as you (in a child process), so this is gated behind its own opt\-in (separate from \-\-mcp\-write). stdio only: refused together with \-\-mcp\-http.
@@ -53,7 +56,7 @@ Serve the exec group (run_backend_command: a command or a script): commands and 
 Add optional MCP capability groups on top of the file tools; repeatable or comma\-separated, also via AXROSS_MCP_TOOLS. Groups: metadata, duplicates, archive (also as packer), crypto, index, filetype, transfer, remote, adb (Android devices on an ADB profile), exec, agent, extensions; 'all' is every group but adb (a device group: name it, e.g. 'all,adb'). Mutating tools of a group additionally need \-\-mcp\-write (exec: \-\-mcp\-allow\-exec). Default: no group (the file tools only).
 .TP
 \fB\-\-mcp\-list\-tools\fR
-Print a JSON manifest of the MCP tools that \-\-mcp\-server with the same \-\-mcp\-tools / \-\-mcp\-write / \-\-mcp\-allow\-scripts / \-\-mcp\-allow\-exec flags (and their AXROSS_MCP_* variables) would serve \- name, group, read\-only or mutating, required flags, input schema, timeout class, description \- and exit without starting a server. docs/mcp\-tools.json is this output for '\-\-mcp\-tools all,adb \-\-mcp\-write \-\-mcp\-allow\-scripts \-\-mcp\-allow\-exec'.
+Print a JSON manifest of the MCP tools that \-\-mcp\-server with the same \-\-mcp\-tools / \-\-mcp\-write / \-\-mcp\-allow\-scripts / \-\-mcp\-allow\-exec flags (and their AXROSS_MCP_* variables) would serve \(en name, group, read\-only or mutating, required flags, input schema, timeout class, description \(en and exit without starting a server. docs/mcp\-tools.json is this output for '\-\-mcp\-tools all,adb \-\-mcp\-write \-\-mcp\-allow\-scripts \-\-mcp\-allow\-exec'.
 .TP
 \fB\-\-mcp\-allow\-secret\-reads\fR
 Let MCP tools read the contents of secret files: axross's own tokens and keys (cloud OAuth tokens, the MCP HTTP token, chat and Bluetooth keys, its ADB key) and the private keys in ~/.ssh and ~/.gnupg. Off by default: read_file, grep, checksum, preview, copies and the groups refuse them, whatever \-\-mcp\-root says (their names are still listed). stdio only: refused together with \-\-mcp\-http.
@@ -72,6 +75,114 @@ Server private\-key file for mTLS (PEM).
 .TP
 \fB\-\-mcp\-ca\fR \fIMCP_CA\fR
 CA bundle that signs valid client certificates. mTLS is enabled when all three of \-\-mcp\-cert / \-\-mcp\-key / \-\-mcp\-ca are supplied.
+.TP
+\fB\-\-analyse\-app\fR \fIFILE\fR
+Analyse a local APK or IPA (read in a child process with limits) and print the report; no window
+.TP
+\fB\-\-fetch\-search\fR \fITEXT\fR
+Search the F\-Droid repository for an app name or package
+.TP
+\fB\-\-fetch\-list\fR \fISOURCE\fR
+List the versions: fdroid:PACKAGE, github:OWNER/REPO or gitlab:GROUP/PROJECT
+.TP
+\fB\-\-fetch\-app\fR \fISOURCE[@VERSION]\fR
+Fetch an app and verify it: fdroid:PACKAGE[@VERSIONCODE or @VERSIONNAME; an unknown version is an error, never the latest], github:OWNER/REPO[@TAG], gitlab:GROUP/PROJECT[@TAG] (or a github.com / gitlab.com address). Writes <output>/<source>/PKG\-VERSION/
+.TP
+\fB\-\-fetch\-output\fR \fIDIR\fR
+Destination folder of \-\-fetch\-app (default: the one in Settings, ~/Downloads/axross\-fetch)
+.TP
+\fB\-\-fetch\-abi\fR \fIABI\fR
+Prefer this ABI (arm64\-v8a, armeabi\-v7a, x86_64, x86)
+.TP
+\fB\-\-fetch\-repo\fR \fIURL\fR
+Use this F\-Droid repository (https) instead of the official one; needs \-\-fetch\-fingerprint
+.TP
+\fB\-\-fetch\-fingerprint\fR \fISHA256\fR
+The SHA\-256 fingerprint of the signing certificate of \-\-fetch\-repo
+.TP
+\fB\-\-fetch\-analyse\fR
+Analyse the app after \-\-fetch\-app and write analysis.json / analysis.md
+.TP
+\fB\-\-fetch\-accept\-signer\-change\fR
+Accept that a GitHub / GitLab project is now signed with another certificate than the pinned one
+.TP
+\fB\-\-fetch\-trust\-signer\fR \fISHA256\fR
+First fetch from a GitHub / GitLab project: pin the signer with exactly this SHA\-256 fingerprint (a first fetch without it shows the fingerprint and asks on a terminal, else is refused)
+.TP
+\fB\-\-fetch\-forget\-pin\fR \fISOURCE\fR
+Forget the pinned signer of github:OWNER/REPO, gitlab:GROUP/PROJECT (or a repository address) or google\-play:PACKAGE; the next fetch is a first use again and asks you to accept the signer shown. For a project that was renamed or moved
+.TP
+\fB\-\-app\-format\fR \fI{text,json,markdown}\fR
+Format of \-\-analyse\-app / \-\-fetch\-list / \-\-fetch\-search output
+.TP
+\fB\-\-fetch\-status\fR
+Show the pinned tools, which stores are on and who is signed in (no secrets)
+.TP
+\fB\-\-fetch\-enable\fR \fISTORE\fR
+Turn Google Play (google) or the App Store (apple) on after the account\-risk text
+.TP
+\fB\-\-fetch\-disable\fR \fISTORE\fR
+Turn a store off
+.TP
+\fB\-\-fetch\-tool\-install\fR \fITOOL\fR
+Download the pinned apkeep / ipatool release (asks first)
+.TP
+\fB\-\-fetch\-login\fR \fISTORE\fR
+Sign in to Google Play: asks on the terminal for the address and the token
+.TP
+\fB\-\-fetch\-logout\fR \fISTORE\fR
+Delete the stored Google token (the App Store keeps nothing)
+.TP
+\fB\-\-fetch\-yes\fR
+Answer the confirmations of \-\-fetch\-tool\-install, of a Google Play app's first fetch (it is added to the account's library) and of a free App Store app's licence with yes. NOT the account\-risk text of \-\-fetch\-enable: that is always typed on a terminal
+.TP
+\fB\-\-fetch\-accept\-tos\fR
+Google Play: let apkeep accept Google's Terms of Service for the account
+.TP
+\fB\-\-fetch\-no\-splits\fR
+Google Play: no split APKs
+.TP
+\fB\-\-fetch\-obb\fR
+Google Play: also the OBB expansion files
+.TP
+\fB\-\-fetch\-dex\-metadata\fR
+Google Play: also the .dm file
+.TP
+\fB\-\-fetch\-locale\fR \fIen_US\fR
+Google Play locale
+.TP
+\fB\-\-fetch\-timezone\fR \fIUTC\fR
+Google Play timezone
+.TP
+\fB\-\-fetch\-profile\-file\fR \fIFILE\fR
+Google Play: a device.properties file you exported yourself
+.TP
+\fB\-\-fetch\-platform\fR \fI{iphone,ipad}\fR
+App Store: iphone or ipad
+.TP
+\fB\-\-fetch\-store\fR \fI{fdroid,app\-store}\fR
+Where \-\-fetch\-search looks
+.TP
+\fB\-\-vms\fR
+List the running virtual machines (VirtualBox, VMware, QEMU/KVM via libvirt, Hyper\-V) on this computer; no window
+.TP
+\fB\-\-on\fR \fIHOST\fR
+With \-\-vms / \-\-vm\-connect: also look on the host of this saved SSH connection, through its exec channel; repeatable (this computer is always looked at)
+.TP
+\fB\-\-vm\-connect\fR \fIHYPERVISOR:NAME|UUID\fR
+Open a running VM by the ladder of docs/VM_ACCESS.md (network, temporary port forward, guest channel) and do \-\-vm\-files or \-\-vm\-run; every change is undone on exit
+.TP
+\fB\-\-vm\-user\fR \fIUSER\fR
+The guest login for \-\-vm\-connect
+.TP
+\fB\-\-vm\-files\fR \fIPATH\fR
+With \-\-vm\-connect: list this folder of the guest
+.TP
+\fB\-\-vm\-run\fR \fICOMMAND\fR
+With \-\-vm\-connect: run this command in the guest and print its output
+.TP
+\fB\-\-vm\-format\fR \fI{text,json}\fR
+Format of the \-\-vms output
 .SH FILES
 .TP
 .I ~/.config/axross/
@@ -80,6 +191,10 @@ Settings, saved connections (credentials in the system keyring) and bookmarks.
 .I ~/.local/state/axross/logs/
 The log files and crash.log.
 .TP
+.I ~/.config/axross/background\-net.log
+The connections axross started by itself, and those refused (Help, Background Connections). axross
+asks before the first of each purpose.
+.TP
 .I /etc/axross/no\-update\-check
 An empty file a distribution package installs: no check against GitHub for new releases at
 start; the update window names the package manager. A distribution build can set the same
@@ -87,7 +202,7 @@ at build time instead (PACKAGING.md, "Update check").
 .SH ENVIRONMENT
 .TP
 .B AXROSS_NO_UPDATE_CHECK=1
-No check for new releases at start.
+No check for new releases at start (and no question about it).
 .TP
 .B QT_QPA_PLATFORM
 Qt's platform plugin (e.g. \fBwayland\fR, \fBxcb\fR, \fBoffscreen\fR).

@@ -207,15 +207,17 @@ def test_happy_export_html_is_a_page_of_its_own_that_loads_nothing_remote():
     assert 'id="title"' in page
 
 
-def test_happy_a_mermaid_diagram_is_a_labelled_code_block_in_both():
-    text = "```mermaid\ngraph TD; A-->B\n```\n\n```python\nx = 1\n```\n"
+def test_happy_a_diagram_is_a_labelled_code_block_in_both():
+    # (0.17.6: a mermaid flowchart is drawn in the window - tests/test_markdown_mermaid.py; the terminal and a
+    # diagram of another kind keep the source, said so)
+    text = "```geojson\ngraph TD; A-->B\n```\n\n```python\nx = 1\n```\n"
     out = plain(term(text))
-    assert " mermaid – diagram, shown as its source " in out and "graph TD; A-->B" in out
+    assert " geojson – diagram, shown as its source " in out and "graph TD; A-->B" in out
     pytest.importorskip("PyQt6.QtWidgets")
     from ui.markdown_html import to_html
 
     page = to_html(MD.parse(text))
-    assert '<p class="code-label">mermaid – diagram, shown as its source</p>' in page
+    assert '<p class="code-label">geojson – diagram, shown as its source</p>' in page
     assert '<p class="code-label">python</p>' in page
     assert "graph TD; A--&gt;B" in page
 

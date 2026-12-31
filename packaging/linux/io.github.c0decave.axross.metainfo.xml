@@ -50,19 +50,25 @@
   </supports>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.190/docs/screenshots/remote-panes.png</image>
+      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.191/docs/screenshots/remote-panes.png</image>
       <caption>Local, SFTP, FTP and WebDAV panes in one window</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.190/docs/screenshots/editor.png</image>
+      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.191/docs/screenshots/editor.png</image>
       <caption>The built-in editor</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.190/docs/screenshots/markdown-viewer.png</image>
+      <image>https://raw.githubusercontent.com/c0decave/axross/v0.15.191/docs/screenshots/markdown-viewer.png</image>
       <caption>The Markdown viewer</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.15.191" date="2026-12-31">
+      <description>
+        <p>axross asks before it connects by itself; files and shells of virtual machines; Fetch App and Analyse App; Watermark Spy; video controls; bookmarks for single documents; Start Notepad Here; Spanish and Polish.</p>
+      </description>
+      <url type="details">https://github.com/c0decave/axross/releases/tag/v0.15.191</url>
+    </release>
     <release version="0.15.190" date="2026-12-13">
       <description>
         <p>An info card after resting the mouse on an entry for 2 seconds: kind, size, times, permissions and owner; the Markdown viewer no longer crashes on a TIFF picture; for Linux distributions the Apache-2.0 licence text as published, PACKAGING.md, man pages and a build-time switch that keeps the update checks off.</p>

@@ -59,6 +59,10 @@ from core.text_document import (  # noqa: E402
 from ui.icon_provider import set_window_icon
 
 
+#: As ui.editor_window.window_hooks: called with each new TextEditorDialog.
+dialog_hooks: list = []
+
+
 class _TooLarge(Exception):
     """The file is larger than the open size limit; ``str()`` its size."""
 
@@ -126,6 +130,8 @@ class TextEditorDialog(QDialog):
         # True once the file was read: a dialog whose load failed must
         # neither open nor save an empty buffer over the real file.
         self._loaded_once = False
+        #: Told once how the save under way ended (see save_then).
+        self._save_done = None
 
         filename = file_path.rsplit(backend.separator(), 1)[-1]
         prefix = tr("View") if read_only else tr("Edit")
@@ -133,6 +139,8 @@ class TextEditorDialog(QDialog):
         self.resize(800, 600)
 
         self._setup_ui()
+        for hook in dialog_hooks:
+            hook(self)
         self._load_file()
 
     @property
@@ -180,7 +188,7 @@ class TextEditorDialog(QDialog):
         layout.addLayout(status)
 
         # Buttons
-        btn_layout = QHBoxLayout()
+        self._buttons = btn_layout = QHBoxLayout()
 
         self._btn_save = QPushButton(tr("Save"))
         self._btn_save.setShortcut(QKeySequence("Ctrl+S"))
@@ -363,6 +371,16 @@ class TextEditorDialog(QDialog):
         self._set_saving(False)
         if status and not sip.isdeleted(self):
             self._status_label.setText(status)
+        done, self._save_done = self._save_done, None
+        if done is not None and not sip.isdeleted(self):
+            done(not self._modified)
+
+    def save_then(self, done) -> None:
+        """Save, then done(saved) - False when it failed or was refused."""
+        if self._saving or not self._loaded_once:
+            return
+        self._save_done = done
+        self._save_file()
 
     def _check_then_write(self) -> None:
         """Check for a remote conflict by content hash, then write."""

@@ -614,14 +614,18 @@ def record_check(text: str, when: float | None = None) -> None:
 
 
 def auto_check_allowed(now: float | None = None, environ=None) -> tuple[bool, str]:
-    """Whether the automatic check may ask GitHub now, and why not: the
-    rules of the self-update's check at start (core.self_update.
-    start_check_allowed), a pinned key, and at most once a day."""
+    """Whether the automatic check may ask GitHub now (or ask the user
+    whether it may), and why not: what forbids the self-update's check at
+    start (core.self_update.blocked_reason), the purpose set to "never", a
+    pinned key, and at most once a day."""
+    from core import background_app
     from core import self_update as SU
 
-    allowed, why = SU.start_check_allowed(environ)
-    if not allowed:
+    why = SU.blocked_reason(environ)
+    if why:
         return False, why
+    if background_app.gate().policy("companion_check") == "never":
+        return False, "switched off (background connections)"
     if not has_usable_key():
         return False, "no usable companion release key is pinned"
     when, _text = last_check()

@@ -28,6 +28,7 @@ SIZES = (3 * GiB, 5 * GiB, 2**31 - 1, 0, -1)
 #: offset or a byte count (tokens, rows, levels, modes, ids, grid cells).
 REVIEWED_INT_SIGNALS = {
     "ui/permissions_dialog.py:mode_changed",
+    "ui/watermark_spy.py:open_at",  # a PDF page number; the byte offset is a qlonglong
     "ui/agent_dock.py:recall",
     "core/bluetooth.py:agent_cancelled",  # a pairing question's token: a counter
     "core/bluetooth_link.py:attempting",  # a reconnect attempt number, 1 to 5
@@ -44,6 +45,7 @@ REVIEWED_INT_SIGNALS = {
     "core/chat.py:room_list_done",  # the room list request's id: a counter
     "ui/markdown_view.py:zoom_changed",  # the zoom level in per cent, clamped to the zoom range
     "ui/sqlite_grid.py:edit_requested",  # the row and column of a grid cell
+    "ui/video_controls.py:volume_chosen",  # a volume in per cent, clamped to 0..100
     "ui/file_pane.py:_writable_probed",  # a writability probe's stamp: a counter, one a second at most
 }
 

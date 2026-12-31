@@ -18,6 +18,7 @@ from examples.scripting_api import (
     network_diagnostics,
     protocol_recipes,
     script_store,
+    watermark_workflows,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -55,6 +56,7 @@ def test_local_scripting_examples_run(tmp_path: Path) -> None:
         "credential_testing": credential_testing.run(tmp_path / "creds"),
         "protocol_recipes": protocol_recipes.run(tmp_path / "protocols"),
         "metadata_workflows": metadata_workflows.run(tmp_path / "metadata"),
+        "watermark_workflows": watermark_workflows.run(tmp_path / "watermark"),
     }
 
     assert results["local_file_workflows"]["grep_hits"] >= 1
@@ -65,6 +67,10 @@ def test_local_scripting_examples_run(tmp_path: Path) -> None:
     assert results["metadata_workflows"]["artist"] == ["Example Artist"]
     assert results["metadata_workflows"]["status"] == "cleaned"
     assert results["metadata_workflows"]["removable_after"] == 0
+    assert "ai.parameters" in results["watermark_workflows"]["kinds"]
+    assert results["watermark_workflows"]["output"] == "picture.clean.png"
+    assert "ai.parameters" in results["watermark_workflows"]["removed"]
+    assert results["watermark_workflows"]["original_unchanged"] is True
 
 
 @pytest.mark.skipif(

@@ -399,14 +399,20 @@ def test_sad_a_reissued_blob_with_a_wrong_hash_is_refused_and_the_old_one_stays(
 
 
 @pytest.fixture
-def features(app, monkeypatch):
+def features(app, monkeypatch, tmp_path):
     from PyQt6.QtCore import QEvent
 
     from core import features as F
 
     monkeypatch.setattr(F, "collect", lambda: [])
     monkeypatch.setattr(F, "is_frozen", lambda: True)
-    monkeypatch.setattr(SU, "start_check_allowed", lambda environ=None: (True, ""))
+    monkeypatch.setattr(SU, "blocked_reason", lambda environ=None, marker=None: "")
+    # (the check is asked for first, core.background_net: allowed here)
+    from core import background_app
+    from core import open_limits as OL
+
+    monkeypatch.setattr(OL, "SETTINGS_PATH", tmp_path / "settings.json")
+    background_app.gate().set_policy("packs_check", "allow")
     made = []
 
     def open_(release, root):
@@ -448,7 +454,7 @@ def test_edge_the_features_window_offers_nothing_when_not_reissued(app, release,
 
 def test_edge_the_features_window_does_not_ask_when_checks_are_off(app, release, tmp_path, features,
                                                                    monkeypatch):
-    monkeypatch.setattr(SU, "start_check_allowed", lambda environ=None: (False, "AXROSS_NO_UPDATE_CHECK is set"))
+    monkeypatch.setattr(SU, "blocked_reason", lambda environ=None, marker=None: "AXROSS_NO_UPDATE_CHECK is set")
     _install(release, ["extra:a"], tmp_path)
     _reissue(release)
     release["fetched"].clear()

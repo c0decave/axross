@@ -24,6 +24,8 @@ import sys
 from pathlib import Path
 
 FILE_NAME = "crash.log"
+#: The crash log this process opened last (core.fetch_app.privacy scrubs it at exit).
+LAST_PATH: str | None = None
 MAX_BYTES = 1024 * 1024
 
 
@@ -61,6 +63,8 @@ def open_crash_log(log_dir: Path, program: str, version: str, file_name: str = F
         fd = _open_shared(path)
         os.chmod(path, 0o600)
         handle = os.fdopen(fd, "a", encoding="utf-8")
+        global LAST_PATH
+        LAST_PATH = str(path)
         handle.crash_path = str(path)  # (core.gui_watchdog reads back what its timer wrote)
         handle.write(
             f"--- {program} {version}, pid {os.getpid()}, started "

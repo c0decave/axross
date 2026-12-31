@@ -297,13 +297,13 @@ decision: report it instead of retrying another way.
 
 <!-- BEGIN GENERATED TOOL CATALOG (python -m core.llm_guide) -->
 
-74 tools in 15 sets, from `docs/mcp-tools.json` (generated for `--mcp-tools adb,agent,archive,crypto,duplicates,exec,extensions,filetype,index,metadata,remote,transfer --mcp-write --mcp-allow-scripts --mcp-allow-exec`). A tool marked *backend* takes the optional `backend` argument (an id from `list_backends`; omit it for the default backend).
+75 tools in 15 sets, from `docs/mcp-tools.json` (generated for `--mcp-tools adb,agent,archive,crypto,duplicates,exec,extensions,filetype,index,metadata,remote,transfer --mcp-write --mcp-allow-scripts --mcp-allow-exec`). A tool marked *backend* takes the optional `backend` argument (an id from `list_backends`; omit it for the default backend).
 
 Timeout classes: `quick` 15 s, `preview` 30 s, `write` 30 s, `walk` 60 s, `stream` 300 s, `script` 610 s, `long` 1800 s.
 
 Rules every tool shares (the server's initialize instructions; a description names one with a short tag such as "Refuses secret files."):
 
-- Names are verb_resource; the resource says what a tool takes or makes: file, directory (one folder), tree (a folder and all below it), path (a file or a folder). Former names (up to 0.15.182) and merged tools' names still work.
+- Names are verb_resource; the resource says what a tool takes or makes: file, directory (one folder), tree (a folder and all below it), path (a file or a folder). Former names (up to 0.15.182) and merged tools' names work.
 - One parameter name, one meaning: path is what a tool works on, max_<what> caps a result, offset pages (a result's next_offset), timeout is seconds, pattern what a search looks for, profile a connection profile, llm_profile an LLM one. Former names (needle, limit, timeout_s, folder, a 0-based max_depth, run_llm_agent's profile) still work.
 - max_depth counts levels from 1 in every tool (1 = path's own entries); subfolder_levels counts subfolders from 0 (0 = path's own files).
 - Paths are absolute or relative to the MCP root; local paths stay inside the root, a remote backend takes that host's paths as given. Tools take backend only when there is more than one; its ids come from list_backends, served then ('profile:<name>' after open_remote_profile); omitted, the default backend. A <name>_b64 argument carries the raw bytes of a non-UTF-8 name in base64, as listings return it (name_b64), and replaces <name>; the server, not the schema, requires one of the two (clients refuse a top-level oneOf).
@@ -315,7 +315,7 @@ Rules every tool shares (the server's initialize instructions; a description nam
 - A call past its time limit fails with a timeout error (JSON-RPC -32002) and returns nothing; work it started may still finish. run_script and run_backend_command take their own timeout instead. Long tools send progress notifications and stop on notifications/cancelled.
 - Errors: a tool that fails answers isError true, the message as text ('tool <name> failed: ...') and _meta.type the error's kind (FileNotFoundError, PermissionError ...), without structuredContent; an unknown tool is a JSON-RPC error, and so are refused arguments before protocol 2025-11-25.
 - idempotentHint true: a repeat changes nothing more; where a repeat fails, the description names the error.
-- run_llm_agent's model gets the core file tools (list_directory, get_path_info, read_file, compute_file_checksum, search_index, walk_tree, compute_tree_checksums, render_preview where served, search_content, list_file_versions, read_file_version) and, per group asked for: metadata read_metadata, export_metadata; duplicates scan_duplicates, list_duplicate_scans, list_duplicate_groups, list_trash; archive list_archive_formats, list_archive_members; index build_index; filetype identify_file_type, scan_file_types; remote list_remote_profiles, open_remote_profile, close_remote_profile, list_backends; extensions list_extensions.
+- run_llm_agent's model gets the core file tools (list_directory, get_path_info, read_file, compute_file_checksum, search_index, walk_tree, compute_tree_checksums, render_preview where served, search_content, list_file_versions, read_file_version) and, per group: metadata read_metadata, export_metadata, scan_watermarks; duplicates scan_duplicates, list_duplicate_scans, list_duplicate_groups, list_trash; archive list_archive_formats, list_archive_members; index build_index; filetype identify_file_type, scan_file_types; remote list_remote_profiles, open_remote_profile, close_remote_profile, list_backends; extensions list_extensions.
 
 ### `core`
 
@@ -1674,6 +1674,27 @@ Needs: `--mcp-tools metadata`.
 - `path_b64` (string): path as base64 of its raw bytes, for non-UTF-8 names; replaces path.
 - `recursive` (boolean, default `false`): For a folder: also take the files in its subfolders (false: the folder's own files only). Ignored for a file.
 
+#### `scan_watermarks` — read-only · long (1800 s) · stdio + http · *backend*
+
+Find watermarks, tracking IDs, provenance / AI marks and hidden-data signs in a file or a folder's supported files.
+
+**Use when:** a file may carry a watermark, per-recipient IDs, C2PA or AI marks.
+
+**Instead:** read_metadata for all metadata fields.
+
+**Requires:** --mcp-tools metadata.
+
+**Behavior:** read-only, offline; C2PA unvalidated; a killable child per file (60 s); stego heuristic; <= 5000 findings; evidence is untrusted file text. Time limit: 30 min.
+
+**Returns:** {path, is_dir, truncated, files: [{path, name, kind, error, findings: [{category, kind, title, severity, confidence, evidence, where, heuristic}]}]}.
+
+Needs: `--mcp-tools metadata`.
+
+- `max_files` (integer, default `200`, 1..2000): For a folder: take at most this many files; more sets truncated=true. Ignored for a file.
+- `path` (string): A file, or a folder whose supported files are read (absolute, or relative to the MCP root). Required unless path_b64 is given.
+- `path_b64` (string): path as base64 of its raw bytes, for non-UTF-8 names; replaces path.
+- `recursive` (boolean, default `false`): For a folder: also take the files in its subfolders (false: the folder's own files only). Ignored for a file.
+
 #### `strip_metadata` — mutating · long (1800 s) · stdio + http · *backend*
 
 Strip the metadata of a file, or a folder's supported files, into cleaned copies next to the originals.
@@ -1831,7 +1852,7 @@ Needs: `--mcp-tools transfer` `--mcp-write` `--mcp-root DIR`.
 
 <!-- BEGIN GENERATED SCRIPTING CATALOG (python -m core.llm_guide) -->
 
-111 functions, 11 classes, 29 session members and 34 further types, from `docs/scripting-api.json` (schema version 2). Each line: signature, then whether the call can change something, whether it can need a human, and what the axross layer raises itself; then the first paragraph of its docstring. The manifest has the whole docstring, the examples and the parameters.
+113 functions, 11 classes, 29 session members and 37 further types, from `docs/scripting-api.json` (schema version 2). Each line: signature, then whether the call can change something, whether it can need a human, and what the axross layer raises itself; then the first paragraph of its docstring. The manifest has the whole docstring, the examples and the parameters.
 
 ### Rules
 
@@ -1839,7 +1860,7 @@ Needs: `--mcp-tools transfer` `--mcp-write` `--mcp-root DIR`.
 - **sessions**: open(profile_name), open_url(url), localfs() and ramfs() return a session b with the backend_protocol methods. Open it in a with block: leaving the block ends the connection, also after an exception; b.close() does the same by hand.
 - **paths**: Paths are absolute strings in the session's own syntax. Most sessions use '/'; localfs() uses the host's separator and WinRM and WMI sessions use '\'. Build paths with b.join() and b.parent() rather than os.path, which follows the host.
 - **listing**: b.list_dir(path) returns a list of FileItem and b.stat(path) one FileItem (see types): name is the entry's name inside the directory, not a path - join it to the directory; modified is naive local time; is_dir and is_link give the kind. find_files(b, root, ...) walks a tree and yields the files as FileItem whose name is the full path; it skips folders it cannot read.
-- **helpers-before-session-methods**: Change files with the axross.* helpers, not the raw session methods. copy, move, write_bytes, write_text and encrypt refuse an existing target unless overwrite=True (move across backends refuses it even then); remove and trash refuse without confirm=True; write_bytes writes atomically where the backend allows it; copy, move, remove, trash, write_bytes, write_text, dedupe and remove_metadata wait for the production countdown on a profile flagged production. b.remove(), b.rename(), b.open_write() and the other session methods do none of this.
+- **helpers-before-session-methods**: Change files with the axross.* helpers, not the raw session methods. copy, move, write_bytes, write_text and encrypt refuse an existing target unless overwrite=True (move across backends refuses it even then); remove and trash refuse without confirm=True; write_bytes writes atomically where the backend allows it; copy, move, remove, trash, write_bytes, write_text, dedupe, remove_metadata and watermark_clean wait for the production countdown on a profile flagged production. b.remove(), b.rename(), b.open_write() and the other session methods do none of this.
 - **no-human**: Under the MCP tool run_script nobody can answer: stdin is empty and AXROSS_NONINTERACTIVE=1 is set. A function with prompts=true raises NonInteractiveError (a PermissionError) instead of asking: confirm() unless assume_yes=True is passed, and a change on a production profile unless the operator started axross with AXROSS_TARPIT_DISABLE=1. is_interactive() tells a script which case it is in. Pass assume_yes=True only for an action the operator asked for.
 - **bounded-reads**: read_bytes() and read_text() read at most 67108864 (64 MiB) bytes unless max_bytes says otherwise, and raise OSError above it. Stream bigger files: with b.open_read(path) as fh: then fh.read(chunk_size) in a loop.
 - **handles**: b.open_read() and b.open_write() return file handles the caller must close: use them in a with block. b.open_write() has none of write_bytes()'s checks.
@@ -1899,7 +1920,7 @@ Needs: `--mcp-tools transfer` `--mcp-write` `--mcp-root DIR`.
 ### Bookmarks + scripts
 
 - `axross.list_bookmarks() -> list` — read-only. Return all saved bookmarks (list of :class:`Bookmark`).
-- `axross.add_bookmark(name: str, path: str, backend_name: str = 'Local', profile_name: str = '', icon_name: str = 'bookmark') -> None` — mutates. Create a new bookmark. Idempotent on (path, backend_name). Raises OSError when the bookmarks file could not be written.
+- `axross.add_bookmark(name: str, path: str, backend_name: str = 'Local', profile_name: str = '', icon_name: str = 'bookmark', kind: str = 'folder') -> None` — mutates · raises ValueError. Create a new bookmark; *kind* is "folder" or "document" (one file). Idempotent on (kind, path, backend_name). Raises ValueError for another kind and OSError when the bookmarks file could not be written.
 - `axross.remove_bookmark(index: int) -> None` — mutates · raises IndexError. Remove the bookmark at ``index`` (zero-based, as :func:`list_bookmarks` lists them). Raises IndexError for an index outside that list (also a negative one) and OSError when the bookmarks file could not be written.
 - `axross.script_dir() -> str` — read-only · raises OSError. Return the script-storage directory path. Created on first access. Mode 0700 so other local users can't read scripts that might contain credentials.
 - `axross.list_scripts() -> list[str]` — read-only · raises OSError. Names of every saved script in :func:`script_dir`.
@@ -1969,6 +1990,8 @@ Needs: `--mcp-tools transfer` `--mcp-write` `--mcp-root DIR`.
 - `axross.metadata(backend: FileBackend, path: str) -> MetadataReport` — read-only · raises IsADirectoryError. Return the metadata of one file as a ``MetadataReport``.
 - `axross.remove_metadata(backend: FileBackend, path: str, *, mode: str | None = None, recursive: bool = False) -> list` — mutates · prompts (NonInteractiveError without a human) · raises FileNotFoundError, ValueError. Remove the metadata of a file, or of every supported file in a folder.
 - `axross.export_metadata(backend: FileBackend, root: str, *, fmt: str = 'json', recursive: bool = False, out: str | None = None) -> str` — mutates · raises ValueError. Return the metadata of a file or of every supported file in a folder, as JSON (``{"files": [...]}``) or CSV (one row per field).
+- `axross.watermark_scan(backend: FileBackend | str | os.PathLike[str], path: str | None = None, *, recursive: bool = False, pixels: bool = True) -> FileReport | list[FileReport]` — read-only · raises FileNotFoundError, TypeError. Scan a file (or every supported file in a folder) for watermarks, tracking fingerprints, provenance / AI marks and signs of hidden data - what Watermark Spy shows. Never online, never changes anything.
+- `axross.watermark_clean(backend: FileBackend | str | os.PathLike[str], path: str | None = None, *, remove_provenance: bool = False) -> CleanResult` — mutates · prompts (NonInteractiveError without a human) · raises FileNotFoundError, IsADirectoryError, TypeError. Write a cleaned copy of one file next to it - ``name.clean.ext`` (``name.clean (1).ext`` if taken; nothing is ever overwritten) - without its identifying metadata, as Watermark Spy's *Make a Cleaned Copy…* does, without a dialog. The original is never written to.
 
 ### Safety + diagnostics
 
@@ -2086,9 +2109,10 @@ Needs: `--mcp-tools transfer` `--mcp-write` `--mcp-root DIR`.
 - `AttackReport` (class, `core.cred_attack`): target_protocol, target_host, target_port, started_at, finished_at, attempts, successes, aborted, abort_reason, attempted_count, errors, lockouts, summary() — Final report from one bruteforce/spray run.
 - `AttemptOutcome` (class, `core.cred_attack`): username, password_hash, result, elapsed_s, error_message, timestamp, to_dict() — The trace record for one credential attempt.
 - `AttemptResult` (enum, `core.cred_attack`): SUCCESS, FAILED, LOCKOUT, ERROR, SKIPPED — Outcome of a single credential attempt.
-- `CasEntry` (class, `core.cas`): backend_id, path, algorithm, value, size, indexed_at, mtime, scan_id, file_id — One row from the CAS index.
+- `CasEntry` (class, `core.cas`): backend_id, path, algorithm, value, size, indexed_at, mtime, scan_id, file_id, connection — One row from the CAS index.
+- `CleanResult` (class, `core.watermark.clean`): path, output, error, steps, removed, remains, new, unverified, notes, original_unchanged, original_check, sha256, provenance, c2pa_present, c2pa_text(), left(), left_lists(), original_text(), summary(), to_dict() — CleanResult(path: 'str', output: 'str' = '', error: 'str' = '', steps: 'list[str]' = <factory>, removed: 'list[M.Finding]' = <factory>, remains: 'list[M.Finding]' = <factory>, new: 'list[M.Finding]' = <factory>, unverified: 'list[M.Finding]' = <factory>, notes: 'list[str]' = <factory>, original_unchanged: 'bool | None' = None, original_check: 'str' = '', sha256: 'str' = '', provenance: 'str' = 'kept', c2pa_present: 'bool' = False)
 - `CompareReport` (class, `core.multi_view`): path, probes, content_diff, all_equal() — Result of comparing the SAME path across N backends.
-- `ConnectionProfile` (class, `core.profiles`): name, protocol, host, port, username, auth_type, key_file, store_password, proxy_mode, proxy_type, proxy_host, proxy_port, proxy_username, store_proxy_password, proxy_command, proxy_command_confirmed, _proxy_password_override, address_family, ftp_passive, ftps_verify_tls, smb_share, webdav_url, s3_bucket, s3_region, s3_endpoint, rsync_module, rsync_ssh, rsync_ssh_key, nfs_export, nfs_version, nfs_minor, nfs_machine_name, nfs_uid, nfs_gid, nfs_gids, nfs_privileged_port, nfs_client_id, azure_container, azure_connection_string, azure_account_name, azure_sas_token, azure_share, onedrive_client_id, onedrive_tenant_id, sharepoint_site_url, gdrive_client_id, gdrive_client_secret, dropbox_app_key, dropbox_app_secret, iscsi_target_iqn, iscsi_mount_point, iscsi_initiator_name, iscsi_initiator_interface, imap_ssl, imap_starttls, pop3_ssl, pop3_starttls, nntp_ssl, tftp_filelist, tftp_filelist_enabled, tftp_max_size_bytes, db_name, db_tls, ldap_ssl, ldap_starttls, slp_scope, exchange_email, adb_mode, adb_usb_serial, mtp_device_id, mtp_mounter, ssh_keepalive_interval, sftp_timeout, smb_client_name, telnet_naws_width, telnet_naws_height, rsync_preserve_metadata, winrm_https, winrm_verify_tls, suppress_shell_history, shell_history, terminal_theme, production, get_password(), get_proxy_password(), nfs_sender_chosen(), set_password(), set_proxy_password(), tls_mode(), to_dict() — A saved connection profile (multi-protocol).
+- `ConnectionProfile` (class, `core.profiles`): name, protocol, host, port, username, auth_type, key_file, store_password, proxy_mode, proxy_type, proxy_host, proxy_port, proxy_username, store_proxy_password, proxy_command, proxy_command_confirmed, _proxy_password_override, _host_key_alias, _session_hook, address_family, ftp_passive, ftps_verify_tls, smb_share, webdav_url, s3_bucket, s3_region, s3_endpoint, rsync_module, rsync_ssh, rsync_ssh_key, nfs_export, nfs_version, nfs_minor, nfs_machine_name, nfs_uid, nfs_gid, nfs_gids, nfs_privileged_port, nfs_client_id, azure_container, azure_connection_string, azure_account_name, azure_sas_token, azure_share, onedrive_client_id, onedrive_tenant_id, sharepoint_site_url, gdrive_client_id, gdrive_client_secret, dropbox_app_key, dropbox_app_secret, iscsi_target_iqn, iscsi_mount_point, iscsi_initiator_name, iscsi_initiator_interface, imap_ssl, imap_starttls, pop3_ssl, pop3_starttls, nntp_ssl, tftp_filelist, tftp_filelist_enabled, tftp_max_size_bytes, db_name, db_tls, ldap_ssl, ldap_starttls, slp_scope, exchange_email, adb_mode, adb_usb_serial, mtp_device_id, mtp_mounter, ssh_keepalive_interval, sftp_timeout, smb_client_name, telnet_naws_width, telnet_naws_height, rsync_preserve_metadata, winrm_https, winrm_verify_tls, suppress_shell_history, shell_history, terminal_theme, production, get_password(), get_proxy_password(), nfs_sender_chosen(), set_password(), set_proxy_password(), tls_mode(), to_dict() — A saved connection profile (multi-protocol).
 - `Credential` (class, `core.cred_attack`): username, password — A pair of (username, password) the loop discovered as valid.
 - `DedupeResult` (class, `core.cas`): dry_run, groups, keep, trash, undated_groups, removed, refused, failed, render() — What :func:`dedupe` planned and, unless a dry run, did.
 - `EnumReport` (class, `core.cred_attack`): target_protocol, target_host, started_at, finished_at, results, hits(), summary() — EnumReport(target_protocol: 'str', target_host: 'str', started_at: 'float', finished_at: 'float', results: 'list[EnumResult]' = <factory>)
@@ -2097,8 +2121,10 @@ Needs: `--mcp-tools transfer` `--mcp-write` `--mcp-root DIR`.
 - `ExplainResult` (class, `core.inspect`): label, confidence, evidence, hint, render() — Heuristic verdict on what a directory IS.
 - `Field` (class, `core.metadata_formats`): group, name, value, removable — Field(group: 'str', name: 'str', value: 'str', removable: 'bool' = True)
 - `FileItem` (class, `models.file_item`): name, size, modified, permissions, is_dir, is_link, link_target, owner, group, accessed, created, attr_hidden, stat_error, is_hidden, is_nav, mode_str, permissions_str, size_human, type_char — Represents a single file or directory entry, local or remote.
+- `FileReport` (class, `core.watermark.model`): path, name, kind, size, findings, analysed, skipped, error, truncated, seconds, online, incomplete, extras, capped, stopped, add(), by_category(), to_dict(), worst() — FileReport(path: 'str', name: 'str', kind: 'str | None' = None, size: 'int' = 0, findings: 'list[Finding]' = <factory>, analysed: 'list[str]' = <factory>, skipped: 'list[str]' = <factory>, error: 'str' = '', truncated: 'bool' = False, seconds: 'float' = 0.0, online: 'list[dict]' = <factory>, incomplete: 'list[str]' = <factory>, extras: 'dict' = <factory>, capped: 'list[str]' = <factory>)
 - `FileTypeInfo` (class, `core.file_type`): path, name, kind, description, mime, extension, extension_mime, verdict, size, encoding, line_endings, engine, file_command, bytes_read, error, mismatch, summary() — What one file really is.
 - `FileVersion` (class, `models.file_version`): version_id, modified, size, is_current, label — One historical revision of a file.
+- `Finding` (class, `core.watermark.model`): category, kind, title, severity, confidence, evidence, location, heuristic, removable, detector, rank, key(), to_dict(), where() — Finding(category: 'str', kind: 'str', title: 'str', severity: 'str' = 'low', confidence: 'float' = 1.0, evidence: 'str' = '', location: 'dict' = <factory>, heuristic: 'bool' = False, removable: 'bool' = False, detector: 'str' = '')
 - `HealthRecord` (class, `core.conn_health`): profile_key, protocol, label, enrolled_at, last_probe_at, last_latency_s, consecutive_failures, stale, history, healthy, median_latency_s — HealthRecord(profile_key: 'str', protocol: 'str', label: 'str', enrolled_at: 'float' = <factory>, last_probe_at: 'float' = 0.0, last_latency_s: 'float | None' = None, consecutive_failures: 'int' = 0, stale: 'bool' = False, history: 'list[HealthSample]' = <factory>)
 - `HealthSample` (class, `core.conn_health`): ts, latency_s, error — HealthSample(ts: 'float', latency_s: 'float | None', error: 'str' = '')
 - `HostVisit` (class, `core.visit_history`): protocol, host, username, last_path, last_seen, visit_count, recent_ops, key — Last-visited state for one (protocol, host, username) triple.

@@ -311,6 +311,24 @@ def bypass_allowed(settings: AGS.AgentSettings) -> bool:
     return settings.allow_bypass and not is_paranoid()
 
 
+def note_link_check(profile, when: str, ok: bool) -> None:
+    """The lamp's own check of an LLM elsewhere (not the click on the lamp) goes
+    into the log of background connections. Nothing is sent without the
+    profile's consent, and this computer itself is not logged."""
+    if when == "always" or profile.needs_consent():
+        return
+    import urllib.parse
+
+    from core import background_app
+
+    try:
+        parts = urllib.parse.urlsplit(profile.resolved_endpoint())
+        host, port = parts.hostname or "", parts.port or (80 if parts.scheme == "http" else 443)
+    except ValueError:
+        return
+    background_app.gate().note("llm_check", host, port, "ok" if ok else "failed")
+
+
 class _TaskInput(QPlainTextEdit):
     """Ctrl+Enter sends, Up in an empty field brings the last task back,
     files dropped here are attached instead of typed."""
@@ -3387,10 +3405,10 @@ class AgentDock(ExtensionDock):
         wanted = {"changed": changed, "stale": changed or tab.link.needs_check(),
                   "always": True}.get(when, False)
         if wanted and shown and tab.link.state != AL.TRYING:
-            self._start_check(tab, profile)
+            self._start_check(tab, profile, when=when)
         self.show_link()
 
-    def _start_check(self, tab: AgentTab, profile: LP.LLMProfile) -> None:
+    def _start_check(self, tab: AgentTab, profile: LP.LLMProfile, *, when: str = "stale") -> None:
         token = tab.link.begin_check()
         profile = dataclasses.replace(profile)  # the thread's own copy
         lookup, checked = self.key_lookup, self._link_checked
@@ -3405,6 +3423,7 @@ class AgentDock(ExtensionDock):
             except Exception as exc:  # noqa: BLE001 - a check must end, whatever happens
                 log.exception("the LLM connection check failed")
                 ok, detail = False, f"{type(exc).__name__}: {exc}"
+            note_link_check(profile, when, ok)
             checked(tab, token, ok, detail)
 
         threading.Thread(target=work, name="axross-llm-check", daemon=True).start()

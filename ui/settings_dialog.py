@@ -112,6 +112,7 @@ from core.i18n import tr
 from ui import themes, window_prefs
 from ui.close_corner import add_close_corner
 from ui.icon_provider import set_window_icon
+from ui.plain_text import as_written
 from ui.screen_fit import fit_size
 
 log = logging.getLogger(__name__)
@@ -725,6 +726,19 @@ class FilesPage(_FormPage):
             "Applies to windows opened after the change.")))
         self.layout_.addWidget(sqlite)
 
+        from core import notepad as NP
+
+        notepad = QGroupBox(tr("Notepad"))
+        notepad_form = QFormLayout(notepad)
+        self.notepad_edit = QLineEdit(NP.configured_path())
+        self.notepad_edit.setObjectName("axNotepadPathEdit")
+        self.notepad_edit.setPlaceholderText(tr("Found automatically"))
+        notepad_form.addRow(tr("Path of axross-notepad"), self.notepad_edit)
+        notepad_form.addRow("", _note(tr(
+            "Empty: axross looks on the PATH and in the usual per-user install places. "
+            "Otherwise the full path of the program.")))
+        self.layout_.addWidget(notepad)
+
         ram = QGroupBox(tr("RAM workspace"))
         ram_form = QFormLayout(ram)
         settings = RS.RamFsSettings.load()
@@ -760,6 +774,7 @@ class FilesPage(_FormPage):
             "sqlite_backup": self.sqlite_backup_check.isChecked(),
             "sqlite_read_only": self.sqlite_read_only_check.isChecked(),
             "sqlite_backups": self.sqlite_backups_spin.value(),
+            "notepad_path": self.notepad_edit.text().strip(),
             "ramfs_enabled": self.ramfs_check.isChecked(),
             "ramfs_max_mib": self.ramfs_max_spin.value(),
             "ramfs_reserve_mib": self.ramfs_reserve_spin.value(),
@@ -770,6 +785,17 @@ class FilesPage(_FormPage):
         from core import open_limits as OL
         from core import ramfs_settings as RS
 
+        if "notepad_path" in changed:
+            from core import notepad as NP
+
+            if NP.refused_on_windows(changed["notepad_path"]):
+                from ui import notepad_launch
+
+                QMessageBox.warning(self, tr("Start Notepad"), as_written(
+                    notepad_launch.batch_text(changed["notepad_path"])))
+                self.notepad_edit.setText(NP.configured_path())
+            else:
+                NP.set_configured_path(changed["notepad_path"])
         if "show_hidden" in changed:
             self._window.set_show_hidden(changed["show_hidden"])
         if "open_limit" in changed:
@@ -975,6 +1001,9 @@ class SecurityPage(_FormPage):
         self.paranoid_check = QCheckBox(tr("Paranoid security mode"))
         self.paranoid_check.setChecked(SM.is_paranoid())
         self.layout_.addWidget(self.paranoid_check)
+        self.layout_.addWidget(_note(tr(
+            "Virtual machines too: another computer is asked for its VMs only after a click, and "
+            "nothing is changed on a VM or its host.")))
         self.layout_.addWidget(_note(tr(
             "Blocks scripts and extensions, external viewers and automatic previews, legacy "
             "protocols (FTP, Telnet, TFTP, ...), remote commands, Find on Network Hosts and "

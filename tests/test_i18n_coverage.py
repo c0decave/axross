@@ -41,19 +41,19 @@ def _catalogue(tmp_path, lang: str, count: int) -> Path:
 # --------------------------------------------------------------------------
 
 
-def test_happy_english_and_german_are_offered_the_empty_catalogues_are_not():
+def test_happy_the_four_complete_languages_are_offered_the_empty_ones_are_not():
     offered = i18n.available_languages()
-    assert list(offered)[:2] == ["en", "de"]
-    for lang in ("fr", "es", "pl", "sv", "nb"):
-        assert lang not in offered, f"{lang} has {i18n.catalogue_size(lang)} entries"
+    assert list(offered) == ["de", "en", "es", "pl"]
+    for lang in ("fr", "sv", "nb"):
+        assert lang not in offered, lang
 
 
 def test_edge_a_catalogue_is_offered_from_the_threshold_on(tmp_path):
     limit = i18n.MIN_CATALOGUE_ENTRIES
-    _catalogue(tmp_path, "fr", limit - 1)
+    _catalogue(tmp_path, "es", limit - 1)
     _catalogue(tmp_path, "pl", limit)
     offered = i18n.available_languages(tmp_path)
-    assert "fr" not in offered
+    assert "es" not in offered
     assert offered["pl"] == "Polski"
     assert "en" in offered
 
@@ -69,23 +69,22 @@ def test_sad_a_missing_or_corrupt_catalogue_is_not_offered(tmp_path):
 # --------------------------------------------------------------------------
 
 
-def test_happy_a_french_locale_gets_english_not_empty_french():
-    assert i18n.detect_language(configured=None, env={"LANG": "fr_FR.UTF-8"}, timezone=None) == "en"
-    assert i18n.detect_language(configured=None, env={}, timezone="Europe/Paris") == "en"
-    # a stored choice from before is not honoured either
-    assert i18n.detect_language(configured="sv", env={}, timezone=None) == "en"
+def test_happy_a_french_locale_gets_german_not_empty_french():
+    assert i18n.detect_language(configured=None, env={"LANG": "fr_FR.UTF-8"}) == "de"
+    # a stored choice for a language without a catalogue is not honoured either
+    assert i18n.detect_language(configured="sv", env={}) == "de"
 
 
-def test_happy_german_is_still_picked():
-    assert i18n.detect_language(configured=None, env={"LANG": "de_DE.UTF-8"}, timezone=None) == "de"
-    assert i18n.detect_language(
-        configured=None, env={"LANG": "C"}, timezone="Europe/Berlin") == "de"
+def test_happy_the_complete_languages_are_picked():
+    assert i18n.detect_language(configured=None, env={"LANG": "de_DE.UTF-8"}) == "de"
+    assert i18n.detect_language(configured=None, env={"LANG": "pl_PL.UTF-8"}) == "pl"
+    assert i18n.detect_language(configured=None, env={"LANG": "es_ES.UTF-8"}) == "es"
+    assert i18n.detect_language(configured=None, env={"LANG": "en_GB.UTF-8"}) == "en"
 
 
 def test_edge_a_lower_language_falls_through_to_the_next_signal():
-    """A French setting under a German locale: the locale still counts."""
-    assert i18n.detect_language(
-        configured="fr", env={"LANG": "de_DE.UTF-8"}, timezone=None) == "de"
+    """A French setting under a Polish locale: the locale still counts."""
+    assert i18n.detect_language(configured="fr", env={"LANG": "pl_PL.UTF-8"}) == "pl"
 
 
 # --------------------------------------------------------------------------

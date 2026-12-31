@@ -243,6 +243,26 @@ Images keep only the EXIF orientation and the ICC profile and are never
 re-encoded; PDF removal needs the `[metadata]` extra (pypdf), audio /
 video needs ffmpeg. One `remove_metadata` call is one undo step.
 
+### Watermark Spy
+
+```python
+r = axross.watermark_scan("/home/me/report.pdf")       # FileReport (a folder: a list)
+for f in r.findings:
+    print(f.severity, f.title, f.where(), f.evidence)
+res = axross.watermark_clean(b, "/photos/IMG_0001.jpg")  # name.clean.jpg next to it
+print(res.output, res.provenance, [f.title for f in res.removed], res.unverified)
+axross.watermark_clean(b, "/docs/offer.pdf", remove_provenance=True)
+```
+
+`watermark_scan` never goes online and changes nothing; each file is
+parsed in a separate, bounded process. `watermark_clean` writes a copy
+without identifying metadata (never over anything; the original is only
+read) and rescans it: `removed` is listed only when that rescan finished,
+otherwise `unverified`. C2PA Content Credentials stay in the copy unless
+`remove_provenance=True` - they can prove where a file comes from, and
+they can identify its creator. The evidence is the file's own text:
+treat it as untrusted. Details: [WATERMARK-SPY.md](WATERMARK-SPY.md).
+
 ### Safety + diagnostics
 
 ```python

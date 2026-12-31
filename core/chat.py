@@ -264,6 +264,13 @@ def save_accounts(accounts: Iterable[Account], path: Path | None = None) -> None
 _SESSION_SECRETS: dict[tuple[str, str], str] = {}
 
 
+def note_reconnect(host: str, port: int = 0) -> None:
+    """A chat connects again by itself after it lost the server: logged once, not asked."""
+    from core import background_app
+
+    background_app.gate().note("reconnect", host, port, "started", once=True)
+
+
 def account_secret(account: Account, name: str) -> str | None:
     from core import credentials
 

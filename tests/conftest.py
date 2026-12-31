@@ -234,12 +234,21 @@ def _as_our_releases() -> None:
     (PACKAGING.md, "Update check") and then runs these tests on that tree. The tests are of the
     program as it is written - the update checks on, pip named for a missing library - so the run
     puts the switch back for this process (41 tests of the documented command failed with it on);
-    the tests of the switch set it themselves."""
+    the tests of the switch set it themselves. The same for the marker files a distribution's package
+    installs (/etc/axross/no-update-check, /etc/axross-markdown/no-update-check): the run reads them at a
+    path that is never made - the tests of the marker make their own."""
     global DISTRIBUTION_TREE
-    from core import build_config
+    from core import build_config, markdown_update, self_update
 
     DISTRIBUTION_TREE = DISTRIBUTION_TREE or build_config.DISTRIBUTION_BUILD is True
     build_config.DISTRIBUTION_BUILD = False
+    for module in (self_update, markdown_update):
+        module.DISTRIBUTION_MARKER = os.path.join(_NO_MARKER_DIR, os.path.basename(
+            os.path.dirname(module.DISTRIBUTION_MARKER)) + "-no-update-check")
+
+
+#: A folder of the run's own, never written to: the markers read in it do not exist.
+_NO_MARKER_DIR = os.path.join(tempfile.gettempdir(), f"axross-tests-{os.getpid()}-no-marker", "absent")
 
 
 def pytest_sessionstart(session):
@@ -312,6 +321,18 @@ def _markdown_collector_settled(request):
 
         settle_collector()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _fetch_account_armed():
+    """main.py arms the Fetch App account in the GUI / Fetch CLI process; tests that open the
+    Fetch windows stand for that process (the tests of the un-armed state set it False)."""
+    from core.fetch_app import account
+
+    was = account._armed
+    account._armed = True
+    yield
+    account._armed = was
 
 
 @pytest.fixture(autouse=True)
@@ -663,3 +684,62 @@ def pytest_report_to_serializable(report):
     data = outcome.get_result()
     if data is not None:
         outcome.force_result(_plain_report_value(data))
+
+
+# -- the credentials fence (core.import_guard) -------------------------------
+@pytest.fixture(autouse=True)
+def _no_import_fence_left_behind():
+    """A test that runs ``main`` / the MCP entry in this process installs the import fence of
+    the script and MCP processes; it must not fence the tests after it."""
+    yield
+    guard = sys.modules.get("core.import_guard")
+    if guard is not None and guard.installed():
+        guard.uninstall()
+
+
+# -- Watermark Spy: its one online check never runs for real in a test -------
+class RealFetchInTest(AssertionError):
+    """A test reached the real download of the C2PA trust lists."""
+
+
+def _refuse_real_fetch(*_a, **_k):
+    raise RealFetchInTest("no test may contact verify.contentauthenticity.org: replace "
+                          "core.watermark.online.fetch or ._fetch in the test")
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_real_trust_list_fetch():
+    """``core.watermark.online._fetch`` (the download) replaced for the whole run; a test's own
+    monkeypatch puts its stand-in over this and restores this, not the download, so a job thread
+    that outlives its test meets the guard too. Yields the real function."""
+    try:
+        from core.watermark import online
+    except ImportError:  # a tree without Watermark Spy (a standalone export)
+        yield None
+        return
+    real, online._fetch = online._fetch, _refuse_real_fetch
+    yield real  # not put back: a late thread must not find the download again
+
+
+@pytest.fixture
+def real_fetch_code(monkeypatch, _no_real_trust_list_fetch):
+    """The real ``_fetch`` for a test of its own checks, with urllib unable to open anything."""
+    import urllib.request
+
+    from core.watermark import online
+
+    monkeypatch.setattr(online, "_fetch", _no_real_trust_list_fetch)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", _refuse_real_fetch)
+
+
+@pytest.fixture(autouse=True)
+def _background_gate_reset():
+    """The gate for background connections (core.background_app, one a process) new for each test: a
+    window's asker, a question left unanswered and "said once" do not reach the next test."""
+    yield
+    module = sys.modules.get("core.background_app")
+    if module is not None:
+        module.reset()
+    module = sys.modules.get("core.markdown_update")
+    if module is not None:
+        module.reset_background_gate()

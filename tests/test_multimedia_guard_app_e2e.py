@@ -141,7 +141,7 @@ def test_e2e_a_deaf_audio_server_turns_into_a_message(tmp_path):
         home = _home(tmp_path)
         # Both servers deaf: the probe tries PipeWire, then PulseAudio (3 s
         # each), so the window stays up long enough for both answers.
-        shown, rc, out, err = _start_app([], _env(home, AXROSS_SMOKE_GUI_MS="20000",
+        shown, rc, out, err = _start_app([], _env(home, AXROSS_SMOKE_GUI_MS="20000", AXROSS_LANG="en",
                                                   **server.env()))
     finally:
         server.close()

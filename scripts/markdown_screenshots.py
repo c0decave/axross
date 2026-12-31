@@ -119,7 +119,11 @@ def main(argv: list[str]) -> int:
     folder.mkdir()
     for shot, name, text, theme, size, anchor in SHOTS:
         (folder / name).write_text(text, encoding="utf-8")
-        standalone_app.apply_theme(app, theme, "axross-markdown")
+        from ui import markdown_theme_ui as TU
+
+        TU.hub()._applied = float("-inf")
+        TU.hub().choose("dark" if theme.endswith("dark") else "light", keep=False)  # (one theme: page and window)
+        standalone_app.apply_theme(app, name="axross-markdown")
         viewer = MarkdownApp().open_paths([str(folder / name)])[0]
         viewer.resize(*size)
         viewer.show()

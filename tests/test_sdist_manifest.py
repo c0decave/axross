@@ -247,6 +247,33 @@ class BuiltSdistTest(unittest.TestCase):
         self.assertEqual(errors, [], done.stdout[-3000:])
         self.assertEqual(done.returncode, 0, done.stdout[-3000:])
 
+    def test_sad_the_sdist_runs_the_tests_that_read_the_checkout(self) -> None:
+        """The official distribution packages run the suite from the sdist (no build/, no lock) under their
+        own umask: the bundle-flavour test read build/axross.spec, the markdown export test needed
+        build/'s lock, and the FTP listing tests took index.html's mode from umask 022."""
+        node_ids = [
+            "tests/test_self_update.py::test_happy_the_bundle_records_its_flavor",
+            "tests/test_markdown_packaging.py::test_sad_two_builds_of_the_export_under_other_umasks_give_one_wheel",
+            "tests/test_ftp_list_fallback.py",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            with tarfile.open(self.sdist) as tar:
+                if hasattr(tarfile, "data_filter"):
+                    tar.extractall(tmp, filter="data")
+                else:  # (Python 3.11 before 3.11.4: the sdist this test built itself)
+                    tar.extractall(tmp)  # noqa: S202
+            (root,) = Path(tmp).iterdir()
+            self.assertFalse((root / "build" / "axross.spec").exists())
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+            env.pop("PYTHONPATH", None)
+            done = subprocess.run(
+                [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "-rs", *node_ids],
+                cwd=root, capture_output=True, text=True, timeout=900, env=env,
+                preexec_fn=(lambda: os.umask(0o077)) if os.name == "posix" else None,
+            )
+        self.assertEqual(done.returncode, 0, done.stdout[-4000:] + done.stderr[-2000:])
+        self.assertNotIn("failed", done.stdout.splitlines()[-1])
+
     @unittest.skipUnless(SCRUB_RULES.exists(), "scrub rules are not part of the public tree")
     def test_sad_no_operator_identity_in_any_sdist_file(self) -> None:
         find_leaks = _load(SCRUB_RULES, "scrub_rules").find_leaks

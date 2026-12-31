@@ -70,11 +70,11 @@ r-services — todo en la misma UI con paneles divididos, todo
 invocable mediante la misma API `axross.*`, todo accesible vía MCP
 para un agente LLM.
 
-La interfaz en sí está en inglés o alemán: **Edit → Settings… →
-General → Language**, aplicado en el siguiente arranque. Sin elegir,
-sigue el locale (`LC_ALL`, `LC_MESSAGES`, `LANG`), o la zona horaria
-(Europe/Berlin, Europe/Vienna) cuando el locale no nombra un idioma;
-cualquier otro caso arranca en inglés.
+La interfaz en sí está en inglés, alemán, español o polaco: **Edit →
+Settings… → General → Language**, aplicado en el siguiente arranque;
+`--lang xx` y `AXROSS_LANG` eligen el idioma para una sola ejecución. Sin
+elegir, sigue el locale (`LC_ALL`, `LC_MESSAGES`, `LANG`) cuando es uno de
+los cuatro; cualquier otro caso arranca en alemán.
 
 ---
 
@@ -120,7 +120,7 @@ Más capturas de pantalla, cada una con su explicación: **[la slideshow](../sli
    `quad-files`, `commander`, `dev-shells`, `triage`, `shells-quad`.
    `Ctrl+Alt+L` rota hacia adelante, `Ctrl+Alt+Shift+L` hacia atrás.
 
-4. **REPL Python embebido con 122 nombres públicos de scripting.** Dock
+4. **REPL Python embebido con 124 nombres públicos de scripting.** Dock
    inferior `Console`, API `axross.*` curada con verbos de fichero,
    helpers ping/whois/snmp/tls/http, diagnósticos, recovery, previews
    de seguridad y clases de resultado, historia persistente,
@@ -470,6 +470,7 @@ Más capturas de pantalla, cada una con su explicación: **[la slideshow](../sli
     reemplaza el binario de forma atómica y conserva el anterior; **Restart Now** lo comprueba de nuevo
     antes de arrancar la versión nueva.
 
+    Antes de cada conexión por su cuenta se pregunta (**Ayuda → Conexiones en segundo plano…**).
 43. **Los ejemplos incluidos corren directamente.** **Run** o **Run in
     Console** en un ejemplo incluido del dock Scripts muestra su llamada
     Usage para ajustarla y ejecuta el ejemplo con ella; **Copy to My

@@ -1,28 +1,27 @@
 """Choosing the interface language.
 
-The requested behaviour was "decide from /etc/localtime or manually". On
-the machine that asked for it, those two signals disagree:
+Order: ``--lang xx`` → ``AXROSS_LANG`` → the stored setting (Settings >
+General > Language) → the system locale (``LC_ALL`` / ``LC_MESSAGES`` / ``LANG``),
+when it is German, English, Polish or Spanish → German.
 
-    /etc/localtime -> Europe/Berlin      would say German
-    LC_ALL, LANG   -> en_US.UTF-8        would say English
+``--lang`` and ``AXROSS_LANG`` apply to that run only; they never rewrite the
+stored setting.
 
-The owner sits in Berlin and deliberately runs an English locale. A
-timezone says where the machine IS, not what its owner READS —
-``Europe/Zurich`` is German, French or Italian; ``Europe/Brussels`` is
-Dutch or French. The locale environment is a choice somebody made; the
-timezone is a fact about geography. So the locale wins, and the timezone
-is consulted only when the locale is silent (``C``, ``POSIX``, unset).
-
-Order: explicit setting → ``LC_ALL`` / ``LC_MESSAGES`` / ``LANG`` →
-timezone → English.
+German is the fallback: a locale in another language, ``C``/``POSIX`` or no
+locale at all gives German. There is no timezone guess: a timezone says where
+the machine is, not what its owner reads, and with a silent locale the answer
+is simply the fallback.
 
 Two rules about *not* guessing:
 
 * An unsupported language is rejected rather than approximated. Handing
   a Czech user the Polish catalogue produces words that look almost
-  right, which is worse than English.
-* A multilingual timezone yields nothing. Picking German for Zurich is
-  wrong for half the country, and English is the honest answer.
+  right, which is worse than the fallback.
+* The first locale variable that says anything decides (POSIX precedence):
+  ``LC_ALL=fr_FR`` is not overruled by a ``LANG=en_US`` behind it.
+
+Plural forms: a catalogue value is a string, or for ``tr_n`` entries a dict of
+CLDR forms (``one`` / ``few`` / ``many`` / ``other``); see :func:`plural_form`.
 """
 
 from __future__ import annotations
@@ -34,53 +33,24 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+#: The language of the source strings (what a missing entry renders as).
 DEFAULT_LANGUAGE = "en"
+#: What detection falls back to when nothing asks for a supported language.
+FALLBACK_LANGUAGE = "de"
+#: The environment variable that picks the language for one run.
+ENV_VAR = "AXROSS_LANG"
 
-#: Language code -> display name, in the order a picker should show them.
-#: Norwegian is Bokmål (``nb``); ``no`` and ``nn`` normalise onto it
-#: rather than shipping three catalogues for one language, two of which
-#: would inevitably rot.
+#: Language code -> display name, in the order the picker shows them. Only
+#: the four languages with a complete catalogue; fr, sv and nb are not offered.
 SUPPORTED: dict[str, str] = {
-    "en": "English",
     "de": "Deutsch",
-    "fr": "Français",
+    "en": "English",
     "es": "Español",
     "pl": "Polski",
-    "sv": "Svenska",
-    "nb": "Norsk (bokmål)",
 }
-
-#: Aliases that mean a supported language under another spelling.
-_ALIASES = {"no": "nb", "nn": "nb", "nb": "nb"}
 
 #: Locale values that carry no language information.
 _NEUTRAL = {"c", "posix", ""}
-
-#: Timezone -> language, ONLY where the zone is unambiguous. Zones for
-#: multilingual countries are deliberately absent; see the module
-#: docstring.
-_TIMEZONE_LANGUAGE = {
-    "Europe/Berlin": "de",
-    "Europe/Vienna": "de",
-    "Europe/Warsaw": "pl",
-    "Europe/Paris": "fr",
-    "Europe/Madrid": "es",
-    "Atlantic/Canary": "es",
-    "Europe/Stockholm": "sv",
-    "Europe/Oslo": "nb",
-    "Europe/London": "en",
-    "Europe/Dublin": "en",
-    "America/New_York": "en",
-    "America/Chicago": "en",
-    "America/Denver": "en",
-    "America/Los_Angeles": "en",
-    "Australia/Sydney": "en",
-    "Pacific/Auckland": "en",
-    "America/Mexico_City": "es",
-    "America/Bogota": "es",
-    "America/Argentina/Buenos_Aires": "es",
-    "America/Santiago": "es",
-}
 
 
 def normalise_language(value: str | None) -> str | None:
@@ -100,91 +70,72 @@ def normalise_language(value: str | None) -> str | None:
     lang = text.split(".", 1)[0].replace("-", "_").split("_", 1)[0]
     if lang in _NEUTRAL:
         return None
-    lang = _ALIASES.get(lang, lang)
     return lang if lang in SUPPORTED else None
 
 
 def language_from_locale(env: dict | None = None) -> str | None:
-    """The language the locale environment asks for, if any.
+    """The language the locale environment asks for, if it is a supported one.
 
-    ``LC_ALL`` outranks ``LC_MESSAGES`` outranks ``LANG``, which is the
-    precedence POSIX defines — a user who set LC_ALL meant it.
-    """
+    ``LC_ALL`` outranks ``LC_MESSAGES`` outranks ``LANG`` (POSIX): the first
+    that names a language decides, even when that language is not supported
+    (then ``None``, and the fallback applies, not a lower variable)."""
     source = os.environ if env is None else env
     for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
-        lang = normalise_language(source.get(var))
-        if lang is not None:
-            return lang
+        value = source.get(var)
+        if not isinstance(value, str):
+            continue
+        text = value.strip().lower().split(".", 1)[0].replace("-", "_").split("_", 1)[0]
+        if text in _NEUTRAL:
+            continue
+        return normalise_language(value)
     return None
-
-
-def language_from_timezone(timezone: str | None) -> str | None:
-    """The language a timezone implies, only where it is unambiguous."""
-    if not timezone:
-        return None
-    return _TIMEZONE_LANGUAGE.get(timezone.strip())
-
-
-def timezone_from_localtime(path: str | Path = "/etc/localtime") -> str | None:
-    """Read the zone name out of ``/etc/localtime``.
-
-    Degrades to ``None`` on every failure. This runs during startup, and
-    a machine without the file — a container, a stripped image — must
-    still get a window.
-    """
-    try:
-        target = Path(path).resolve()
-    except OSError as exc:
-        log.debug("i18n: cannot resolve %s: %s", path, exc)
-        return None
-    if not target.exists():
-        return None
-    parts = target.parts
-    if "zoneinfo" not in parts:
-        return None
-    index = parts.index("zoneinfo")
-    zone = "/".join(parts[index + 1 :])
-    return zone or None
 
 
 def detect_language(
     *,
     configured: str | None = None,
+    requested: str | None = None,
     env: dict | None = None,
-    timezone: str | None = "",
     available=None,
 ) -> str:
     """The language to use, following the documented precedence.
 
-    ``timezone`` defaults to the sentinel ``""`` meaning "read
-    /etc/localtime"; pass ``None`` to skip the timezone step entirely,
-    which is what the tests do to isolate the earlier signals.
+    *requested* is the ``--lang`` value, *configured* the stored setting;
+    ``AXROSS_LANG`` is read from *env* (default ``os.environ``).
 
     Only a language in *available* (default: :func:`available_languages`)
-    is picked: a locale or a time zone asking for a language whose
-    catalogue translates a handful of labels gives English, not menus
-    that are half one language and half the other.
+    is picked; anything else gives :data:`FALLBACK_LANGUAGE`.
     """
     usable = set(available_languages() if available is None else available)
-    usable.add(DEFAULT_LANGUAGE)
+    source = os.environ if env is None else env
 
     def ok(lang: str | None) -> str | None:
         return lang if lang in usable else None
 
-    explicit = ok(normalise_language(configured))
-    if explicit is not None:
-        return explicit
+    for candidate in (
+        normalise_language(requested),
+        normalise_language(source.get(ENV_VAR)),
+        normalise_language(configured),
+        language_from_locale(env),
+    ):
+        picked = ok(candidate)
+        if picked is not None:
+            return picked
+    return FALLBACK_LANGUAGE
 
-    from_locale = ok(language_from_locale(env))
-    if from_locale is not None:
-        return from_locale
 
-    zone = timezone_from_localtime() if timezone == "" else timezone
-    from_zone = ok(language_from_timezone(zone))
-    if from_zone is not None:
-        return from_zone
-
-    return DEFAULT_LANGUAGE
+def language_from_argv(argv) -> str | None:
+    """The value of ``--lang xx`` / ``--lang=xx`` in *argv*, raw (the parser
+    has not run yet when the help text has to be in the language)."""
+    items = list(argv)
+    for index, item in enumerate(items):
+        if item == "--":
+            break
+        if item == "--lang" and index + 1 < len(items):
+            return items[index + 1]
+        if item.startswith("--lang="):
+            return item.split("=", 1)[1]
+    return None
 
 
 #: Where the language preference lives — the same file the window
@@ -245,6 +196,29 @@ def store_language(language: str, path: str | Path | None = None) -> None:
 CATALOGUE_DIR = Path(__file__).resolve().parent.parent / "resources" / "i18n"
 
 
+#: The CLDR plural categories a catalogue entry may use.
+PLURAL_FORMS = ("zero", "one", "two", "few", "many", "other")
+
+
+def plural_form(language: str, n) -> str:
+    """The CLDR plural category of the count *n* in *language*.
+
+    pl: ``one`` for 1; ``few`` for 2-4, 22-24, 32-34 ... (not 12-14);
+    ``many`` for the other integers (0, 5-21, 25-31 ...); ``other`` for
+    fractions. de, en, es (and the rest): ``one`` for 1, ``other`` otherwise.
+    """
+    if language == "pl":
+        if isinstance(n, float) and not n.is_integer():
+            return "other"
+        i = int(n)
+        if i == 1:
+            return "one"
+        if 2 <= i % 10 <= 4 and not 12 <= i % 100 <= 14:
+            return "few"
+        return "many"
+    return "one" if n == 1 else "other"
+
+
 class Translator:
     """A language plus its catalogue.
 
@@ -264,11 +238,11 @@ class Translator:
     def __init__(self, language: str, catalogue_dir: str | Path | None = None) -> None:
         self.language = language
         self._catalogue_dir = Path(catalogue_dir or CATALOGUE_DIR)
-        self._entries: dict[str, str] = {}
+        self._entries: dict[str, str | dict[str, str]] = {}
         if language != DEFAULT_LANGUAGE:
             self._entries = self._load()
 
-    def _load(self) -> dict[str, str]:
+    def _load(self) -> dict[str, str | dict[str, str]]:
         path = self._catalogue_dir / f"{self.language}.json"
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
@@ -284,15 +258,38 @@ class Translator:
         # Drop anything that cannot be rendered. An empty string is how
         # translation tools mark an untranslated entry, and rendering one
         # produces an invisible label.
-        return {
-            key: value
-            for key, value in raw.items()
-            if isinstance(key, str) and isinstance(value, str) and value.strip()
-        }
+        entries: dict[str, str | dict[str, str]] = {}
+        for key, value in raw.items():
+            if not isinstance(key, str):
+                continue
+            if isinstance(value, str) and value.strip():
+                entries[key] = value
+            elif isinstance(value, dict):
+                # plural forms: {"one": ..., "few": ..., "many": ..., "other": ...}
+                forms = {
+                    name: text for name, text in value.items()
+                    if name in PLURAL_FORMS and isinstance(text, str) and text.strip()
+                }
+                if forms:
+                    entries[key] = forms
+        return entries
 
     def tr(self, text: str) -> str:
         """Translate ``text``, or return it unchanged."""
-        return self._entries.get(text, text)
+        value = self._entries.get(text, text)
+        if isinstance(value, dict):  # a plural entry used as a plain label
+            return value.get("other") or value.get("many") or next(iter(value.values()))
+        return value
+
+    def tr_n(self, n, singular: str, plural: str) -> str:
+        """The unformatted text for the count *n*: a plural-forms entry under
+        *singular* wins, then the singular/plural pair of entries."""
+        value = self._entries.get(singular)
+        if isinstance(value, dict):
+            form = plural_form(self.language, n)
+            return value.get(form) or value.get("other") or value.get("many") \
+                or next(iter(value.values()))
+        return self.tr(singular if n == 1 else plural)
 
     def known(self, text: str) -> str | None:
         """The translation of ``text``, or None when the catalogue has none.
@@ -300,7 +297,10 @@ class Translator:
         For words that are no label and need no entry: the search terms of
         Settings ("tmpfs", "socks") are matched in English and, where the
         catalogue has one, in the interface language."""
-        return self._entries.get(text)
+        value = self._entries.get(text)
+        if isinstance(value, dict):
+            return self.tr(text)
+        return value
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -372,10 +372,14 @@ def tr_n(n: int, singular: str, plural: str, **fields) -> str:
     """*singular* for one, *plural* otherwise - translated, then formatted
     with ``n`` and *fields*: ``tr_n(3, "{n} file", "{n} files")``.
 
+    A catalogue may give the *singular* key a dict of CLDR forms instead of a
+    string (Polish: one/few/many/other); the form for *n* is picked by
+    :func:`plural_form`. Without one, the *singular* / *plural* entries are used.
+
     Rather than "{n} file(s)": "1 connection(s)" reads as a bug. The two
     catalogue entries let a language put the number where it belongs.
     """
-    return tr(singular if n == 1 else plural).format(n=n, **fields)
+    return _ACTIVE.tr_n(n, singular, plural).format(n=n, **fields)
 
 
 #: The thousands separator of each language ("1,000,000" / "1.000.000").
@@ -446,10 +450,13 @@ __all__ = [
     "available_languages",
     "catalogue_size",
     "DEFAULT_LANGUAGE",
+    "ENV_VAR",
+    "FALLBACK_LANGUAGE",
+    "language_from_argv",
+    "plural_form",
     "SUPPORTED",
     "detect_language",
     "language_from_locale",
-    "language_from_timezone",
     "Translator",
     "active",
     "install",
@@ -457,7 +464,6 @@ __all__ = [
     "normalise_language",
     "store_language",
     "stored_language",
-    "timezone_from_localtime",
     "tr",
     "tr_keys",
     "tr_n",

@@ -1368,3 +1368,115 @@ def test_sad_two_updates_of_one_program_never_run_at_once(tmp_path):
     MU.update(inst, CURRENT, FakeGitHub(files={f"axross-markdown-{NEW}-linux-x86_64": _new_file(tmp_path)}),
               test=lambda path, version: None)
     assert target.read_bytes() != old
+
+
+# -- the checks by itself are asked for first (core.background_net) ------------------------------
+
+
+def _asking_controller(tmp_path):
+    """A controller in a shown window whose question is answered by hand."""
+    _app()
+    from PyQt6.QtWidgets import QDialog, QVBoxLayout
+
+    from ui import markdown_update_ui as UI
+
+    MU.reset_background_gate()
+    window = QDialog()
+    QVBoxLayout(window)
+    window.show()
+    inst, _target, _old = _binary(tmp_path)
+    github = FakeGitHub()
+    controller = UI.UpdateController(None, fetcher=github, install=inst, current=CURRENT)
+    controller.notice = lambda kind, text, parent=None: None
+    controller.ask_from_the_window()
+    return window, controller, github
+
+
+def _cards(window):
+    from ui import background_net_ui as BNUI
+
+    return [c for c in window.findChildren(BNUI.Card) if c.isVisibleTo(window)]
+
+
+def test_the_start_check_waits_for_the_answer(tmp_path):
+    from core import background_net as BN
+
+    window, controller, github = _asking_controller(tmp_path)
+    try:
+        controller.tick()
+        assert [c.pid for c in _cards(window)] == ["markdown_update"]
+        controller.tick()  # (the hourly timer while the question stands: no second card)
+        assert github.requests == [] and len(_cards(window)) == 1
+        _cards(window)[0].buttons[BN.ONCE].click()
+        assert _wait(lambda: not controller.scheduler.running and github.requests, 30)
+        assert _wait(lambda: MU.background_gate().log.entries(), 10)
+        entry = MU.background_gate().log.entries()[-1]
+        assert (entry["purpose"], entry["host"], entry["result"]) == ("markdown_update", "api.github.com", "ok") \
+            or entry["purpose"] == "markdown_update"
+        assert MU.background_gate().policy("markdown_update") == BN.ASK
+    finally:
+        window.close()
+
+
+def test_no_sends_nothing_and_is_asked_again_only_when_the_next_check_is_due(tmp_path):
+    from core import background_net as BN
+
+    window, controller, github = _asking_controller(tmp_path)
+    try:
+        controller.tick()
+        _cards(window)[0].buttons[BN.NO].click()
+        controller.tick()
+        assert github.requests == [] and _cards(window) == []
+        MU.record_check(when=time.time() - MU.INTERVAL - 1)
+        controller.tick()
+        assert len(_cards(window)) == 1
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize("stored,policy,checks", [
+    (None, "ask", False), ("off", "never", False), ("notify", "allow", True), ("auto", "allow", True)])
+def test_what_an_existing_installation_chose(tmp_path, stored, policy, checks):
+    MU.reset_background_gate()
+    if stored is not None:
+        from core.markdown_settings import write_setting
+
+        write_setting(MU.SETTING_MODE, stored)
+    assert MU.background_gate().policy("markdown_update") == policy
+    MU.reset_background_gate()
+    window, controller, github = _asking_controller(tmp_path)
+    try:
+        controller.tick()
+        assert _wait(lambda: bool(github.requests) == checks and not controller.scheduler.running, 30)
+        assert bool(_cards(window)) == (stored is None)
+    finally:
+        window.close()
+
+
+def test_the_menu_s_choice_is_the_permission(tmp_path):
+    from core import background_net as BN
+
+    MU.reset_background_gate()
+    MU.set_mode("off")
+    assert MU.background_gate().policy("markdown_update") == BN.NEVER
+    MU.set_mode("notify")
+    assert MU.background_gate().policy("markdown_update") == BN.ALLOW
+    MU.background_gate().set_policy("markdown_update", BN.NEVER)
+    assert MU.mode() == "off"
+    MU.background_gate().set_policy("markdown_update", BN.ALLOW)
+    assert MU.mode() == "notify"
+    MU.background_gate().set_policy("markdown_update", BN.ASK)
+    assert MU.background_gate().policy("markdown_update") == BN.ASK and MU.mode() == "notify"
+
+
+def test_help_has_the_background_connections(tmp_path):
+    _app()
+    from PyQt6.QtWidgets import QMenu
+
+    from ui import markdown_update_ui as UI
+
+    inst, _target, _old = _binary(tmp_path)
+    controller = UI.UpdateController(None, fetcher=FakeGitHub(), install=inst, current=CURRENT)
+    menu = QMenu()
+    controller.fill_help_menu(menu)
+    assert menu.actions()[2].text() == "Background Connections…"

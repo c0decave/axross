@@ -194,6 +194,8 @@ class BookmarkEditDialog(QDialog):
         self._terminal_profiles = list(terminal_profiles or [])
         if self._bookmark.is_terminal:
             title = tr("New Terminal Bookmark") if self._is_new else tr("Edit Terminal Bookmark")
+        elif self._bookmark.is_document:
+            title = tr("Edit Document Bookmark")
         else:
             title = tr("New Bookmark") if self._is_new else tr("Edit Bookmark")
         self.setWindowTitle(title)

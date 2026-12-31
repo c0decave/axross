@@ -76,11 +76,17 @@ def test_happy_an_allowed_host_is_tunnelled(echo_server):
         assert head.startswith(b"HTTP/1.1 200")
         rest = head.split(b"\r\n\r\n", 1)[1]
         while b"hello\n" not in rest:
-            rest += sock.recv(4096)
+            chunk = sock.recv(4096)
+            if not chunk:  # the peer closed early: fail, never spin on b""
+                raise AssertionError(f"connection closed early after {rest!r}")
+            rest += chunk
         sock.sendall(b"ping")
         echoed = b""
         while len(echoed) < 4:
-            echoed += sock.recv(4096)
+            chunk = sock.recv(4096)
+            if not chunk:  # the peer closed early: fail, never spin on b""
+                raise AssertionError(f"connection closed early after {echoed!r}")
+            echoed += chunk
         assert echoed == b"ping"
         sock.close()
     finally:

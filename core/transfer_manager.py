@@ -17,6 +17,7 @@ from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal
 
 from core import backend_registry, transfer_hooks
 from core.capability_contracts import contract_for_backend
+from core.i18n import tr
 from core.path_policy import MAX_RECURSIVE_DELETE_DEPTH, safe_join, safe_leaf, transfer_leaf
 from core.thread_relay import GuiCall
 from core.transfer_conflicts import IF_EXISTS_FAIL, IF_EXISTS_OVERWRITE, prefetch_stats
@@ -793,7 +794,7 @@ class TransferManager(QObject):
         job.source_backend = source_backend
         job.dest_backend = dest_backend
         try:
-            from core.operation_journal import start_operation
+            from core.operation_journal import connection_details, start_operation
 
             job.operation_id = start_operation(
                 "move" if move else "transfer",
@@ -802,6 +803,7 @@ class TransferManager(QObject):
                 backend=getattr(dest_backend, "name", type(dest_backend).__name__),
                 bytes_total=total_bytes,
                 details={
+                    **connection_details(dest_backend, source_backend),
                     "direction": direction.name,
                     "temp_file": use_temp,
                     "source_backend": _backend_label(source_backend),
@@ -841,7 +843,7 @@ class TransferManager(QObject):
         job.source_backend = source_backend
         job.dest_backend = dest_backend
         try:
-            from core.operation_journal import start_operation
+            from core.operation_journal import connection_details, start_operation
 
             job.operation_id = start_operation(
                 "move" if move else "transfer",
@@ -849,6 +851,7 @@ class TransferManager(QObject):
                 dest=dest_path,
                 backend=getattr(dest_backend, "name", type(dest_backend).__name__),
                 details={
+                    **connection_details(dest_backend, source_backend),
                     "direction": direction.name,
                     "link": True,
                     "source_backend": _backend_label(source_backend),
@@ -1561,6 +1564,12 @@ class TransferManager(QObject):
                     source_item=item, link=True,
                 ))
                 continue
+            if getattr(item, "stat_error", "") and getattr(source_backend, "refuses_unreadable", False):
+                # a file or a folder - nobody knows: said, and the rest goes on
+                jobs.append(self._refused_job(
+                    source_backend, dest_backend, src_path, dst_path, direction, move,
+                    tr("not copied: what it is could not be read in the virtual machine"), retryable=False))
+                continue
             if item.is_dir:
                 if dest_listing.made_by_batch(source_backend, src_path):
                     # This copy's own folder, seen through a link to the
@@ -1611,7 +1620,8 @@ class TransferManager(QObject):
         again - the files' entries alone brought back the files, not the
         folders."""
         try:
-            from core.operation_journal import finish_operation, new_operation_id
+            from core.operation_journal import (connection_details, finish_operation,
+                                                new_operation_id)
 
             batch = getattr(self._local, "batch_id", "") or ""
             finish_operation(
@@ -1622,6 +1632,7 @@ class TransferManager(QObject):
                 dest=dest_dir,
                 backend=_backend_label(dest_backend),
                 details={
+                    **connection_details(dest_backend, source_backend),
                     "direction": direction.name,
                     "source_backend": _backend_label(source_backend),
                     **({"batch": batch} if batch else {}),

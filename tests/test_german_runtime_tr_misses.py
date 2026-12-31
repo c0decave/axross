@@ -83,7 +83,7 @@ def _new_tops(before: set[int]) -> list[QWidget]:
     return [t for t in APP.topLevelWidgets() if id(t) not in before and t.isVisible()]
 
 
-def walk(stores) -> tuple[collections.Counter, int]:
+def walk(stores, lang="de") -> tuple[collections.Counter, int]:
     """The German texts tr() found no entry for, with how often, and how
     many tr() calls the walk made."""
     from unittest import mock
@@ -123,7 +123,7 @@ def walk(stores) -> tuple[collections.Counter, int]:
         mock.patch.object(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: "")),
         mock.patch.object(QInputDialog, "getText", staticmethod(lambda *a, **k: ("", False))),
     ]
-    i18n.install("de")
+    i18n.install(lang)
     translator = install_qt_translator(APP)
     for patch in patches:
         patch.start()
@@ -200,17 +200,18 @@ def walk(stores) -> tuple[collections.Counter, int]:
         i18n.install(i18n.DEFAULT_LANGUAGE)
 
 
-@pytest.fixture(scope="module")
-def misses(tmp_path_factory):
+@pytest.fixture(scope="module", params=["de", "es", "pl"])
+def misses(request, tmp_path_factory):
     mp = pytest.MonkeyPatch()
     try:
-        stores = isolate(tmp_path_factory.mktemp("tr-misses-de"), mp)
-        return walk(stores)
+        stores = isolate(tmp_path_factory.mktemp(f"tr-misses-{request.param}"), mp)
+        return walk(stores, request.param)
     finally:
         mp.undo()
 
 
 def test_happy_every_german_tr_call_finds_an_entry(misses):
+    """(Also run for es and pl: every text the window asks for has an entry.)"""
     missed, calls = misses
     assert calls > 2500, calls  # the whole window was walked
     left = sorted(text for text in missed if text not in ALLOWED)

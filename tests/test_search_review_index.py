@@ -221,6 +221,11 @@ def _window(active, panes):
     win._pane_for_backend_id = types.MethodType(MainWindow._pane_for_backend_id, win)
     win._set_active_pane = lambda pane: (win.activated.append(pane),
                                          setattr(win, "_active_pane", pane))
+    # A hit on a server is followed by a line in the status bar naming the machine
+    # when the index cannot tell that the hit was found on it.
+    win.notes = []
+    win.statusBar = lambda: types.SimpleNamespace(showMessage=lambda text, *_: win.notes.append(text))
+    win._say_doubtful_hit = types.MethodType(MainWindow._say_doubtful_hit, win)
     return win, MainWindow._on_metadata_search_open
 
 
@@ -235,6 +240,7 @@ def test_sad_a_hit_opens_in_the_other_pane_that_is_on_its_connection(monkeypatch
     assert not infos
     assert win.activated == [remote]
     assert remote.revealed == ["/share/docs/report.docx"]  # the file selected
+    assert win.notes and "alice@fs1" in win.notes[0]  # not in the index: the machine is named
     handler(win, "_Remote:alice@fs1", "/share/docs", True)
     assert remote.navigated == ["/share/docs"]
 

@@ -42,6 +42,8 @@ from pathlib import Path
 
 from core.secure_storage import data_file_path
 from core.trash import TRASH_DIRNAME
+from core.i18n import tr
+from core.operation_journal import connection_key, is_temporary_vm
 
 log = logging.getLogger(__name__)
 
@@ -108,6 +110,9 @@ class CasEntry:
     #: Two rows with one id are names of one file - hard links - not two
     #: copies. Display only: a removal re-checks identity on the live file.
     file_id: str | None = None
+    #: The machine the row was found on (core.operation_journal.connection_key);
+    #: None for rows that do not say.
+    connection: str | None = None
 
 
 #: ``scan_id`` of the pseudo entry that holds every row no recorded scan
@@ -157,6 +162,7 @@ CREATE TABLE IF NOT EXISTS cas (
     mtime      REAL,
     scan_id    INTEGER,
     file_id    TEXT,
+    conn       TEXT,
     PRIMARY KEY (backend_id, path, algorithm)
 );
 CREATE INDEX IF NOT EXISTS cas_by_value
@@ -219,6 +225,8 @@ def _migrate(conn) -> None:
         conn.execute("ALTER TABLE cas ADD COLUMN scan_id INTEGER")
     if "file_id" not in cols:
         conn.execute("ALTER TABLE cas ADD COLUMN file_id TEXT")
+    if "conn" not in cols:
+        conn.execute("ALTER TABLE cas ADD COLUMN conn TEXT")
     # Created here, not in SCHEMA_SQL: on an old table the column only
     # exists after the ALTER above.
     conn.execute("CREATE INDEX IF NOT EXISTS cas_by_scan ON cas (scan_id)")
@@ -230,18 +238,18 @@ def _migrate(conn) -> None:
 
 _UPSERT_SQL = (
     "INSERT INTO cas(backend_id, path, algorithm, value, size, indexed_at, mtime, file_id, "
-    "scan_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) "
+    "scan_id, conn) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
     "ON CONFLICT(backend_id, path, algorithm) DO UPDATE SET "
     "value=excluded.value, size=excluded.size, "
     "indexed_at=excluded.indexed_at, mtime=excluded.mtime, file_id=excluded.file_id, "
-    "scan_id=COALESCE(excluded.scan_id, cas.scan_id)"
+    "scan_id=COALESCE(excluded.scan_id, cas.scan_id), conn=excluded.conn"
 )
 
 # A file a rebuild found unchanged is not hashed again, but it is now
 # vouched for by that rebuild: it moves into its scan. Its identity is
 # refreshed - replacing copies by hard links keeps their size and mtime.
 _TOUCH_SQL = (
-    "UPDATE cas SET scan_id=?, file_id=COALESCE(?, file_id) "
+    "UPDATE cas SET scan_id=?, file_id=COALESCE(?, file_id), conn=? "
     "WHERE backend_id=? AND path=? AND algorithm=?"
 )
 
@@ -314,7 +322,7 @@ def upsert(
     """
     row = _checked_row(backend_id, path, algorithm, value, size, mtime)
     with _connect(db_path) as conn:
-        conn.execute(_UPSERT_SQL, (*row, None))
+        conn.execute(_UPSERT_SQL, (*row, None, None))
 
 
 def _checked_row(backend_id, path, algorithm, value, size, mtime, file_id=None) -> tuple:
@@ -352,7 +360,8 @@ class _BatchWriter:
 
     BATCH = 500
 
-    def __init__(self, db_path, scan: _ScanLog | None = None) -> None:
+    def __init__(self, db_path, scan: _ScanLog | None = None, connection: str = "") -> None:
+        self._connection = connection or None
         self._db_path = db_path
         self._scan = scan
         self._rows: list[tuple] = []
@@ -379,8 +388,9 @@ class _BatchWriter:
         touched, self._touched = self._touched, []
         with _connect(self._db_path) as conn:
             scan_id = self._scan.ensure(conn) if self._scan is not None else None
-            conn.executemany(_UPSERT_SQL, [(*row, scan_id) for row in rows])
-            conn.executemany(_TOUCH_SQL, [(scan_id, *key) for key in touched])
+            conn.executemany(_UPSERT_SQL, [(*row, scan_id, self._connection) for row in rows])
+            conn.executemany(_TOUCH_SQL, [(scan_id, key[0], self._connection, *key[1:])
+                                          for key in touched])
 
 
 class _ScanLog:
@@ -422,6 +432,28 @@ class _ScanLog:
             )
 
 
+def connections_of(db_path, backend_id: str, path: str) -> set:
+    """The machines (core.operation_journal.connection_key) the rows of *path* - or, for a
+    folder, of the files below it - were found on; None stands for a row that does not say."""
+    top = path.rstrip("/\\")
+    with _connect(db_path) as conn:
+        return {row[0] for row in conn.execute(
+            "SELECT DISTINCT conn FROM cas WHERE backend_id=? AND (path=? OR path GLOB ?)",
+            (backend_id, path, "".join(f"[{c}]" if c in "*?[" else c for c in top) + "/*"))}
+
+
+def other_machine(backend, entry: CasEntry) -> bool:
+    """Whether *entry* may be a row of another machine than *backend*: they share a name, or
+    the row does not say. Nothing is changed on such a row's word."""
+    mine = connection_key(backend)
+    return mine != "local" and entry.connection != mine
+
+
+def other_machine_reason() -> str:
+    return tr("the index cannot tell that this file was found on the machine that is open – "
+              "index the folder again on it")
+
+
 def remove(db_path, backend_id: str, path: str) -> int:
     """Drop every row for *path* on *backend_id*. Returns rows removed."""
     with _connect(db_path) as conn:
@@ -445,7 +477,7 @@ def remove_many(db_path, keys) -> int:
 
 
 _ENTRY_COLUMNS = (
-    "backend_id, path, algorithm, value, size, indexed_at, mtime, scan_id, file_id"
+    "backend_id, path, algorithm, value, size, indexed_at, mtime, scan_id, file_id, conn"
 )
 
 
@@ -714,6 +746,7 @@ def _row_to_entry(row) -> CasEntry:
     mtime = rest[0] if rest else None
     scan_id = rest[1] if len(rest) > 1 else None
     file_id = rest[2] if len(rest) > 2 else None
+    connection = rest[3] if len(rest) > 3 else None
     try:
         when = datetime.fromisoformat(indexed_at)
     except ValueError:
@@ -728,6 +761,7 @@ def _row_to_entry(row) -> CasEntry:
         mtime=float(mtime) if mtime is not None else None,
         scan_id=int(scan_id) if scan_id is not None else None,
         file_id=str(file_id) if file_id else None,
+        connection=connection,
     )
 
 
@@ -1076,11 +1110,14 @@ def rebuild(
 
     Returns the number of files that are indexed and current.
     """
+    if is_temporary_vm(backend):
+        raise ValueError(tr("Files on a virtual machine are not indexed: the connection is "
+                            "temporary."))
     algo = algorithm.lower()
     stats = stats if stats is not None else RebuildStats()
     known = {} if rehash else _known_rows(db_path, backend_id, algo)
     scan = _ScanLog(db_path, backend_id, root, algo)
-    writer = _BatchWriter(db_path, scan)
+    writer = _BatchWriter(db_path, scan, connection_key(backend))
     current: set[str] = set()
     deferred: list[tuple] = []
     count = 0
@@ -1540,6 +1577,8 @@ def delete_duplicates(
             backend = backends.get(entry.backend_id)
             if backend is None:
                 refused.append((entry, f"backend {entry.backend_id} is not connected"))
+            elif other_machine(backend, entry):
+                refused.append((entry, other_machine_reason()))
             elif not _still_holds(backend, entry):
                 refused.append((entry, "changed since indexing — rebuild the index"))
             else:

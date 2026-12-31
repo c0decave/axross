@@ -768,19 +768,22 @@ class _Journal:
         self.op_id = ""
         self.items: list[dict] = []
         self.label = getattr(backend, "name", "") or type(backend).__name__
+        from core.operation_journal import connection_key
+
+        self.connection = {"connection": connection_key(backend)}
 
     def add(self, result: RemoveResult) -> None:
         if result.status != CLEANED:
             return
         if not self.op_id:
             try:
-                from core.operation_journal import start_operation
+                from core.operation_journal import connection_details, start_operation
 
                 self.op_id = start_operation(
                     "metadata_remove",
                     source=self.source,
                     backend=self.label,
-                    details={"mode": self.mode},
+                    details={"mode": self.mode, **self.connection},
                 )
             except Exception as exc:  # noqa: BLE001 - the journal must not stop the work
                 log.debug("metadata: journal start failed: %s", exc)
@@ -805,6 +808,7 @@ class _Journal:
                 source=self.source,
                 backend=self.label,
                 details={
+                    **self.connection,
                     "mode": self.mode,
                     "items": self.items,
                     "failed": failures,

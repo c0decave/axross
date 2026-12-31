@@ -82,12 +82,18 @@ def _chunked(sections, block_start: int) -> bytes:
     return hashlib.sha256(b"\x5a" + struct.pack("<I", len(digests)) + b"".join(digests)).digest()
 
 
+def _attributes(attrs: dict | None) -> bytes:
+    """The additional attributes of a signed data: length-prefixed (ID, value) pairs."""
+    return _lp(b"".join(_lp(struct.pack("<I", ident) + value) for ident, value in (attrs or {}).items()))
+
+
 def _signer_value(signer: TestSigner, scheme: int, digest: bytes, *, tamper_signature=False,
-                  other_cert: bytes | None = None) -> bytes:
+                  other_cert: bytes | None = None, attrs: dict | None = None,
+                  trailer: bytes = b"") -> bytes:
     digests = _lp(_lp(struct.pack("<I", ECDSA_SHA256) + _lp(digest)))
     certs = _lp(_lp(other_cert or signer.certificate))
     sdk = struct.pack("<II", 24, 0x7FFFFFFF)
-    signed_data = digests + certs + (sdk if scheme == 3 else b"") + _lp(b"")
+    signed_data = digests + certs + (sdk if scheme == 3 else b"") + _attributes(attrs) + trailer
     signature = signer.key.sign(signed_data, ec.ECDSA(hashes.SHA256()))
     if tamper_signature:   # (another attribute list than the one signed)
         signed_data = digests + certs + (sdk if scheme == 3 else b"") + _lp(b"\x00")
@@ -102,13 +108,28 @@ def signed_apk(signer: TestSigner, *, version: str = "0.3.1", schemes=(2,), sign
     a v3.1 block). *signers* > 1 lists the signer that many times;
     *tamper_content* changes a byte of the entries after signing;
     *other_cert* puts that certificate in place of the signer's own."""
-    entries, cd, eocd = _split(plain_zip(version, filler))
+    return sign_zip(plain_zip(version, filler), signer, schemes=schemes, signers=signers,
+                    tamper_signature=tamper_signature, tamper_content=tamper_content,
+                    other_cert=other_cert, extra_blocks=extra_blocks)
+
+
+def sign_zip(zip_bytes: bytes, signer: TestSigner, *, schemes=(2,), signers=1,
+             tamper_signature=False, tamper_content=False, other_cert: bytes | None = None,
+             extra_blocks=(), attrs: dict | None = None,
+             trailers: dict | None = None) -> bytes:
+    """The ZIP *zip_bytes* with an APK Signing Block (see :func:`signed_apk`).
+    *attrs* is {scheme: {attribute id: value bytes}} of additional signed attributes;
+    *trailers* {scheme: bytes} puts bytes after the attributes inside the signed data
+    (apksigner / AGP write 4 zero bytes there in a v2 signed data)."""
+    entries, cd, eocd = _split(zip_bytes)
     digest = _chunked((entries, cd, eocd), len(entries))
     pairs = b""
     for scheme in schemes:
         ident = {2: V2, 3: V3, 31: V31}[scheme]
         one = _lp(_signer_value(signer, 3 if scheme == 31 else scheme, digest,
-                                tamper_signature=tamper_signature, other_cert=other_cert))
+                                tamper_signature=tamper_signature, other_cert=other_cert,
+                                attrs=(attrs or {}).get(scheme),
+                                trailer=(trailers or {}).get(scheme, b"")))
         value = _lp(one * signers)
         pairs += struct.pack("<QI", len(value) + 4, ident) + value
     for ident, value in extra_blocks:

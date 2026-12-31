@@ -271,6 +271,9 @@ def bookmark_lines(marks) -> list[str]:
     if marks.shells:
         lines.append(tr_n(len(marks.shells), "Shell bookmark: {paths}",
                           "Shell bookmarks: {paths}", paths=_paths(marks.shells)))
+    if marks.documents:
+        lines.append(tr_n(len(marks.documents), "Document bookmark: {paths}",
+                          "Document bookmarks: {paths}", paths=_paths(marks.documents)))
     return lines
 
 

@@ -67,11 +67,11 @@ Usenet, Cisco IOS, printer-FS, BSD r-services — all in the same
 split-pane UI, all callable from the same `axross.*` Python API,
 all reachable through MCP for an LLM agent.
 
-The interface itself is in English or German: **Edit → Settings… →
-General → Language**, applied at the next start. Without a choice it
-follows the locale (`LC_ALL`, `LC_MESSAGES`, `LANG`), or the time zone
-(Europe/Berlin, Europe/Vienna) when the locale names no language;
-anything else starts in English.
+The interface itself is in English, German, Spanish or Polish:
+**Edit → Settings… → General → Language**, applied at the next start;
+`--lang xx` and `AXROSS_LANG` pick one for a single run. Without a choice
+it follows the locale (`LC_ALL`, `LC_MESSAGES`, `LANG`) when that is one
+of the four; anything else starts in German.
 
 ---
 
@@ -115,7 +115,7 @@ More screenshots, each with an explanation: **[the slideshow](../slideshow.md)**
    `quad-files`, `commander`, `dev-shells`, `triage`, `shells-quad`.
    `Ctrl+Alt+L` rotates forward, `Ctrl+Alt+Shift+L` back.
 
-4. **Embedded Python REPL with 122 public scripting names.** A Console dock
+4. **Embedded Python REPL with 124 public scripting names.** A Console dock
    at the bottom of the GUI, a curated `axross.*` API with file verbs,
    ping/whois/snmp/tls/http helpers, diagnostics, recovery, safety
    previews and result-type classes, persistent history,
@@ -429,7 +429,8 @@ More screenshots, each with an explanation: **[the slideshow](../slideshow.md)**
     live, and kept across theme switches and restarts.
 
 42. **Self-update.** `axross-full` and `axross-slim` ask the GitHub
-    releases once per start, in the background (**Settings → Updates**;
+    releases once per start, in the background, after asking you (**Settings → Updates**,
+    **Help → Background Connections…**;
     off with `AXROSS_NO_UPDATE_CHECK=1` and in `paranoid` mode), and show
     **Update to X.Y.Z…** in the status bar and the Help menu; **Help →
     Check for Updates…** asks at once. **Download and Install** checks the
@@ -583,6 +584,7 @@ Full table of extras + system tools per protocol:
 | [docs/TRAIL.md](TRAIL.md) · [TRAIL_de.md](TRAIL_de.md) · [TRAIL_es.md](TRAIL_es.md) | Time-lapse / change-tracking — periodic metadata snapshots of any directory tree. |
 | [docs/CRED_ATTACK.md](CRED_ATTACK.md) · [CRED_ATTACK_de.md](CRED_ATTACK_de.md) · [CRED_ATTACK_es.md](CRED_ATTACK_es.md) | Authorised credential testing — brute-force, password spray, user enumeration with OPSEC defaults. |
 | [docs/RED_TEAM_NOTES.md](RED_TEAM_NOTES.md) | Adversarial review of every backend — fixed findings, known-acceptable risks, open follow-ups. |
+| [docs/VM_ACCESS.md](VM_ACCESS.md) | Virtual machines (VirtualBox, VMware, QEMU/KVM, Hyper-V): find the running ones, open their files or a shell; how axross gets in and undoes it. |
 | [docs/DEVELOPMENT.md](DEVELOPMENT.md) | Test suite, Docker lab, protocol coverage matrix. |
 | [docs/PACKAGING.md](PACKAGING.md) | PyPI/sdist/wheel release, PyInstaller bundle, AppImage, headless MCP Docker image. |
 | [docs/SUPPLY_CHAIN_GATE.md](SUPPLY_CHAIN_GATE.md) | The mandatory supply-chain gate of every dist: reviewed baseline of every dependency, OSV and malicious packages, minimum age, provenance, typosquatting, YARA, native profiles and capa. |

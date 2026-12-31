@@ -246,9 +246,26 @@ class MailDockPanel(QWidget):
     def _tick(self) -> None:
         self._next = time.time() + self.dock.interval_minutes * 60
         if not self.paused:
+            if not self._running:
+                self._note_timer_run()
             self.run_now()
         else:
             self._status()
+
+    def _note_timer_run(self) -> None:
+        """A run the dock's timer starts: not asked (set up by the user),
+        logged with the mailbox's server."""
+        from core import background_app
+        from core.profiles import ProfileManager
+
+        host, port = "", 0
+        try:
+            profile = ProfileManager().peek(self.dock.mailbox_profile)
+            if profile is not None:
+                host, port = profile.host, profile.port or 0
+        except Exception:  # noqa: BLE001 - a log line never stops the run
+            log.debug("mail dock: the mailbox's server is not known", exc_info=True)
+        background_app.gate().note("mail_timer", host, port, "started")
 
     def run_now(self) -> None:
         if self._running:

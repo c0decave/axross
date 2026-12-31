@@ -56,6 +56,7 @@ PUBLIC_NAMES: dict[str, str] = {
     "metadata_read": "read_metadata",
     "metadata_export": "export_metadata",
     "metadata_remove": "strip_metadata",
+    "watermark_scan": "scan_watermarks",
     "duplicates_scan": "scan_duplicates",
     "duplicates_scans": "list_duplicate_scans",
     "duplicates_groups": "list_duplicate_groups",

@@ -181,14 +181,56 @@ class AudioOutput(QObject):
     def setVolume(self, v):  # noqa: N802 - Qt API
         self.volume = v
 
+    def setMuted(self, m):  # noqa: N802 - Qt API
+        self.muted = m
+
 
 class MediaPlayer(QObject):
     mediaStatusChanged = pyqtSignal(object)  # noqa: N815 - Qt's name
     errorOccurred = pyqtSignal(object, str)  # noqa: N815 - Qt's name
+    # the enums of the real class (the bar of the media viewer reads them
+    # from whatever QMediaPlayer is) and the signals it follows
+    PlaybackState = QtMultimedia.QMediaPlayer.PlaybackState
+    MediaStatus = QtMultimedia.QMediaPlayer.MediaStatus
+    Loops = QtMultimedia.QMediaPlayer.Loops
+    Error = QtMultimedia.QMediaPlayer.Error
+    positionChanged = pyqtSignal("qint64")  # noqa: N815 - Qt's name
+    durationChanged = pyqtSignal("qint64")  # noqa: N815 - Qt's name
+    playbackStateChanged = pyqtSignal(object)  # noqa: N815 - Qt's name
+    seekableChanged = pyqtSignal(bool)  # noqa: N815 - Qt's name
+    playbackRateChanged = pyqtSignal(float)  # noqa: N815 - Qt's name
+    metaDataChanged = pyqtSignal()  # noqa: N815 - Qt's name
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.output = None
+
+    def position(self):
+        return 0
+
+    def duration(self):
+        return 0
+
+    def playbackState(self):  # noqa: N802 - Qt API
+        return MediaPlayer.PlaybackState.StoppedState
+
+    def mediaStatus(self):  # noqa: N802 - Qt API
+        return MediaPlayer.MediaStatus.NoMedia
+
+    def isSeekable(self):  # noqa: N802 - Qt API
+        return False
+
+    def playbackRate(self):  # noqa: N802 - Qt API
+        return 1.0
+
+    def loops(self):
+        return MediaPlayer.Loops.Once
+
+    def error(self):
+        return MediaPlayer.Error.NoError
+
+    def errorString(self):  # noqa: N802 - Qt API
+        return ""
 
     def setAudioOutput(self, output):  # noqa: N802 - Qt API
         self.output = output

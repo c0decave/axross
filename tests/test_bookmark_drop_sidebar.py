@@ -289,10 +289,14 @@ class SidebarBookmarkDropTest(_Sidebar):
             [(None, 1), (None, 2), (self.work, 1)],
         )
 
-    def test_sad_only_files_on_empty_space_are_refused(self) -> None:
+    def test_happy_only_files_on_empty_space_ask_for_document_bookmarks(self) -> None:
+        documents: list = []
+        self.side.document_drop_requested.connect(lambda *a: documents.append(a))
         mime = self.transfer_mime(["/srv/f.txt"], dirs=[])
-        self.assertEqual(self.deliver(self.tree, mime, self.at(None)), (False, False))
+        self.assertEqual(self.deliver(self.tree, mime, self.at(None)), (True, True))
+        self.assertEqual(documents, [(["/srv/f.txt"], "4242", None, None)])
         self.assertEqual(self.bookmark_drops, [])
+        self.assertEqual(self.transfer_drops, [])
 
     def test_edge_the_empty_state_hint_accepts_folder_drops(self) -> None:
         for _d, g in list(self.m.groups()):
@@ -306,8 +310,11 @@ class SidebarBookmarkDropTest(_Sidebar):
         mime = self.transfer_mime(["/srv/a"], dirs=["/srv/a"])
         self.assertEqual(self.deliver(self.side._hint, mime, QPoint(5, 5)), (True, True))
         self.assertEqual(self.bookmark_drops, [(["/srv/a"], "4242", None, None)])
+        documents: list = []
+        self.side.document_drop_requested.connect(lambda *a: documents.append(a))
         files = self.transfer_mime(["/srv/f.txt"])
-        self.assertEqual(self.deliver(self.side._hint, files, QPoint(5, 5)), (False, False))
+        self.assertEqual(self.deliver(self.side._hint, files, QPoint(5, 5)), (True, True))
+        self.assertEqual(documents, [(["/srv/f.txt"], "4242", None, None)])
 
 
 class SidebarTransferDropTest(_Sidebar):
@@ -374,8 +381,11 @@ class SidebarDropMarkerTest(_Sidebar):
         self.assertFalse(self.tree.viewport().grab().isNull())
 
     def test_sad_a_refused_position_clears_the_marker(self) -> None:
+        self.m.add(Bookmark("shell", "", kind="terminal"))  # takes no file
+        self.side.rebuild()
+        self.app.processEvents()
         self.move_only(self.transfer_mime(["/srv/a"], dirs=["/srv/a"]), self.at("home"))
-        self.assertFalse(self.move_only(self.transfer_mime(["/srv/f.txt"]), self.at(None)))
+        self.assertFalse(self.move_only(self.transfer_mime(["/srv/f.txt"]), self.at("shell")))
         self.assertIsNone(self.tree._drop_marker)
 
     def test_edge_leaving_the_tree_clears_the_marker(self) -> None:

@@ -107,6 +107,10 @@ class ImageViewerDialog(QDialog):
         #: The file whose picture (or reason) is on screen: Del and a drag
         #: take it, not the next one still being decoded.
         self._shown_path = ""
+        #: Files a Delete is under way for, and what could not be shown of
+        #: one of them meanwhile: said only if the file stays.
+        self._deleting: set[str] = set()
+        self._held_failure: tuple[str, str, str] | None = None
         #: A file of another backend (a server, a phone, the RAM workspace)
         #: is decoded from a private copy (core.remote_open), fetched with
         #: progress and Cancel (ui.remote_fetch) - the same viewer as for a
@@ -390,6 +394,7 @@ class ImageViewerDialog(QDialog):
             self._reload_pending = True
             return
         path = self._siblings[self._idx]
+        self._held_failure = None
         self.metadata_panel.set_target(self._backend, path)
         if self._needs_copy() and path not in self._copies:
             self._fetch(path)
@@ -478,6 +483,14 @@ class ImageViewerDialog(QDialog):
         box, and the viewer does not open. A later one (Prev / Next): said
         in its place, and the viewer stays - one corrupt picture closed
         it, so Prev / Next could not step past it."""
+        if self._closed:
+            return  # nobody looks: no box over the window behind it
+        path = self._siblings[self._idx]
+        if path in self._deleting:
+            # The decode found the file already moved away by the Delete
+            # still under way: a box here lay over the deletion.
+            self._held_failure = (path, title, text)
+            return
         if not self._shown_any:
             QMessageBox.warning(self, title, text)
             self.reject()
@@ -589,9 +602,25 @@ class ImageViewerDialog(QDialog):
         # The delete runs in the background: the viewer may be gone once it
         # is through.
         path = self.current_path()
-        VFA.delete_file(self, self._backend, path, self._pane, permanent=permanent,
-                        then=lambda gone: gone and not sip.isdeleted(self)
-                        and self._moved_away(path))
+        done = []
+
+        def ended(gone: bool) -> None:
+            done.append(gone)
+            if not sip.isdeleted(self):
+                self._delete_ended(path, gone)
+
+        asked = VFA.delete_file(self, self._backend, path, self._pane, permanent=permanent,
+                                then=ended)
+        if asked is None and not done:
+            self._deleting.add(path)
+
+    def _delete_ended(self, path: str, gone: bool) -> None:
+        self._deleting.discard(path)
+        held, self._held_failure = self._held_failure, None
+        if gone:
+            self._moved_away(path)
+        elif held is not None and held[0] == path:
+            self._failed(held[1], held[2])
 
     def _after_drag(self, path: str, action) -> None:
         # A drop accepted as a move has not moved anything yet: the file

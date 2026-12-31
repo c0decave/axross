@@ -29,6 +29,9 @@ defecto; la imagen `ghcr.io/c0decave/axross-headless-mcp` es el mismo en un
 contenedor ([MCP.md §1.3](MCP.md#13-without-the-gui-axross-headless-mcp-and-the-docker-image)).
 Ambos se publican con cada versión, y el servidor figura en el registro
 oficial de MCP como `io.github.c0decave/axross-headless-mcp`.
+Los mensajes siguen el idioma de la configuración regional (de, en, es, pl); si
+no indica ninguno, salen en alemán (por ejemplo, bajo cron sin `LANG`). Para
+verlos en inglés usa `--lang en` o `AXROSS_LANG=en`.
 
 Idiomas: [English](MCP.md) · [Deutsch](MCP_de.md) · **Español**
 
@@ -167,6 +170,60 @@ El transporte HTTP sirve las herramientas de solo lectura, (con
 `--mcp-write`) las de escritura y los grupos de `--mcp-tools`; nunca
 sirve las herramientas de script.
 
+### 1.3 Sin la interfaz gráfica: `axross-headless-mcp` y la imagen Docker
+
+`axross-headless-mcp` es el mismo servidor como paquete propio, sin PyQt6: para
+un servidor, un contenedor, CI. Su comando acepta exactamente las opciones MCP
+de esta sección; `--mcp-server` puede omitirse (stdio es su valor por defecto):
+
+```bash
+pipx install axross-headless-mcp              # o pip; 'axross-headless-mcp[all]' añade cada protocolo
+axross-headless-mcp --mcp-root ~/data --mcp-tools all                 # stdio
+axross-headless-mcp --mcp-http 127.0.0.1:7331 --mcp-root ~/data       # HTTP, bearer token
+axross-headless-mcp --mcp-list-tools --mcp-tools all                  # el manifiesto
+```
+
+Un cliente lo inicia como `axross --mcp-server` (Claude Code: `claude mcp
+add axross -- axross-headless-mcp --mcp-root ~/data --mcp-tools all`; Claude
+Desktop y otros: `"command": "axross-headless-mcp", "args": [...]`). Lee los
+ajustes, los perfiles guardados y los índices de axross en `~/.config/axross`
+como lo hace axross. `scripts/export_standalone.py mcp OUT` escribe el paquete
+desde este árbol: los módulos que importa la ruta MCP (y los backends que el
+registro nombra en cadenas), nada de `ui/`; un módulo que importa PyQt6 al
+importarse detiene la exportación.
+
+La imagen (`Dockerfile.mcp`, publicada como
+`ghcr.io/c0decave/axross-headless-mcp:<versión>` y `:latest`) se ejecuta como
+el usuario sin privilegios `axross`; monta en `/data` la carpeta en la que
+trabajar:
+
+```bash
+docker run -i --rm -v "$PWD:/data" ghcr.io/c0decave/axross-headless-mcp:latest \
+    --mcp-server --mcp-root /data --mcp-tools all
+# HTTP desde un contenedor: mTLS (HTTP sin cifrar solo es loopback, véase 1.2)
+docker run --rm -p 7331:7331 -v "$PWD:/data" -v "$PWD/certs:/certs:ro" \
+    ghcr.io/c0decave/axross-headless-mcp:latest --mcp-server --mcp-root /data \
+    --mcp-http 0.0.0.0:7331 --mcp-cert /certs/server.pem \
+    --mcp-key /certs/server-key.pem --mcp-ca /certs/ca.pem
+```
+
+### 1.4 Revisiones del protocolo
+
+| Revisión | Lo que recibe una sesión de ella |
+|---|---|
+| 2024-11-05 | Herramientas como `{name, description, inputSchema}`, resultados como texto; los argumentos rechazados son el error JSON-RPC -32602. Lo que axross enviaba siempre. |
+| 2025-06-18 | Además: el `title` de cada herramienta y sus **anotaciones** (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, §2), un `outputSchema` para `get_path_info`, `read_file`, `compute_file_checksum` y `walk_tree`, y `structuredContent` (el objeto resultado; el bloque de texto conserva el mismo JSON) para cada herramienta cuyo resultado es un objeto. `serverInfo.title`. La cabecera `MCP-Protocol-Version` en HTTP (§1.2). |
+| 2025-11-25 | Además: los argumentos que una herramienta rechaza (esquema o valor) vuelven como error de herramienta (`isError: true`) que el modelo puede leer y corregir, no como -32602; una herramienta desconocida sigue siendo -32601. `serverInfo.description` y `websiteUrl`. |
+
+Un cliente que pida cualquier otra cosa - 2025-03-26 (la única revisión con
+lotes JSON-RPC, que 2025-06-18 volvió a quitar), una futura - recibe como
+respuesta 2025-11-25 y decide él mismo si se queda. La sonda `server/discover`
+de los clientes más nuevos (2026-07-28) es aquí un método desconocido (-32601);
+el SDK oficial recurre entonces a `initialize`.
+`tests/test_mcp_protocol_revisions.py` contiene la tabla;
+`tests/test_mcp_sdk_interop.py` maneja el servidor con el SDK oficial de MCP
+para Python por stdio y HTTP.
+
 ---
 
 ## 2. Superficie de herramientas
@@ -175,6 +232,20 @@ Las herramientas de ficheros de abajo son siempre la base. Todo lo
 demás (metadatos, duplicados, archivos comprimidos, cifrado,
 construcción del índice, tipos de fichero, transferencias, perfiles
 remotos, extensiones) es un grupo de capacidades, ver §9.
+
+Cada herramienta lleva un `title` y **anotaciones** (se envían desde
+2025-06-18, §1.4; en el manifiesto siempre): `readOnlyHint` - no cambia nada
+(`scan_duplicates` y `build_index` escriben los índices de axross, así que no
+son de solo lectura aunque `--mcp-write` no las controle); `destructiveHint` -
+puede sobrescribir, eliminar o cambiar lo que existe (`false`: solo añade, con
+un nombre libre); `idempotentHint` - repetir la misma llamada no cambia nada
+más (`false` donde una segunda llamada escribe `x (2)` o que no es seguro);
+`openWorldHint` - llega más allá de los backends configurados
+(`open_remote_profile`, `run_backend_command`, `run_script`,
+`run_llm_agent`). Son pistas para los diálogos de confirmación de un cliente,
+no garantías: las puertas son los flags. La tabla es `_TOOL_HINTS` en
+`core/mcp_server.py`; una herramienta sin entrada hace fallar
+`tests/test_mcp_protocol_revisions.py`.
 
 ### Herramientas de solo lectura (siempre disponibles)
 
@@ -318,16 +389,41 @@ menos verbosos los flujos de todos los clientes.
 | `ping`          | Liveness check de MCP; resultado vacío.                                 |
 | `tools/list`    | El catálogo de herramientas con sus input schemas.                      |
 | `tools/call`    | Ejecuta una herramienta de forma síncrona.                              |
-| `axross/tasks/start`   | **Extensión de Axross, no forma parte de MCP.** Lanza una herramienta en segundo plano; devuelve `task_id`. Mismo chequeo de schema, mismo rate limit y mismo timeout por herramienta que `tools/call`; como máximo 8 tareas en ejecución por scope (`MAX_RUNNING_TASKS_PER_SCOPE`). |
-| `axross/tasks/status`  | Estado, último progreso y, al terminar, resultado o error.              |
-| `axross/tasks/cancel`  | Cancela una tarea en ejecución.                                         |
+| `axross/tasks/start`   | **Extensión de Axross, no forma parte de MCP.** Lanza una herramienta en segundo plano; devuelve `task_id`. Mismo chequeo de schema, mismo rate limit y mismo timeout por herramienta que `tools/call`; como máximo 8 tareas en ejecución por scope (`MAX_RUNNING_TASKS_PER_SCOPE`) y 16 en el servidor (`MAX_RUNNING_TASKS_TOTAL`). |
+| `axross/tasks/status`  | Estado, último progreso y, al terminar, resultado o error; `abandoned: true` cuando la tarea terminó sin su herramienta (abajo). |
+| `axross/tasks/cancel`  | Cancela una tarea en ejecución; responde `{ok, task_id, status}`.       |
 | `axross/tasks/list`    | Resumen breve de las tareas del scope.                                  |
 
-Las tareas tienen scope por sesión en HTTP y global del servidor en
-stdio. Las tareas terminadas se conservan una hora
-(`TASK_RETENTION_SECONDS`); cuando un scope supera las 100 tareas
-(`MAX_TASKS_PER_SCOPE`) se expulsan antes las terminadas más antiguas.
-Los resultados de más de 16 MiB se convierten en error.
+Los métodos son `axross/tasks/*`: MCP 2025-11-25 define un `tasks/*` propio
+(peticiones aumentadas con tareas, `taskId`, otros estados) que este servidor
+no ofrece. Las sesiones de 2024-11-05 y 2025-06-18 aún pueden llamar a los
+`tasks/start`, `tasks/status`, `tasks/cancel`, `tasks/list` sin prefijo; una
+sesión 2025-11-25 recibe -32601 para ellos. Un id de tarea desconocido es
+-32602.
+
+Las tareas tienen scope por sesión en HTTP y global del servidor en stdio. Una
+cancelación - y el timeout de una herramienta - pide a la herramienta que se
+detenga; las herramientas se detienen en un chunk o una entrada
+(compute_file_checksum hashea los ficheros locales chunk a chunk,
+copy_path_to_backend comprueba entre chunks). Una herramienta que no se detiene
+en `TASK_STOP_GRACE_SECONDS` (10 s; una llamada a un backend que no se puede
+interrumpir) se abandona: la tarea termina (`cancelled`, o `error` tras un
+timeout, con `abandoned: true`), su hueco queda libre, la llamada se agota en
+segundo plano y su resultado se descarta. Una sesión HTTP que termina (DELETE,
+expulsión por inactividad) cancela y olvida sus tareas; un servidor stdio cuyo
+cliente cierra stdin (o que recibe SIGTERM) cancela sus tareas y les da 5 s
+para limpiar antes de salir. Las tareas terminadas se conservan una hora
+(`TASK_RETENTION_SECONDS`), como mucho 100 por scope (`MAX_TASKS_PER_SCOPE`) y
+64 MiB de resultados en todo el servidor (`MAX_TASK_RESULTS_TOTAL_BYTES`), las
+terminadas más antiguas primero, en cada scope en cada llamada. Un resultado
+de más de 16 MiB se convierte en error.
+
+**Notificaciones y el ciclo de vida.** Un mensaje sin `id` es una
+notificación: nunca se responde y nunca ejecuta una herramienta (un
+`tools/call` sin id no hace nada). Un `id` `null`, un `jsonrpc` distinto de
+`"2.0"` y cualquier petición salvo `initialize` y `ping` antes de
+`initialize` son -32600. Un objeto de respuesta de un cliente se ignora (HTTP:
+202).
 
 ---
 
@@ -355,22 +451,35 @@ en HTTP se encolan por sesión y se entregan por el flujo SSE
 
 ### 3.2 Cancelación
 
-Los clientes envían `notifications/cancelled` con `requestId`. Un
-registro de cancelación (por sesión en HTTP, por servidor en stdio)
-activa un `threading.Event` que todo handler largo consulta mediante
-`ctx.check_cancel()`. El handler lanza `CancelledError`, el
-dispatcher responde -32603 con `data.type = "CancelledError"`, y el
-cliente descarta la respuesta.
+Los clientes envían `notifications/cancelled` con un `requestId`. Un
+registro de cancelación (por sesión en HTTP, por servidor en stdio) activa un
+`threading.Event` que todo handler largo consulta mediante
+`ctx.check_cancel()`. El handler lanza `CancelledError` y la petición
+cancelada **no recibe respuesta** (como dice MCP); el mismo evento es la
+cancelación de core.transfer_hooks para la llamada, así que también se
+detienen con él el listado largo de un backend, un comando de copia en el
+servidor o una subida en spool.
 
-**Limitación conocida — stdio:** el bucle de stdio es de un solo
-thread. Mientras corre un `tools/call` síncrono, el bucle lo espera y
-no lee más entrada, así que un `notifications/cancelled` para esa
-llamada solo se lee cuando ya ha terminado. En stdio, por tanto, un
-`tools/call` síncrono solo lo detiene su timeout (§3.3). El trabajo
-que deba poder cancelarse en stdio va por `axross/tasks/start` +
-`axross/tasks/cancel`, que funciona en ambos transportes. En HTTP cada
-petición corre en su propio thread, así que `notifications/cancelled`
-sí alcanza una llamada en curso.
+En stdio cada `tools/call` y `resources/read` se ejecuta en un thread de
+trabajo (como mucho 16 a la vez): el bucle sigue leyendo, responde `ping`
+mientras corre un create_archive de 70 s y entrega `notifications/cancelled`
+a la llamada. Cuando stdin se cierra, las llamadas en curso tienen 5 s para
+terminar y responder (un cliente que canaliza sus peticiones aún las lee) y
+luego lo que sigue ejecutándose se cancela y el servidor termina. En HTTP
+cada petición también se ejecuta en su propio thread. Stdio es una tubería
+con contrapresión: un cliente que envía más de 16 llamadas sin leer stdout
+espera cuando las respuestas llenan la tubería (los workers esperan para
+escribir, las llamadas nuevas esperan a un worker): lee las respuestas según
+lleguen.
+
+Una llamada que no se detiene - una llamada a un backend que no se puede
+interrumpir - se deja terminar en segundo plano cuando pasa su timeout (una
+tarea: tras `TASK_STOP_GRACE_SECONDS`). Esos threads se cuentan: mientras 8
+(`MAX_ABANDONED_WORKERS`) siguen ejecutándose, los nuevos `tools/call` y
+`axross/tasks/start` se rechazan (-32001) en vez de acumular threads. Un
+perfil abierto por MCP tiene un timeout de lectura de 60 s en su canal SFTP
+(un servidor que deja de responder termina la llamada) y un listado de carpeta
+SFTP se detiene en 300.000 entradas y con una cancelación.
 
 ### 3.3 Timeouts
 
@@ -383,7 +492,7 @@ Toda herramienta tiene un límite de tiempo real:
 | `render_preview`  | 30 s    | `render_preview`                                                                 |
 | `write`    | 30 s    | `write_file`, `create_directory`, `delete_path`, `move_path`, `copy_file`, `create_link`, `set_permissions`, `restore_from_trash` |
 | `stream`   | 300 s   | `compute_file_checksum`, `compute_tree_checksums`, `copy_tree`, `restore_file_version`      |
-| `long`     | 1800 s  | trabajos sobre árboles enteros de los grupos (§9): `scan_duplicates`, `trash_duplicates`, `build_index`, `create_archive`, `extract_archive`, `copy_path_to_backend`, `move_file_to_backend`, `strip_metadata` |
+| `long`     | 1800 s  | trabajos sobre árboles enteros de los grupos (§9): `scan_duplicates`, `trash_duplicates`, `build_index`, `create_archive`, `extract_archive`, `copy_path_to_backend`, `move_file_to_backend`, `strip_metadata`, `scan_watermarks` |
 | `script`   | 610 s   | `run_script`. Detiene a su hijo ya en su propio `timeout` (por defecto 60 s, como máximo 600 s); la clase suma el grace del kill y el drenaje de la salida, así que el deadline solo respalda |
 
 La clase de cada herramienta de grupo está en el manifiesto (§9.7).
@@ -511,23 +620,112 @@ serve(ServerConfig(
 
  - Las sesiones ociosas se expulsan tras 10 minutos (ajustable), contados
    desde el final de su última petición. Una sesión en trabajo nunca se
-   expulsa: un `tools/call` en curso, una tarea en curso o un flujo SSE
-   abierto cuentan como actividad. En el tope de sesiones (256) un
-   `initialize` expulsa la sesión ociosa más antigua - ociosa 30 s o más y
-   sin trabajo - en vez de responder 503; con mTLS un cliente tiene como
-   mucho 32 sesiones, en loopback solo cuenta el tope del servidor. Cada
-   sesión tiene su propio cubo de tasa y su cliente uno compartido cuatro
-   veces mayor, y una reserva de la mitad de su tasa cuando el compartido
-   está vacío; como mucho 16 llamadas por sesión a la vez; 256 conexiones
-   (lleno, una nueva sustituye a la más antigua que aún envía su petición;
-   fuera de loopback 32 por dirección); una petición debe leerse en 15 s.
-   En el tope de sesiones también se van las que solo mantienen su flujo
-   SSE (30 s sin petición), las últimas y del cliente con más sesiones.
+   expulsa, ni por el barrido de ociosas ni para hacer sitio: un `tools/call`
+   aún en curso, una tarea en curso y un flujo SSE abierto (un cliente que
+   espera el resultado de una tarea larga) cuentan como actividad para el
+   barrido de ociosas. En el tope de sesiones (256) un `initialize` expulsa
+   una sesión ociosa 30 s o más (sin peticiones en ese tiempo) y sin llamada
+   ni tarea en curso, en vez de responder 503: primero una sin flujo SSE,
+   luego una que solo mantiene su flujo - del cliente con más sesiones, la
+   ociosa desde hace más (un cliente local tenía las 256 sesiones con un flujo
+   cada una). Sin ninguna ociosa tanto tiempo, el cliente que tiene más de la
+   mitad de las sesiones - en loopback todos los clientes locales juntos - cede
+   su sesión usada hace más tiempo que no ejecuta nada (un cliente mantenía 256
+   sesiones ocupadas con pings); el cliente de esa sesión recibe 404 y empieza
+   una nueva, como lo prevé MCP. Solo cuando cada sesión ejecuta una llamada o
+   una tarea la respuesta es 503. Con mTLS un cliente (su dirección y
+   certificado) tiene como mucho 32 sesiones y, en ese tope, su propia sesión
+   ociosa desde hace más hace sitio del mismo modo; en loopback (HTTP sin
+   cifrar) cada cliente local es una dirección y un token, así que solo cuenta
+   el tope del servidor.
+ - Tasa: cada sesión tiene su propio cubo de `tools/call` y su cliente un cubo
+   compartido cuatro veces mayor (`FAIR_SHARE_SESSIONS`). Cuando el cubo
+   compartido está vacío, una sesión aún tiene una reserva propia: la mitad de
+   su tasa (`FAIR_RESERVE_SHARE`, 0,5 llamadas/s, ráfaga 2), solo para una
+   sesión tranquila (sus intentos, también los rechazados, dentro de su propia
+   tasa), tomada del fondo de reservas de su cliente, el doble de la tasa
+   compartida. Así, sesiones que inundan - cualesquiera - dejan a una sesión
+   tranquila ese mínimo, y más sesiones no añaden tasa más allá del cubo
+   compartido y el fondo. El fondo lo comparten las sesiones tranquilas:
+   muchísimas, cada una llamando justo por debajo de su propia tasa (200 a la
+   vez), lo dividen y una sesión tranquila recibe entonces su parte del fondo,
+   no 0,5 llamadas/s. El tope por IP en el borde (§7.7) se comparte del mismo
+   modo, con un cubo y una reserva solo para una sesión que el servidor conoce
+   (cualquier otro `Mcp-Session-Id` comparte uno; el borde guarda como mucho
+   4096 cubos).
+ - Una sesión ejecuta como mucho 16 `tools/call` a la vez (-32001,
+   `CallLimitError`, más allá). En HTTP sin cifrar, un cliente que cierra su
+   conexión mientras su llamada se ejecuta hace que se cancele la llamada: el
+   servidor vigila el socket y, al final de la entrada del cliente, escribe un
+   `100 Continue` provisional (un cliente HTTP/1.1 lo omite): un reset como
+   respuesta es un cliente cerrado, cualquier otra cosa un half-close (`nc -N`,
+   `shutdown(SHUT_WR)`) cuya llamada sigue y se responde; se vuelve a
+   preguntar cada 5 s, de modo que también se nota un cierre completo
+   posterior. Una petición HTTP/1.0 no recibe respuesta provisional. Con TLS
+   la llamada se ejecuta hasta su final o su timeout.
+ - Cada conexión se lee en un thread propio (un handshake TLS o una petición
+   que se bloquea retiene solo esa conexión). Se atienden como mucho 1024 a la
+   vez - menos cuando el límite de descriptores del proceso es bajo: la mitad
+   de lo que queda tras 256 descriptores de margen (384 con un límite blando
+   de 1024), y menos donde pueden iniciarse menos threads (RLIMIT_NPROC, el
+   pids.max del cgroup, un límite de espacio de direcciones); un thread que
+   aun así no se inicia baja el tope a 16 por debajo de lo abierto (nunca por
+   debajo de 8) y tras 32 inicios de thread seguidos vuelve a subir en 16.
+   Durante una avalancha de reconexiones en un límite de threads una petición
+   aún puede esperar varios segundos (3,7-5,6 s medidos con 1000-1400
+   conexiones/s) o ser reseteada. Pasado el tope, una conexión nueva ocupa el
+   lugar de una que nunca ha mostrado su token ni su certificado: primero la
+   de una dirección (un /64 IPv6) que claramente tiene más conexiones así de
+   al menos 1 s (tres o más, y el doble de la mediana de las demás
+   direcciones; las llamadas paralelas de un cliente, una conexión cada una,
+   no cuentan); luego, de las más antiguas de al menos 0,2 s, la silenciosa
+   desde hace más (una ráfaga y luego un parón, no un handshake que sigue
+   recibiendo su siguiente registro), luego la que envió menos bytes. Ninguna
+   tan antigua (la tabla se renueva más deprisa): no simplemente la más antigua
+   - un handshake lento - sino la más antigua de la dirección que tiene más
+   (de igual número, la que tiene la conexión más nueva). Una conexión que ha
+   mostrado su token o certificado nunca se expulsa (`GET /health`, que no
+   necesita token, no cuenta; el servidor habla HTTP/1.0, una petición por
+   conexión). Límite conocido: desde la dirección (o /64) del propio cliente,
+   las conexiones que gotean un byte cada pocos milisegundos parecen más vivas
+   que un handshake lento y pueden expulsarlo: el atacante necesita esa
+   dirección. La cabecera de una petición debe llegar en 15 s; su cuerpo, una
+   vez autenticado, puede tardar hasta 300 s pero no ir más despacio de 1 KiB/s
+   tras sus primeros 10 s (408 entonces; `AXROSS_MCP_MIN_BODY_RATE` fija la
+   tasa en bytes/s, 0 la desactiva). Un cliente - en loopback cada uno local -
+   tiene como mucho 16 cuerpos llegando a la vez: más allá, una petición nueva
+   ocupa el lugar del más lento que lleva un segundo llegando a menos de cuatro
+   veces la tasa mínima y recibe 503 cuando todos los cuerpos son más rápidos
+   (antes se lee hasta 1 MiB de su cuerpo, para que el cliente vea el 503 y no
+   una tubería rota). Fuera de loopback una dirección (un /64 IPv6) tiene como
+   mucho 32 conexiones. En loopback cada proceso local es una dirección: un
+   proceso local que abre conexiones más deprisa de lo que llega una petición
+   aún puede retrasarla; loopback confía en los procesos locales hasta ahí. La
+   renegociación TLS está desactivada.
+ - Detener el servidor (Ctrl+C, SIGTERM) termina cada sesión como lo haría
+   DELETE - las llamadas y tareas en curso se cancelan - y da 5 s a los
+   workers de tareas, como en stdio.
+ - Una sesión que termina cancela sus llamadas a herramientas y tareas en
+   curso.
+ - Un flujo SSE nuevo sin `Last-Event-ID` envía solo lo que ningún flujo
+   entregó aún; con él, la repetición desde ese id.
+ - `POST` necesita `Content-Type: application/json` (415 si no: un formulario
+   web no puede enviarlo sin un preflight). Con mTLS un `Origin` distinto del
+   origen `https://` propio del servidor se rechaza (403) y cada ruta salvo
+   `GET /health` necesita un certificado de cliente verificado (la capa TLS
+   pide uno pero deja pasar una sonda de salud sin él).
+ - El fichero del token bearer se escribe una vez enlazado el socket (un
+   segundo servidor en un puerto ocupado ya no sobrescribe el del que está en
+   marcha), se llama `mcp-http-<host>-<port>.token` y se elimina cuando el
+   servidor se detiene (también con SIGTERM).
  - Tope de cola por sesión: 10 000 notificaciones. Un cliente
    que nunca drene su SSE no hace crecer la memoria sin
    control — los frames excedentes se descartan con aviso en log.
  - Keepalive SSE: una línea de comentario cada 15 s para que
    proxies idle-killer no tiren el flujo.
+ - Un flujo SSE por sesión: un nuevo `GET /messages` termina el flujo anterior
+   (sus eventos sin enviar se repiten en el nuevo) y `DELETE` o la expulsión
+   por inactividad termina el flujo abierto.
 
 ---
 
@@ -720,19 +918,55 @@ Rechazado: `read_file`, `compute_file_checksum`, `render_preview`, `read_file_ve
 como ilegible; `copy_file`, `copy_tree`, `move_path` y `create_link` con `kind: "hard"` no lo aceptan
 (ni una carpeta que lo contenga) como origen; los grupos (§9) lo ven
 fuera del root. Un symlink a un secreto se resuelve y se rechaza. Los
-nombres se siguen listando (`list_directory`, `walk_tree`, `get_path_info`, `search_index`). En el
-sandbox del agente cuenta también el home del host. En cualquier sitio
-(también en una carpeta de proyecto): un fichero con una clave privada o
-una base de contraseñas (una firma de KeePass al principio; `-----BEGIN …
-PRIVATE KEY-----`, OpenSSH o PuTTY en su primer MiB, también tras los
-certificados de un bundle), y los ficheros secretos por su nombre (`.env`,
-`.env.*` salvo `.example`/`.sample`/`.template`/`.dist`, `*.env`,
+nombres se siguen listando (`list_directory`, `walk_tree`, `get_path_info`,
+`search_index`). En el sandbox del agente cuenta también el home del host.
+En cualquier sitio (también en una carpeta de proyecto): un fichero con una
+clave privada o una base de contraseñas (una firma de KeePass al principio;
+`-----BEGIN … PRIVATE KEY-----`, OpenSSH o PuTTY en su primer MiB, también
+tras los certificados de un bundle), y los ficheros secretos por su nombre
+(`.env`, `.env.*` salvo `.example`/`.sample`/`.template`/`.dist`, `*.env`,
 `.envrc`, `.netrc`, `.git-credentials`, `.pgpass`, `.npmrc`, `.pypirc`,
 `.htpasswd`, `*.tfstate`, `*.kdbx`, `id_rsa`, `id_ed25519`, `id_ecdsa` y
-sus copias como `id_rsa.bak`, `*.ppk`, `*.p12`, `*.pfx`, `kubeconfig`,
-`credentials.json`, `client_secret*.json`, `secrets.yaml`,
-`secrets.json`, `.aws/credentials`, `.docker/config.json`,
-`.kube/config`); bajo `/proc` el
+sus copias como `id_rsa.bak`, `*.ppk`, `*.p12`, `*.pfx`,
+`kubeconfig`, `credentials.json`, `client_secret*.json`, `secrets.yaml`,
+`secrets.json`, `.my.cnf`, `.mylogin.cnf`, `.vault-token`, `.s3cfg`,
+`.boto`, `.aws/credentials`, `.docker/config.json`,
+`.kube/config`), y estos nombres con un sufijo de copia (`.bak`, `~`,
+`.old`, `.orig`, `.save`, `.swp`: `.env~`, `.netrc.bak`); también
+`token.json`, `service-account*.json`, `credentials.tfrc.json`,
+`.dockercfg`, `*.jks`, `secring.gpg`. Pasado el primer MiB cada lectura local
+se escanea sobre la marcha (core.protected_places.SecretScanningReader): la
+línea BEGIN o END de una clave privada en cualquier parte de un fichero
+detiene `read_file`, `search_content`, `resources/read` y toda herramienta que
+copia o transforma bytes (`encrypt_file`, `create_archive`,
+`copy_path_to_backend` a un remoto, `copy_file`...): una clave rellenada más
+allá de 1 MiB tampoco se entrega dentro de un archivo comprimido ni de un
+.axenc. **En un remoto** (un perfil abierto con `open_remote_profile`)
+también rigen las reglas por nombre - los nombres de arriba, `.ssh/` salvo
+sus ficheros públicos, las partes privadas de `.gnupg/` - y lo que sirve
+`read_file` se escanea en busca de una clave.
+
+**Lo que encuentra el escaneo de contenido y lo que no.** Encuentra la línea
+BEGIN o END de una clave privada PEM, OpenSSH o ssh.com/Tectia (cinco o cuatro
+guiones, con espacios o sin ellos, en cualquier caso), la primera línea de una
+clave PuTTY y una identidad age (`AGE-SECRET-KEY-1…`) en cualquier parte de un
+fichero - dentro de un tar sin comprimir o de un miembro zip almacenado, a
+media línea, también en UTF-16 y UTF-32 - y una base de datos KeePass por la
+firma de su inicio. Una ventana de `read_file` desde mitad de un bloque de
+clave también se rechaza: el servidor retrocede por las líneas base64 del
+bloque hasta su línea BEGIN (hasta 16 MiB). **No** encuentra: una clave
+comprimida (`.tar.gz`, un miembro zip deflated, un `.gz`) o codificada (base64
+de un PEM, hex); una base de datos KeePass dentro de un archivo comprimido;
+credenciales y tokens de la nube en ficheros con nombres neutros (un par de
+claves de AWS, un token de kubeconfig, una clave de API en `settings.ini`:
+solo se conocen los nombres listados arriba); contraseñas en general. En un
+remoto solo se escanea lo que sirve `read_file`; las copias desde un remoto no.
+Las aperturas fijadas de §7.1 (sin cambio de carpeta entre la comprobación y la
+lectura) necesitan `/proc` de Linux; en macOS y BSD la ruta se vuelve a abrir
+por nombre. Trata el escaneo como una protección contra accidentes y mantén
+los secretos fuera del root.
+
+Bajo `/proc` el
 `environ`, `cmdline`, `mem`, `maps`, `fd` y similares de un proceso y todo
 `/proc/self` (una raíz `/` entregaría las claves de API de axross), y
 `/run/secrets`. `set_permissions` rechaza un fichero con otros hard links.
@@ -749,12 +983,12 @@ de proyecto desde los que otros programas ejecutan código - las carpetas
 `*.code-workspace`, `.pre-commit-config.yaml`, `lefthook.yml`,
 `.overcommit.yml` -, la carpeta que nombra `core.hooksPath` de un
 repositorio (su configuración, `~/.gitconfig`, `/etc/gitconfig`,
-`GIT_CONFIG_*`) y los ficheros que su configuración incluye. También rechaza los ficheros que un servidor MCP activado de los ajustes
-del agente ejecuta en esta máquina (su script; junto a un script de Python
-cualquier fichero de módulo, que Python importaría primero:
-`core.mcp_script_pin`) - y ese servidor no arranca con ficheros que han
-cambiado desde que el usuario los confirmó, hasta que el usuario lo diga
-(USAGE_es.md, servidores MCP).
+`GIT_CONFIG_*`) y los ficheros que su configuración incluye. También rechaza
+los ficheros que un servidor MCP activado de los ajustes del agente ejecuta en
+esta máquina (su script; junto a un script de Python cualquier fichero de
+módulo, que Python importaría primero: `core.mcp_script_pin`) - y ese servidor
+no arranca con ficheros que han cambiado desde que el usuario los confirmó,
+hasta que el usuario lo diga (USAGE_es.md, servidores MCP).
 
 Se comprueba cada nombre de una ruta - tal como se escribe, tras cada
 symlink del camino y resuelto - en ambos lados: una clave detrás de
@@ -783,19 +1017,43 @@ también lo levanta.
 |----------|-------------------------|-------------------------------------------------------|
 | -32700   | PARSE                   | Falló el decode del JSON.                             |
 | -32600   | INVALID_REQUEST         | Falta el método, el cuerpo no es un objeto.           |
-| -32601   | METHOD_NOT_FOUND        | Método / herramienta desconocidos o capability desactivada. |
-| -32602   | INVALID_PARAMS          | Fallo de jsonschema, ValueError en el handler, URI inválida. |
+| -32601   | METHOD_NOT_FOUND        | Método desconocido / capability desactivada.          |
+| -32602   | INVALID_PARAMS          | Herramienta o id de tarea desconocidos, fallo de jsonschema, ValueError en el handler, URI inválida (sesiones 2025-11-25: un argumento rechazado es en su lugar un resultado de error de herramienta). |
 | -32603   | INTERNAL                | Un resultado que no se puede enviar (no serializable, por encima del límite de tamaño), o una llamada cancelada por el cliente. |
 | **-32001** | **RATE_LIMITED**      | `tools/call` / `axross/tasks/start` limitados, o tope de tareas en ejecución alcanzado. |
 | **-32002** | **TIMEOUT**           | La herramienta superó su timeout de tiempo real.      |
 
-Una herramienta que se ejecutó y falló (el handler lanzó algo distinto de
-ValueError / TypeError: un OSError, el `PermissionError` de un escape de la
-raíz o de un fichero secreto, un perfil rechazado, …) no es un error
-JSON-RPC: como pide la especificación MCP, es un **resultado con
-`isError: true`** (texto `tool '<name>' failed: …`, redactado como todo
-mensaje de error; `_meta.type` nombra la excepción). Los argumentos
-incorrectos siguen siendo -32602 y una herramienta desconocida -32601.
+Una herramienta que se ejecutó y falló - su handler lanzó algo distinto de
+ValueError / TypeError: un OSError (un fichero que falta, un nombre que ya
+existe), el `PermissionError` de un escape de la raíz o de un fichero
+secreto, un perfil rechazado, … - no es un error JSON-RPC. Como pide la
+especificación MCP, es un **resultado normal marcado `isError`**, de modo que
+el modelo ve el motivo y puede reaccionar:
+
+```json
+{"jsonrpc": "2.0", "id": 7, "result": {
+  "content": [{"type": "text", "text": "tool 'read_file' failed: [Errno 2] No such file or directory: '/w/missing.txt'"}],
+  "isError": true,
+  "_meta": {"type": "FileNotFoundError"}}}
+```
+
+El texto se redacta como todo mensaje de error (credenciales en URLs, pares
+`password=`, cabeceras de autenticación); `_meta.type` nombra la excepción.
+Los argumentos incorrectos siguen siendo -32602 - en una sesión 2025-11-25
+también son un resultado así (§1.4) - y también una herramienta desconocida
+(-32602, como lo nombra MCP). Un archivo comprimido rechazado por inseguro y
+una imagen sin vista previa son un fallo de la herramienta: un resultado
+`isError`, no -32602.
+
+**Nombres de fichero que no son UTF-8.** Un nombre cuyos bytes no son UTF-8
+(un nombre Latin-1 en un disco Linux) sale con U+FFFD en lugar de los bytes
+no decodificables - JSON puede llevar un surrogate suelto, pero el decodificador
+UTF-8 de un cliente lo rechaza (el SDK oficial descartaba la respuesta y
+esperaba para siempre) - y un campo hermano con los bytes en bruto en base64:
+`name_b64`, `path_b64`, ... Cada argumento de ruta tiene un gemelo que los
+recupera: `path_b64`, `src_b64`, `dst_b64`, `dest_dir_b64`, `folder_b64`,
+`link_path_b64`, `out_b64`, `target_b64`, `names_b64` (una lista); el gemelo
+prevalece sobre el argumento normal. Los textos de error llevan solo U+FFFD.
 
 ---
 
@@ -812,7 +1070,7 @@ válidos.
 **Compatibilidad (0.15.184):** hasta 0.15.183 `all` contenía todos los
 grupos; desde que llegó el grupo `adb` (20 herramientas), `all` lo deja
 fuera, así un cliente de gestor de ficheros recibe 54 herramientas en
-vez de 74. Una línea de órdenes que quiera las herramientas de Android
+vez de 74 (55 y 75 desde `scan_watermarks`). Una línea de órdenes que quiera las herramientas de Android
 las nombra: `--mcp-tools all,adb` o `remote,adb`. El flag se llama `--mcp-tools` y no `--backend`: "backend" ya
 significa un backend de protocolo en axross, y los backends remotos son
 uno de los grupos.
@@ -863,6 +1121,7 @@ la exportación en un fichero) existe con `--mcp-write`.
 | `metadata` | `read_metadata` | solo lectura | `--mcp-tools metadata` | stream |
 | `metadata` | `export_metadata` | modifica | `--mcp-tools metadata` | stream |
 | `metadata` | `strip_metadata` | modifica | `--mcp-tools metadata` `--mcp-write` `--mcp-root DIR` | long |
+| `metadata` | `scan_watermarks` | solo lectura | `--mcp-tools metadata` | long |
 | `duplicates` | `scan_duplicates` | solo lectura | `--mcp-tools duplicates` | long |
 | `duplicates` | `list_duplicate_scans` | solo lectura | `--mcp-tools duplicates` | quick |
 | `duplicates` | `list_duplicate_groups` | solo lectura | `--mcp-tools duplicates` | quick |
@@ -1000,6 +1259,24 @@ capas:
    trabajos largos informan progreso, comprueban la cancelación y
    corren bajo `axross/tasks/start`; los resultados de más de 16 MiB se
    rechazan como en cualquier herramienta.
+8. **Las escrituras de un backend se ejecutan de una en una** (un bloqueo por
+   cada backend que cambia una llamada, identificado por el backend al que
+   resuelven los argumentos de la llamada - `local` para esta máquina, sea
+   cual sea la cadena que lo nombra): dos llamadas no pueden intercalar un
+   rename y un symlink. Una llamada toma todos sus bloqueos a la vez o
+   ninguno - nunca retiene uno mientras espera otro -, de modo que un remoto
+   cuyo CLOSE tarda 30 minutos retiene solo las escrituras de ese remoto, no
+   las del disco local, ni siquiera mientras espera un movimiento desde él.
+   La espera es por orden de llegada entre las llamadas que podrían avanzar.
+9. **Las salidas aparecen enteras o no aparecen.** decrypt_file, encrypt_file,
+   create_archive y las copias escriben con un nombre temporal que lleva el id
+   del proceso y lo renombran al terminar. Cada ruta temporal se registra en
+   `~/.local/state/axross/partials/` (o `$XDG_STATE_HOME`); el siguiente
+   arranque del servidor elimina lo que dejó un proceso terminado a la fuerza:
+   solo los nombres temporales propios de axross con el id del proceso muerto,
+   dentro de la raíz que sirve ese servidor, alcanzados sin un symlink. Los
+   registros no se escriben ni se leen mientras esa carpeta esté dentro de la
+   raíz servida (un agente podría dejar uno allí).
 
 ### 9.4 Security mode `paranoid`
 
@@ -1053,6 +1330,45 @@ GUI y en el scripting sigue bloqueado aquí:
 * Los perfiles abiertos son por sesión en HTTP (un cliente nunca ve los
   de otro), como máximo 8 por sesión; al terminar una sesión HTTP
   (`DELETE` o expulsión por inactividad) se cierran sus conexiones.
+* **Un servidor atascado retiene su propio perfil, no el servidor.** Una
+  petición SFTP que no recibe respuesta en 60 s falla, aunque el servidor
+  responda a los keepalives, y una llamada cancelada deja de esperar en 5 s.
+  `AXROSS_MCP_REMOTE_TIMEOUT` (segundos, de 5 a 3600) fija ese plazo. Una
+  petición que un servidor sano puede tardar mucho en completar - el CLOSE que
+  vuelca una subida, un REMOVE, un rename, fsync - espera hasta 30 minutos
+  mientras la conexión responde a los keepalives (un NAS que vaciaba durante
+  70 s perdió la subida). Las llamadas que no se detuvieron se cuentan por
+  backend: con 8 en un perfil, las llamadas nuevas en ese perfil se rechazan
+  (-32001, `AbandonedWorkers`) mientras las herramientas locales y los demás
+  perfiles siguen; `close_remote_profile` derriba la conexión, lo que termina
+  las llamadas atascadas, y `open_remote_profile` puede volver a conectarla.
+* **Lo que envía un remoto se comprueba contra lo que dijo.** Una copia o un
+  movimiento cuyo origen envía otro número de bytes que su tamaño es un error
+  (`size-mismatch`) y no deja nada atrás; `move_file_to_backend` conserva
+  entonces el origen. Cada recuento que lleva una respuesta (entradas de un
+  listado, atributos extendidos, en un listado y en un stat) está acotado por
+  los bytes que lo llevan - una respuesta de 13 bytes que afirma 4000 millones
+  de entradas se rechaza al instante - y una respuesta larga nota una
+  cancelación y una conexión cerrada. Un listado se detiene en 300.000
+  entradas o 64 MiB de respuestas - nombres, longnames y atributos, también
+  los extendidos (900 KiB de ellos por entrada llevaron un listado más allá de
+  2,5 GB); un nombre de más de 4 KiB se omite y los atributos extendidos no se
+  guardan. `compute_file_checksum` y una copia en el servidor no ejecutan
+  ningún comando sobre nada que no sea un fichero normal (un symlink a
+  `/dev/zero`: `sha256sum` se ejecutó en el servidor para siempre) ni sobre un
+  fichero de `/proc`, `/sys` o `/dev` (`/proc/kmsg` es un fichero normal de
+  tamaño 0 que nunca termina); un fichero de tamaño 0 se hashea aquí y un hash
+  que lee el fichero en streaming se detiene 16 MiB más allá del tamaño que
+  dio.
+* **Las salidas aparecen enteras.** Las descargas a la raíz se escriben con un
+  nombre temporal y se renombran; una copia `resumable` escribe
+  `.<nombre>.axross-resume.part` junto al destino (una ejecución posterior la
+  reanuda) y sustituye el destino solo cuando está completa: un origen que
+  falla o un secreto rechazado deja el destino existente como estaba. Un
+  nombre hostil en una carpeta remota (`C:..`) se omite, no toda la copia; una
+  carpeta que no se puede listar hace que `build_index`, `scan_file_types`,
+  `metadata_*` y `scan_duplicates` digan `truncated` (y la nombren en
+  `unreadable`).
 * No se ofrece abrir una URL arbitraria: una URL elegida por el LLM
   podría dirigir el servidor a `sftp://localhost` con el agente SSH del
   usuario, o a un fichero local (`sqlite://`, `git+local://`), y rodear

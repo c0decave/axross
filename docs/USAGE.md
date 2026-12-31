@@ -1304,6 +1304,27 @@ archives, is axross' own Find Files (`core.file_search`,
   opens as a folder and is saved as it is, with every field this version
   does not know. Entries that cannot be read are kept in
   `bookmarks.json.unreadable-<time>-<id>` before the next save.
+- **Document bookmarks** keep one file (`.txt`, `.md`, `.pdf`, office
+  documents, e-books - any regular file). Add them with *Bookmark
+  Document* in a file's right-click menu (*More ▸*, also for several
+  selected files), with *Bookmarks → Bookmark Selected Files* (Ctrl+Shift+O)
+  for the files selected in the active pane, by dragging files into the sidebar (empty space, a
+  group or the **Documents** section), with *File → Bookmark Document* (Ctrl+Shift+O there too) in
+  the editor, *View → Bookmark Document* in the Markdown viewer, or the
+  *Bookmark Document* button of the media viewer (PDF). The same file is
+  not bookmarked twice. They are listed under **Documents** in the sidebar,
+  *Manage Bookmarks* and the Bookmarks menu (the menu shows 25 entries a level, then
+  how many more there are). A click opens the file in the
+  viewer a double-click uses - it is never run. The right-click menu has
+  *Open*, *Edit File*, *Show in Folder*, *Copy Path*, *Rename…*, *Bookmark
+  Properties…* (icon, colour, group) and *Delete Bookmark*, which removes
+  the bookmark only, never the file. A document on a server connects
+  through its profile first (without a saved connection it is not
+  bookmarked); no password and no temporary copy's path is stored. A file that is missing or moved is reported when you open it, with
+  *Show Folder*, *Choose File Again…* and *Delete Bookmark* - drawing the
+  list never looks at the files. A PDF opens at its first page. Older
+  axross versions keep document bookmarks as they are; a click there
+  reports that the path is no folder.
 - **Terminal bookmarks** open a shell instead of a folder: a local
   shell, one on an SSH (SFTP/SCP), Telnet, rsh (rlogin), ADB or WinRM
   profile, or one on a bare host —
@@ -1635,7 +1656,10 @@ pictures, PDFs, videos and databases in the editors, everywhere alike.
   `.mdown` / `.mkd` file, local or remote (F4 still edits it): GitHub's
   Markdown (tables, task lists, strike-through, autolinks, footnotes)
   with the headings in an outline beside it that follows the place you
-  read, highlighted code, zoom (Ctrl +/-/0), find (Ctrl+F marks every
+  read, highlighted code, Mermaid flowcharts and sequence diagrams drawn
+  as pictures (a click shows one whole; right-click *Copy Mermaid Source*;
+  one the program cannot draw, or that is too big to lay out in 1.5 s, is
+  shown as its source with a line saying why), zoom (Ctrl +/-/0), find (Ctrl+F marks every
   match and says which of how many; Enter or F3 the next, Shift+Enter or
   Shift+F3 the one before), Reload (F5) and Edit (F4). Ctrl+wheel, Ctrl++
   (or Ctrl+=) and Ctrl+- zoom the text between 25 % and 400 %; the button
@@ -1771,8 +1795,9 @@ pictures, PDFs, videos and databases in the editors, everywhere alike.
   colours until it has been laid out in the new ones. The standalone
   axross-markdown has the same menu, keeps the choice in
   `~/.config/axross-markdown/settings.json`, and sets the window's own
-  colours under *View → Window Theme* (by default it follows the
-  desktop's light or dark scheme). Its one-file programs update
+  colours: there is one theme for the page and the window (Automatic
+  follows the desktop's light or dark scheme; an old separate window
+  theme is ignored). Its one-file programs update
   themselves from signed releases (*Help → Updates*: off, tell me, or
   install automatically; `--check-update`, `--update`).
   `axross-mdcat --theme NAME` uses the same themes in the terminal, and
@@ -1803,7 +1828,22 @@ pictures, PDFs, videos and databases in the editors, everywhere alike.
   Left / Right / PageUp / PageDown / Space go to the previous / next
   file (stopping at the first and last item; also inside a PDF, and
   the slideshow only turns pages of a PDF opened on its own; holding an
-  arrow key turns at most three pictures or pages a second). A PDF is
+  arrow key turns at most three pictures or pages a second). **A video** has its
+  own bar under the picture (play / pause, a seek slider with the elapsed
+  and total time, -60 / -10 / +10 / +60 s, frame step while paused, volume
+  and mute, speed 0.5-2x, loop, fullscreen) and its own keys, so Left /
+  Right / Space do not leave it: Space or K pauses, Left / Right (or J / L)
+  skip 10 s, Shift 60 s, Up / Down change the volume (Shift: by 10), M
+  mutes, Home / End jump to the start / end of the video, `,` / `.` step one
+  frame while paused, `[` / `]` change the speed, R repeats, F or F11 is
+  fullscreen (the bars hide after 3 s of quiet there; Esc leaves
+  fullscreen first). **PageUp / PageDown, Alt+Left / Alt+Right and
+  Backspace (previous) always go to the previous / next file**, also while
+  a slider or button of the bar has the focus; a click on the picture
+  pauses, a double-click toggles fullscreen. The volume and mute you
+  choose are kept (Settings > Audio, "Media preview") and the next
+  video starts there; the slider is perceptual (the lower half is not
+  silent). Ctrl+F1 lists the keys. A PDF is
   opened and drawn in a separate process: a page that takes longer than
   15 seconds, or makes it crash, is shown as the reason, and the other
   pages are still drawn; a page that could not be drawn is tried once
@@ -2114,6 +2154,65 @@ audio / video: that would run ffprobe / ffmpeg on the file's contents.
 Scripts: `axross.metadata`, `axross.remove_metadata`,
 `axross.export_metadata` (see [SCRIPTING.md](SCRIPTING.md)).
 
+### Watermark Spy
+
+Right-click → *More* → *Metadata* → **Watermark Spy…** (or *Tools →
+Watermark Spy…*) looks at the selected files, or the folder, for
+four kinds of marks and lists them per file, grouped by kind, with a
+severity, a confidence and where they are:
+
+- **visible watermarks**: PDF watermark annotations and layers,
+  Acrobat watermark objects, text or pictures repeated on every page
+  (rotated or semi-transparent rated higher), Word / LibreOffice
+  watermark shapes, semi-transparent or tiled overlays in pictures;
+- **tracking fingerprints**: document and instance IDs (XMP, the PDF
+  `/ID`, Word `docId` and `rsid`), authors, companies, template paths,
+  custom properties, serial numbers, store account IDs in music files,
+  reviewer names and accounts on tracked changes and comments, SharePoint
+  data and the metadata of pictures inside Office files, PDF annotation
+  authors and filled-in forms, hidden / white / tiny / off-page text,
+  zero-width and other invisible characters (not those a script or an
+  emoji needs), two-valued spacing patterns, printer tracking dots in
+  scans;
+- **provenance and AI marks**: C2PA Content Credentials (read, not
+  validated), IPTC / XMP DigitalSourceType, AI generator parameters and
+  names;
+- **hidden data** (heuristic, with a confidence): LSB statistics of
+  lossless pictures and WAV / FLAC audio, echo hiding, data after the
+  end of a file.
+
+Each file is parsed in a separate process that is ended after 60 s;
+pictures, PDFs and Office files are read up to 256 MiB (or the *Open
+Size Limit*, when higher); remote files are copied into a private temp
+folder and removed afterwards. *Show* opens a PDF at the page or
+the hex viewer at the byte offset; *Export JSON…* / *Export
+Markdown…* save the report. **Make a Cleaned Copy…** asks first, then
+writes `name.clean.ext` next to the original without the identifying
+*metadata* (and with a new random PDF `/ID`, without Word's `rsid` /
+`docId`, reviewer names, account IDs, SharePoint data and picture
+metadata, without PDF annotation authors), scans the copy again and
+says whether anything identifying remains, then lists what was removed,
+what remains and - when that scan did not finish - what is not
+confirmed; the result stays on a *Cleaned copy* row under the file. The
+original is never changed, and visible watermarks, hidden text, deleted
+text of tracked changes (accept all changes to remove it), comments and
+other content are never removed. For a file with C2PA Content
+Credentials the question offers *Also remove provenance (C2PA)*: they
+can prove where a picture, video or PDF comes from, and they can
+identify its creator; kept ones no longer validate once other metadata
+is removed, and the result says so. Nothing goes online, except *Check Certificate
+Online…* for one file after a question that names the host
+(`verify.contentauthenticity.org`); its result says whether the signer of the
+active manifest is on the C2PA trust list and whether its signature was
+verified (signers of earlier, ingredient manifests are listed apart) -
+not whether the file is genuine. Cancel ends it at once. With the info card on, a local picture
+or PDF whose first and last bytes show C2PA or AI marks gets a
+*Provenance* row (*Badge in the info card* switches it; cloud
+placeholders and network mounts are not read for it). Design,
+detectors and limits: [WATERMARK-SPY.md](WATERMARK-SPY.md). MCP:
+`scan_watermarks`; scripts: `axross.watermark_scan`,
+`axross.watermark_clean`.
+
 ## Tools
 
 Windows of the *View* and *Tools* menus that are no panel. **F1** in each
@@ -2136,6 +2235,19 @@ from Index…* forgets that scan's rows and *Clear Whole Index…* every row -
 the files themselves stay where they are. Rows indexed before scans were
 recorded form one *earlier* entry: it can be shown and removed, not
 re-scanned (its folder is unknown).
+
+### Fetch App and Analyse App
+
+*Tools → Fetch App…* gets an app from F-Droid (the official repository, or one you add with
+its signing fingerprint) or from the releases of a GitHub or GitLab project and files it as
+`PKG-VERSION/` with an `info.json`; the hash, the signature (APK v1, v2, v3) and the signer
+are checked and a file that fails is deleted. *Analyse → Analyse App (APK / IPA)…* in the
+right-click menu of an APK or IPA on the local disk reads it with our own parsers in a
+separate process with limits and shows permissions, components, signature, trackers and
+URLs (or the plists, entitlements and code signature of an IPA), with export to JSON and
+Markdown. On the command line: `--analyse-app`, `--fetch-search`, `--fetch-list`,
+`--fetch-app`. The whole guide: [FETCH_APP.md](FETCH_APP.md).
+
 
 ### Disk Usage
 
@@ -2645,8 +2757,8 @@ gathers everything again. The window keeps its size.
 
 ## Scripting & embedded REPL
 
-axross ships a curated Python surface (``axross.*``) of 122 public
-names: 111 functions covering every backend, plus 11 classes (the
+axross ships a curated Python surface (``axross.*``) of 124 public
+names: 113 functions covering every backend, plus 11 classes (the
 result types of the network, grep and archive helpers, and
 NonInteractiveError). Same
 source of truth across all three entry points:
@@ -3752,7 +3864,9 @@ may write is refused too (unless the group is your own private group).
 
 
 - **Check at start.** Once per start, about two seconds after the window
-  is shown, axross asks GitHub's API for the latest release - one https
+  is shown, axross asks whether it may look for a new version (see
+  [Background connections](#background-connections)); after a yes it asks
+  GitHub's API for the latest release - one https
   request, in the background; the start never waits for it. A newer
   version appears as **Update to X.Y.Z…** at the right of the status bar
   and in the *Help* menu. A failed check (no network, GitHub's rate limit)
@@ -3802,6 +3916,27 @@ redirect is checked against that list. The default proxy (*Network &
 Proxy*) is used; without one, `https_proxy` from the environment. The
 check at start does not run with `AXROSS_NO_UPDATE_CHECK=1` in the
 environment or in the paranoid security mode; *Check Now* still works.
+
+## Background connections
+
+axross does not connect by itself without asking. Before the release check at
+start, the companion check when a phone connects in Messages and the packs
+check of a one-file binary, a card in the window asks: **Always** (from now on
+without asking), **Yes** (this once), **No** (not now; asked again next time).
+Closing the card is No, and nothing is sent before the answer. What you start
+yourself is never asked about.
+
+*Settings → Updates → Check for updates at start* is the setting of axross's own
+release check. The state of the companion and packs checks is shown beside it;
+switching the check off names those still allowed, with **Stop them all**.
+
+**Help → Background Connections…** shows what connected by itself - time,
+purpose, host, result, bytes - including what you set up and runs unattended
+(reconnects, a chat that connects at start, scheduled jobs, mail docks on their
+timer), and what was refused. There each purpose is set to **Ask every time**,
+**Always allow** or **Never**, and **Clear Log** empties the log. The command
+line, the MCP server and scripts have no window: there only *Always allow*
+connects.
 
 ## Configuration files
 

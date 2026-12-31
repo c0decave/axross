@@ -138,6 +138,10 @@ class UndoPlan:
     batch: str = ""
     #: ``"batch"``: the plans of its entries, newest first.
     parts: tuple = ()
+    #: Which machine *backend* / *source_backend* were
+    #: (core.operation_journal.connection_key); "" for older entries.
+    connection: str = ""
+    source_connection: str = ""
     #: A move's destination as its finish event saw it (sorted
     #: ``(key, value)`` pairs of :func:`entry_identity`); () for entries
     #: journaled before it was recorded.
@@ -821,6 +825,9 @@ def undoable(events: list[dict]) -> list[UndoPlan]:
         try:
             merged = _with_start_fields(event, starts)
             plan = plan_undo(merged)
+            details = merged.get("details") or {}
+            plan = replace(plan, connection=str(details.get("connection") or ""),
+                           source_connection=str(details.get("source_connection") or ""))
             batch = (merged.get("details") or {}).get("batch")
             if isinstance(batch, str) and batch:
                 plan = replace(plan, batch=batch)
@@ -885,8 +892,12 @@ def _batch_plan(batch: str, parts: list[UndoPlan]) -> UndoPlan:
     lead = files[0] if files else (folders[0] if folders else parts[0])
     if not usable:
         return replace(parts[0], operation_id=batch, batch=batch, parts=tuple(parts))
-    backends = {p.backend for p in usable}
-    if len(backends) > 1:
+    # An entry whose start fell out of the journal's window may not name its connection:
+    # it goes with the only one its label has.
+    keys: dict = {}
+    for p in usable:
+        keys.setdefault(p.backend, set()).add(p.connection)
+    if len(keys) > 1 or any(len(found - {""}) > 1 for found in keys.values()):
         return replace(_refuse({"operation_id": batch, "operation": lead.operation},
                                _tr("the entries of this operation are on more than one connection")),
                        batch=batch, parts=usable)
@@ -924,6 +935,8 @@ def _batch_plan(batch: str, parts: list[UndoPlan]) -> UndoPlan:
         source_backend=next(iter(sources)) if len(sources) == 1 else lead.source_backend,
         batch=batch,
         parts=usable,
+        connection=next((p.connection for p in usable if p.connection), ""),
+        source_connection=next((p.source_connection for p in usable if p.source_connection), ""),
     )
 
 

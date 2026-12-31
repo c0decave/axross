@@ -888,9 +888,12 @@ class TransferWorker(QObject):
         rename, and without the labels undo cannot tell which host it is
         on or which host the data came from.
         """
+        from core.operation_journal import connection_details
+
         details = {
             "direction": job.direction.name,
             "source_backend": _backend_label(job.source_backend),
+            **connection_details(job.dest_backend, job.source_backend),
         }
         if job.batch_id:
             details["batch"] = job.batch_id

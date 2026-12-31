@@ -19,4 +19,6 @@
 *.wav binary
 # the release spec's test vectors: byte-identical to their source, pinned by
 # SHA-256 (tests/test_weak_ed25519_keys.py) - never converted
+# Watermark Spy's fixtures (documents, pictures, sound)
+tests/data/watermark/** binary
 tests/data/release-spec/** -text

@@ -298,7 +298,7 @@ def many(app, tmp_path, monkeypatch, boxes):
     for g in range(1500):
         for c in range(3):
             rows.append((BID, f"/data/d{c}/f{g}.bin", "sha256", f"{g:064x}", 100 + g,
-                         "2024-01-01T00:00:00", 1000.0 + c, None, None))
+                         "2024-01-01T00:00:00", 1000.0 + c, None, None, None))
     with CAS._connect(db) as conn:
         conn.executemany(CAS._UPSERT_SQL, rows)
     import ui.cas_dialog as D

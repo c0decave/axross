@@ -79,6 +79,11 @@ def _trust_the_test_key(monkeypatch):
 def stores(tmp_path, monkeypatch):
     s = isolate(tmp_path, monkeypatch)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    # (the check at start is asked for first, core.background_net: these tests
+    # are of what follows a yes - the question: tests/test_background_net_ui.py)
+    from core import background_app
+
+    background_app.gate().set_policy("update_check", "allow")
     yield s
     s.restore()
 

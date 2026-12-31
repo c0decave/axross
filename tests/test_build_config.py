@@ -4,6 +4,7 @@ then axross behaves as with the marker file /etc/axross/no-update-check."""
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -61,6 +62,44 @@ def test_bug_the_documented_test_command_passes_on_a_switched_tree(tmp_path):
          "tests/test_distro_packages.py::test_happy_a_pip_install_keeps_pip_everywhere"],
         cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
     assert run.returncode == 0 and "4 passed" in run.stdout, run.stdout[-3000:] + run.stderr[-1000:]
+
+
+def test_bug_the_tests_pass_beside_an_installed_marker(tmp_path):
+    """A distribution's package of 0.15.189 installs /etc/axross/no-update-check (and axross-markdown's
+    /etc/axross-markdown/no-update-check); its tests run on that machine. conftest.py put the build switch
+    back but read the marker files where they are, so the tests of the update window and of the install
+    hints failed there (the official packages' autopkgtest needed a plugin). A child run whose markers
+    exist from its first import."""
+    import os
+    import subprocess
+
+    marker = tmp_path / "no-update-check"
+    marker.write_text("", encoding="utf-8")
+    (tmp_path / "sitecustomize.py").write_text(
+        "from core import markdown_update, self_update\n"
+        f"self_update.DISTRIBUTION_MARKER = markdown_update.DISTRIBUTION_MARKER = {str(marker)!r}\n",
+        encoding="utf-8")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(tmp_path), str(ROOT)]), QT_QPA_PLATFORM="offscreen")
+    for name in [n for n in env if n.startswith("PYTEST_")]:
+        del env[name]
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:xdist",
+         "tests/test_self_update.py::test_happy_start_check_allowed_by_default",
+         "tests/test_markdown_settings_bugs29.py::"
+         "test_sad_the_scheduler_and_the_controller_do_nothing_for_a_file_in_doubt",
+         "tests/test_build_config.py::test_happy_the_test_run_reads_no_marker_of_the_machine"],
+        cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+    assert run.returncode == 0 and "3 passed" in run.stdout, run.stdout[-3000:] + run.stderr[-1000:]
+
+
+def test_happy_the_test_run_reads_no_marker_of_the_machine():
+    from core import markdown_update
+
+    for module in (SU, markdown_update):
+        assert not os.path.exists(module.DISTRIBUTION_MARKER), module.DISTRIBUTION_MARKER
+        assert module.DISTRIBUTION_MARKER not in ("/etc/axross/no-update-check",
+                                                  "/etc/axross-markdown/no-update-check")
+    assert SU.packaged_by_distribution() is False
 
 
 def test_happy_the_documented_sed_line_switches_it_on():

@@ -221,11 +221,11 @@ def _mnemonic(text: str) -> str:
 
 
 @pytest.mark.parametrize("cut", [False, True])
-@pytest.mark.parametrize("language", ["en", "de"])
+@pytest.mark.parametrize("language", ["en", "de", "es", "pl"])
 def test_sad_no_mnemonic_is_used_twice_in_one_menu(language, cut, monkeypatch) -> None:
     # Alt+letter with two owners in one menu only cycles between them instead
-    # of triggering: every letter belongs to one entry per menu. German is
-    # the one catalogue that translates the menus, so it is checked too.
+    # of triggering: every letter belongs to one entry per menu, in every
+    # language of the menus.
     from core import i18n
     from ui.main_window import MainWindow
 
@@ -278,3 +278,85 @@ def test_edge_mnemonic_reads_double_ampersands_literally() -> None:
     assert _mnemonic("&Network && Proxy") == "n"
     assert _mnemonic("Save && &Quit") == "q"
     assert _mnemonic("Plain") == "" and _mnemonic("Trailing&") == ""
+
+
+# -- right-click menus and their submenus ------------------------------------
+
+
+def _letter_clashes(title: str, menu: QMenu) -> list:
+    menu.aboutToShow.emit()
+    owners: dict[str, list[str]] = {}
+    for action in menu.actions():
+        if not action.isSeparator() and action.isVisible() and _mnemonic(action.text()):
+            owners.setdefault(_mnemonic(action.text()), []).append(action.text())
+    found = [(title, k, tuple(v)) for k, v in owners.items() if len(v) > 1]
+    for action in menu.actions():
+        if action.menu() is not None:
+            found += _letter_clashes(f"{title} > {action.text()}", action.menu())
+    return found
+
+
+_SELECTIONS = ((), ("notes.txt",), ("readme.md",), ("photo.png",), ("pack.zip",), ("app.apk",), ("sub",),
+               ("notes.txt", "readme.md"), ("notes.txt", "sub"), ("pack.zip", "photo.png"))
+
+
+@pytest.mark.parametrize("language", ["en", "de", "es", "pl"])
+def test_sad_no_mnemonic_is_used_twice_in_a_right_click_menu(language, window, monkeypatch) -> None:
+    from core import bookmarks as BM
+    from core import i18n
+
+    monkeypatch.setattr(i18n, "_ACTIVE", i18n.Translator(language))
+    pane = window._active_pane
+    folder = Path(pane.current_path)
+    for name in ("readme.md", "photo.png", "app.apk"):
+        (folder / name).write_bytes(b"x")
+    pane.navigate(str(folder))
+    pump(0.2)
+    found: list = []
+    for names in _SELECTIONS:
+        pane._table.selectionModel().clearSelection()
+        if names:
+            pane._restore_selection(set(names), names[0])
+            assert len(pane.selected_file_paths()) == sum(n != "sub" for n in names), names
+        found += _letter_clashes(f"file menu {names}", pane._build_context_menu())
+    # the same on a server (no LocalFS): other entries are there
+    local = pane._backend
+
+    class Server:
+        name = "me@server"
+
+        def __getattr__(self, item):
+            return getattr(local, item)
+
+    pane._backend = Server()
+    for names in _SELECTIONS:
+        pane._table.selectionModel().clearSelection()
+        if names:
+            pane._restore_selection(set(names), names[0])
+        found += _letter_clashes(f"server file menu {names}", pane._build_context_menu())
+    pane._backend = local
+    from ui.find_files_dialog import FindFilesDialog, ScopeChoice
+    from ui.terminal_widget import TerminalEmulator
+
+    term = TerminalEmulator()
+    found += _letter_clashes("terminal menu", term._context_menu())
+    term.deleteLater()
+    find = FindFilesDialog([ScopeChoice(local, str(folder))], window)
+    found += _letter_clashes("find files menu", find._build_context_menu())
+    find.close()
+    find.deleteLater()
+    sidebar = window._bookmark_sidebar
+    monkeypatch.setattr(BM, "BOOKMARKS_FILE", folder.parent / "bookmarks.json")
+    window._bookmark_manager.load()  # this test's own file, empty
+    group = window._bookmark_manager.add_group("g")
+    nodes = [None, group,
+             BM.Bookmark(name="f", path=str(folder)),
+             BM.Bookmark(name="d", path=str(folder / "notes.txt"), kind="document"),
+             BM.Bookmark(name="t", path="", kind="terminal", profile_name=BM.LOCAL_SHELL),
+             BM.new_smart_folder("s", {"query": {}, "scopes": [], "options": {}})]
+    for node in nodes[2:]:
+        assert window._bookmark_manager.add(node)
+    for node in nodes:
+        found += _letter_clashes(f"bookmark menu {getattr(node, 'kind', node and 'group')}",
+                                 sidebar._build_menu(node))
+    assert not found, "\n".join(map(str, sorted(set(found), key=str)))

@@ -312,7 +312,7 @@ def test_sad_the_export_carries_the_texts_the_tool_has_not_all_of_axross_s_catal
                           capture_output=True, text=True, timeout=600, cwd=ROOT)
     assert done.returncode == 0, done.stderr[-2000:]
     catalogues = sorted(out.rglob("i18n/*.json"))
-    assert [path.name for path in catalogues] == ["de.json"], catalogues
+    assert [path.name for path in catalogues] == ["de.json", "es.json", "pl.json"], catalogues
     whole = json.loads((ROOT / "resources" / "i18n" / "de.json").read_text(encoding="utf-8"))
     slim = json.loads(catalogues[0].read_text(encoding="utf-8"))
     assert len(slim) < len(whole) // 3 and catalogues[0].stat().st_size < 200_000, (len(slim), len(whole))

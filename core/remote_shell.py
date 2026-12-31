@@ -73,8 +73,9 @@ TELNET = "telnet"
 RLOGIN = "rlogin"
 ADB = "adb"
 WINRM = "winrm"
+VM = "vm"
 #: The kinds of remote shell besides SSH (core.terminal_here.shell_kind).
-KINDS: tuple[str, ...] = (TELNET, RLOGIN, ADB, WINRM)
+KINDS: tuple[str, ...] = (TELNET, RLOGIN, ADB, WINRM, VM)
 
 #: The terminal type every remote shell is told.
 TERM = "xterm-256color"
@@ -2890,6 +2891,138 @@ class WinRMOpener(ShellOpener):
         return WinRMChannel(self, rows, cols, folder)
 
 
+
+# ---------------------------------------------------------------------------
+# A VM's guest channel: a line-mode shell (command in, output out)
+# ---------------------------------------------------------------------------
+
+
+class VmChannel(ShellChannel):
+    """The line-mode shell of a VM reached through its hypervisor (core.vm.backend): each line the
+    user types runs as one command in the guest, in the folder the last one ended in; its output
+    comes back when it is done. No terminal: programs that need one do not work, Ctrl+C clears the
+    line but cannot stop a running command."""
+
+    prompt_seen = False
+    posix_prompt = False
+
+    def __init__(self, opener: "VmOpener", rows: int, cols: int, folder: str | None) -> None:
+        import queue
+
+        self._opener = opener
+        self._cwd = folder or ""
+        self._commands: "queue.Queue[str | None]" = queue.Queue()
+        self._output: "queue.Queue[bytes | None]" = queue.Queue()
+        self._typed = b""
+        self._closed = False
+        self._thread: threading.Thread | None = None
+
+    def _prompt(self) -> bytes:
+        backend = self._opener.backend
+        mark = ">" if getattr(backend, "windows", False) else "$"
+        return f"{self._cwd}{mark} ".encode("utf-8", "replace")
+
+    def open(self) -> None:
+        backend = self._opener.backend
+        if backend is None:
+            raise OSError(errno.ENOTCONN, tr("The connection was closed."))
+        if not self._cwd:
+            self._cwd = backend.home()
+        self.login_output = _notice(tr(
+            "Line mode: each line runs as a command in the VM, through the hypervisor. There is "
+            "no terminal: programs that need one do not work, and a running command cannot be "
+            "stopped.")) + self._prompt()
+        self._thread = threading.Thread(target=self._work, name="vm-shell", daemon=True)
+        self._thread.start()
+
+    def _work(self) -> None:
+        while True:
+            command = self._commands.get()
+            if command is None or self._closed:
+                break
+            backend = self._opener.backend
+            if backend is None:
+                self._output.put(_notice(tr("The connection was closed.")))
+                break
+            text = command.strip()
+            if text in ("exit", "logout"):
+                break
+            if text:
+                try:
+                    data, _rc, cwd = backend.run_command(command, self._cwd)
+                    if cwd:
+                        self._cwd = cwd
+                    shown = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+                    if shown and not shown.endswith(b"\n"):
+                        shown += b"\r\n"
+                    self._output.put(shown)
+                except Exception as exc:  # noqa: BLE001 - said in the terminal
+                    self._output.put(_notice(_describe(exc)))
+            self._output.put(self._prompt())
+        self._closed = True
+        self._output.put(None)
+
+    def recv(self, timeout: float) -> bytes | None:
+        import queue
+
+        try:
+            item = self._output.get(timeout=max(0.01, timeout))
+        except queue.Empty:
+            return b"" if not self._closed else None
+        if item is None:
+            return None
+        return item
+
+    def send(self, data: bytes) -> None:
+        self._typed += data
+        while b"\n" in self._typed:
+            line, self._typed = self._typed.split(b"\n", 1)
+            self._commands.put(line.rstrip(b"\r").decode("utf-8", "replace"))
+
+    def end_input(self) -> None:
+        self._commands.put(None)
+
+    def close(self) -> None:
+        self._closed = True
+        self._commands.put(None)
+
+
+class VmOpener(ShellOpener):
+    kind = VM
+    protocol = "vm"
+    line_mode = True
+
+    def __init__(self, backend) -> None:
+        super().__init__(backend)
+        from core import shell_history as SH
+
+        self.fixed_history = SH.OFF
+
+    def _backend_open(self, backend) -> bool:
+        return not getattr(backend, "_closed", False) and getattr(backend, "connected", True)
+
+    def title(self) -> str:
+        return tr("VM guest channel (line mode)")
+
+    def short_tip(self) -> str:
+        return tr("A line-mode shell in this VM through its hypervisor: each line runs as one "
+                  "command, there is no terminal.")
+
+    def security(self):
+        from core import conn_security as CS
+
+        return CS.SecurityInfo(CS.LEVEL_LOCAL, tr("through the hypervisor – no network"))
+
+    def folder_problem(self, folder: str) -> str:
+        return ""
+
+    def start_lines(self, history_mode, folder):
+        return b"", b""
+
+    def channel(self, rows, cols, folder):
+        return VmChannel(self, rows, cols, folder)
+
+
 # ---------------------------------------------------------------------------
 # Which backend has which shell
 # ---------------------------------------------------------------------------
@@ -2902,6 +3035,7 @@ _BACKENDS = (
     ("core.rsh_client", "RshSession", RloginOpener),
     ("core.adb_client", "AdbSession", AdbOpener),
     ("core.winrm_client", "WinRMSession", WinRMOpener),
+    ("core.vm.backend", "VmGuestChannelBackend", VmOpener),
 )
 
 _OPENERS: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
@@ -2966,6 +3100,7 @@ __all__ = [
     "RLOGIN",
     "TELNET",
     "TERM",
+    "VM",
     "WINRM",
     "AdbOpener",
     "RemoteTerminalSession",
@@ -2973,6 +3108,7 @@ __all__ = [
     "ShellChannel",
     "ShellOpener",
     "TelnetOpener",
+    "VmOpener",
     "WinRMOpener",
     "is_opener",
     "live_opener",

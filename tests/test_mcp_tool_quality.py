@@ -574,7 +574,7 @@ _HAPPY = [
     ("transfer_move", {"src": "w.txt", "dst": "moved/w.txt"}),
     ("metadata_read", {"path": "."}), ("metadata_export", {"path": "."}),
     ("metadata_export", {"path": ".", "out": "meta.json"}),
-    ("metadata_remove", {"path": "."}),
+    ("metadata_remove", {"path": "."}), ("watermark_scan", {"path": "."}),
     ("pack_formats", {}), ("pack", {"folder": ".", "names": ["sub"], "archive_name": "z"}),
     ("archive_list", {"path": "z.zip"}), ("archive_extract", {"path": "z.zip"}),
     ("duplicates_scan", {}), ("duplicates_scans", {}), ("duplicates_groups", {}),
@@ -975,7 +975,7 @@ def _listed(tools, version="2025-11-25"):
 
 def test_sad_every_public_name_is_verb_then_resource_and_unique(tmp_path):
     names = [entry["name"] for entry in _listed(_all_tools(tmp_path))]
-    assert len(names) == len(set(names)) == 74
+    assert len(names) == len(set(names)) == 75
     for name in names:
         verb, _, rest = name.partition("_")
         assert verb in N.VERBS and re.fullmatch(r"[a-z]+(_[a-z]+)*", rest), name

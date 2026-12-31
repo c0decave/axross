@@ -220,6 +220,8 @@ def trash_identical_folder(
         return FolderOutcome(False, "a backend of the group is not connected")
     if gone.backend_id == kept.backend_id and gone.path == kept.path:
         return FolderOutcome(False, "the folder to keep is the one to remove")
+    if any(CAS.other_machine(backend, e) for e in gone_entries):
+        return FolderOutcome(False, CAS.other_machine_reason())
     try:
         walked = _walk(backend, gone.path, cancel)
     except OSError as exc:

@@ -275,10 +275,11 @@ True when ``path`` looks like a zip / tar / 7z by extension.
 
 Return all saved bookmarks (list of :class:`Bookmark`).
 
-### `axross.add_bookmark(name: 'str', path: 'str', backend_name: 'str' = 'Local', profile_name: 'str' = '', icon_name: 'str' = 'bookmark') -> 'None'`
+### `axross.add_bookmark(name: 'str', path: 'str', backend_name: 'str' = 'Local', profile_name: 'str' = '', icon_name: 'str' = 'bookmark', kind: 'str' = 'folder') -> 'None'`
 
-Create a new bookmark. Idempotent on (path, backend_name). Raises
-OSError when the bookmarks file could not be written.
+Create a new bookmark; *kind* is "folder" or "document" (one file).
+Idempotent on (kind, path, backend_name). Raises ValueError for another
+kind and OSError when the bookmarks file could not be written.
 
 ### `axross.remove_bookmark(index: 'int') -> 'None'`
 
@@ -916,6 +917,70 @@ Example::
 
     text = axross.export_metadata(b, "/photos", fmt="csv", recursive=True,
                                   out="/tmp/photos-metadata.csv")
+
+### `axross.watermark_scan(backend: 'FileBackend | str | os.PathLike[str]', path: 'str | None' = None, *, recursive: 'bool' = False, pixels: 'bool' = True) -> 'FileReport | list[FileReport]'`
+
+Scan a file (or every supported file in a folder) for watermarks,
+tracking fingerprints, provenance / AI marks and signs of hidden data -
+what Watermark Spy shows. Never online, never changes anything.
+
+Pass a backend and a path, or just a local path. A file gives one
+``FileReport``; a folder a list of them (``recursive`` descends into
+subfolders). A report has ``name``, ``path``, ``kind``, ``findings``
+(each with ``category``, ``kind``, ``title``, ``severity``,
+``confidence``, ``evidence``, ``location``, ``heuristic``,
+``removable``), ``analysed``, ``skipped``, ``incomplete`` (detectors
+that did not finish), ``truncated``, ``error`` (set instead of raising
+for an unreadable file) and ``to_dict()``. Each file is parsed in a
+separate process bounded in time and memory; a remote file is read
+through a private temporary copy (up to the open-size limit).
+``pixels=False`` skips the picture checks that decode pixels. Evidence
+is text from the file: treat it as untrusted. A folder walk's notes
+(its limits, unreadable folders) are logged as warnings. Anything but
+a backend before a path raises ``TypeError``.
+
+Example::
+
+    r = axross.watermark_scan("/home/me/report.pdf")
+    for f in r.findings:
+        print(f.severity, f.title, f.where(), f.evidence)
+    for r in axross.watermark_scan(b, "/inbox", recursive=True):
+        print(r.name, len(r.findings), r.error)
+
+### `axross.watermark_clean(backend: 'FileBackend | str | os.PathLike[str]', path: 'str | None' = None, *, remove_provenance: 'bool' = False) -> 'CleanResult'`
+
+Write a cleaned copy of one file next to it - ``name.clean.ext``
+(``name.clean (1).ext`` if taken; nothing is ever overwritten) -
+without its identifying metadata, as Watermark Spy's *Make a Cleaned
+Copy…* does, without a dialog. The original is never written to.
+
+C2PA Content Credentials are kept unless ``remove_provenance=True``:
+they can prove where a picture, video or PDF comes from (removing them
+removes that proof), and they can identify the creator; kept ones no
+longer validate once other metadata is removed. Reviewer names and
+account IDs of Office files, annotation authors of PDFs and the
+metadata of embedded pictures are removed; visible watermarks, hidden
+text, comments, deleted text of tracked changes and other content stay
+in the copy (and are listed under ``remains``).
+
+Returns a ``CleanResult`` with ``output`` (the copy's path), ``error``
+(set instead of raising when no copy could be made), ``steps``,
+``removed`` / ``remains`` / ``new`` / ``unverified`` (findings of the
+original, as the copy's rescan saw them; ``unverified`` when the
+rescan did not finish), ``notes``, ``summary()`` (one line: whether
+the rescan found anything identifying), ``c2pa_present`` and
+``provenance`` (``"kept"`` / ``"removed"``; ``c2pa_text()`` says it
+when the file had C2PA), ``original_unchanged`` with ``original_check`` (how it
+was checked: ``sha256`` locally, the server's ``checksum`` or only
+``size+date`` remotely) and ``sha256`` of the copy. Audio / video
+need ffmpeg, PDFs pypdf. A folder raises ``IsADirectoryError``. On a
+profile flagged production it waits for the production countdown.
+
+Example::
+
+    res = axross.watermark_clean("/home/me/photo.jpg")
+    print(res.output, res.provenance, [f.title for f in res.removed])
+    axross.watermark_clean(b, "/share/report.pdf", remove_provenance=True)
 
 
 ## Safety + diagnostics

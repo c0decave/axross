@@ -4365,6 +4365,39 @@ def looks_like_svg(data: bytes) -> bool:
     return head[:1] == b"<" and b"<svg" in head.lower()
 
 
+def _logical_size(image: QImage) -> tuple[float, float]:
+    """The size of *image* as the page lays it out: in device-independent pixels (a diagram drawn for a
+    screen of twice the pixels is half as wide as its image)."""
+    size = image.deviceIndependentSize()
+    return size.width(), size.height()
+
+
+def _device_ratio() -> float:
+    """The primary screen's device pixel ratio (1 without one)."""
+    from PyQt6.QtGui import QGuiApplication
+
+    screen = QGuiApplication.primaryScreen()
+    return float(screen.devicePixelRatio()) if screen is not None else 1.0
+
+
+def _diagram_scale(plain: bytes) -> tuple[float, int]:
+    """``(scale, edge)`` for svg_worker.render_png: a Mermaid diagram (core.mermaid's SVG, which says its own size)
+    is drawn at the screen's device pixel ratio (at most 3) - ``edge`` its longer side then; any other SVG at
+    its own size (edge -IMAGE_PIXELS ** 0.5, scale 1)."""
+    own = -int(IMAGE_PIXELS ** 0.5)
+    head = plain[:600]
+    if b'<svg xmlns="http://www.w3.org/2000/svg" width="' not in head or b'<desc id="axross-mermaid-source">' not in plain[:2000]:
+        return 1.0, own
+    size = re.match(rb'<svg xmlns="http://www.w3.org/2000/svg" width="(\d{1,5})" height="(\d{1,5})"', head)
+    scale = max(1.0, min(3.0, _device_ratio()))
+    if not size or scale <= 1.0:
+        return 1.0, own
+    width, height = int(size.group(1)), int(size.group(2))
+    if width * height * scale * scale > IMAGE_PIXELS:
+        return 1.0, own
+    return scale, max(1, round(max(width, height) * scale))
+
+
 def _draw_svg(plain: bytes, budget: dict | None):
     """``(QImage, None)`` of the SVG *plain* (what it names checked) at its
     own size (at most IMAGE_PIXELS), or ``(None, why)``: through
@@ -4375,6 +4408,7 @@ def _draw_svg(plain: bytes, budget: dict | None):
     why = svg_gate.svg_expansion(plain, doctype=True)
     if why is not None:
         return None, tr("not drawn: {why}").format(why=why)
+    scale, edge = _diagram_scale(plain)
     seconds = svg_worker.RENDER_SECONDS
     if budget is not None:
         with budget["lock"]:
@@ -4384,7 +4418,7 @@ def _draw_svg(plain: bytes, budget: dict | None):
         return None, tr("not drawn: the page's drawings took their time")
     started = time.monotonic()
     try:
-        png = svg_worker.render_png(plain, -int(IMAGE_PIXELS ** 0.5), svg_gate.options_value(), seconds)
+        png = svg_worker.render_png(plain, edge, svg_gate.options_value(), seconds)
     except svg_worker.SvgTooSlow:
         return None, tr("not drawn: it takes too long")
     except svg_worker.SvgFailed as exc:
@@ -4396,6 +4430,8 @@ def _draw_svg(plain: bytes, budget: dict | None):
     image = QImage.fromData(png, "PNG")
     if image.isNull():
         return None, tr("not an image")
+    if scale > 1.0:
+        image.setDevicePixelRatio(scale)  # (its logical size is the SVG's own: sharp on a screen of more pixels)
     return image, None
 
 
@@ -5255,8 +5291,36 @@ class MarkdownBrowser(QTextBrowser):
 
             action = menu.addAction(tr("Copy Code Block"))
             action.triggered.connect(lambda: QApplication.clipboard().setText(code))
+        source = self.mermaid_source_at(event.pos())
+        if source:
+            from PyQt6.QtWidgets import QApplication
+
+            action = menu.addAction(tr("Copy Mermaid Source"))
+            action.triggered.connect(lambda: QApplication.clipboard().setText(source))
         menu.exec(event.globalPos())
         menu.deleteLater()
+
+    def mermaid_source_at(self, point) -> str:
+        """The mermaid source of the drawn diagram at *point* (its picture is an SVG that carries it:
+        core.mermaid.source_of), else empty."""
+        block = self.cursorForPosition(point).block()
+        it = block.begin()
+        while not it.atEnd():
+            fmt = it.fragment().charFormat()
+            if fmt.isImageFormat():
+                name = fmt.toImageFormat().name()
+                if name.startswith("data:image/svg+xml;base64,") and len(name) < 12_000_000:
+                    import base64
+
+                    from core import mermaid
+                    try:
+                        found = mermaid.source_of(base64.b64decode(name.partition(",")[2]).decode("utf-8", "replace"))
+                    except ValueError:
+                        found = None
+                    if found:
+                        return found
+            it += 1
+        return ""
 
 
 def _plain_label() -> QLabel:
@@ -5489,7 +5553,7 @@ class MarkdownView(QWidget):
         # (the theme: its colours go into the page made now - the ground is painted when it is shown)
         self.theme = dark = self._look()
         self.dark = bool(dark)
-        self._theme_ground = dark if self._chosen_theme() is not None else None
+        self._theme_ground = dark if self._grounded() else None
         toggled = frozenset(self.folds)
         generation = self._page_begun()
         # (a copy under way when the page is made anew: said, not dropped silently - until the next page)
@@ -8176,11 +8240,11 @@ class MarkdownView(QWidget):
                 if image.name() not in self.originals and natural is not None:
                     # (a placeholder - not found, being read: its own size, its words
                     # readable; "Image not sho…x" in the 64 pixels asked of the image)
-                    want_w, want_h = natural.width(), natural.height()
+                    want_w, want_h = _logical_size(natural)
                 else:
-                    want_w = asked_w or (natural.width() if natural is not None else 0)
-                    want_h = asked_h or (want_w * natural.height() / max(1, natural.width())
-                                         if natural is not None else 0)
+                    own_w, own_h = _logical_size(natural) if natural is not None else (0, 0)
+                    want_w = asked_w or own_w  # (logical: a diagram of a screen of more pixels is not stretched)
+                    want_h = asked_h or (want_w * own_h / max(1, own_w) if natural is not None else 0)
                 if want_w > 0:
                     cursor.setPosition(piece.position())
                     table = cursor.currentTable()
@@ -8491,6 +8555,14 @@ class MarkdownView(QWidget):
 
         return hub().theme()
 
+    def _grounded(self) -> bool:
+        """Whether the page paints its theme's ground itself: when one is chosen - and always in axross-markdown,
+        where the whole window changes with the theme at once (ui.markdown_chrome): the old page keeps its own
+        colours until the new one is shown, never its text on the new ground."""
+        from ui.markdown_theme_ui import standalone
+
+        return self._chosen_theme() is not None or standalone()
+
     def _look(self):
         """The page's theme: the one chosen, else Light or Dark as the window's palette is."""
         from core.markdown_themes import for_dark
@@ -8506,7 +8578,7 @@ class MarkdownView(QWidget):
         if self._look() is self.theme:
             # (the theme the page shows already - Light chosen while "auto" showed Light: the ground's colours
             # the theme's own now, or the window's again; the selection stayed Qt's, 3.69:1)
-            want = self.theme if self._chosen_theme() is not None else None
+            want = self.theme if self._grounded() else None
             if want is not getattr(self, "_theme_ground", None):
                 self._theme_ground = want
                 if not self._rendering:  # (a page being made: painted with it)
@@ -8526,7 +8598,7 @@ class MarkdownView(QWidget):
         else:
             self.theme = self._look()
             self.dark = bool(self.theme)
-            self._theme_ground = self.theme if self._chosen_theme() is not None else None
+            self._theme_ground = self.theme if self._grounded() else None
             self._paint_ground()
 
     def _paint_ground(self) -> None:
@@ -8540,8 +8612,15 @@ class MarkdownView(QWidget):
 
         if want is None:
             self.browser.setPalette(QPalette())  # (the window's again: nothing set of its own)
+            self.browser.setStyleSheet("")
         else:
             self.browser.setPalette(page_palette(want, self.palette()))
+            # (a style sheet beats a palette: axross's application style sheet gave the page its own white
+            # ground and the theme's light text on it - the page's colours as a style sheet of its own)
+            page = want.page
+            self.browser.setStyleSheet(
+                f"QTextBrowser {{ background-color: {page['page_bg']}; color: {page['text']}; "
+                f"selection-background-color: {page['selection_bg']}; selection-color: {page['selection_fg']}; }}")
         for bar in (self.browser.verticalScrollBar(), self.browser.horizontalScrollBar()):
             # (the page's scroll bars in its theme: a dark page kept the window's - a white handle)
             bar.setStyleSheet(scroll_bar_style(want) if want is not None else "")
@@ -8690,13 +8769,16 @@ class MarkdownView(QWidget):
         """*image* as shown: at most :meth:`room` wide."""
         room = self.room()
         self.fitted_to = room
-        if image.width() > room:  # (wider than the view: shown at its width)
-            return image.scaledToWidth(room, Qt.TransformationMode.SmoothTransformation)
+        ratio = image.devicePixelRatio()  # (a diagram drawn for a screen of more pixels: its width in them)
+        if image.width() > room * ratio:  # (wider than the view: shown at its width)
+            fitted = image.scaledToWidth(round(room * ratio), Qt.TransformationMode.SmoothTransformation)
+            fitted.setDevicePixelRatio(ratio)
+            return fitted
         return image
 
     def shown_width(self, name: str) -> int:
         found = self.images.get(name)
-        return found.width() if isinstance(found, QImage) else 0
+        return round(_logical_size(found)[0]) if isinstance(found, QImage) else 0
 
     def fit_later(self) -> None:
         """The view's width changed: the text's margins and its images are
@@ -8717,7 +8799,7 @@ class MarkdownView(QWidget):
         for name, original in self.originals.items():
             fitted = self._fitted(original)
             if self.images.get(name) is not fitted and (
-                    fitted.width() != self.shown_width(name)):
+                    round(_logical_size(fitted)[0]) != self.shown_width(name)):
                 self.images[name] = fitted
                 document.addResource(QTextDocument.ResourceType.ImageResource.value, QUrl(name), fitted)
                 changed = True
@@ -8749,7 +8831,7 @@ class MarkdownView(QWidget):
 
             text = markdown_doc.clean(renderable(self.markdown.replace("\r\n", "\n").replace("\r", "\n"))[0])
             copy.setDefaultStyleSheet(style_sheet(False))
-            copy.setHtml(to_html(markdown_doc.parse(text), dark=False))
+            copy.setHtml(to_html(markdown_doc.parse(text), dark=False, diagrams=False))  # (the window's thread)
         else:
             copy.setHtml(self.browser.document().toHtml())
         copy.setDefaultFont(self.browser.document().defaultFont())

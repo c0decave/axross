@@ -246,6 +246,10 @@ class ConnectionDialog(QDialog):
 
         install_help_key(self, "connections")
 
+    def as_new(self) -> None:
+        """The profile the form was filled from is not a saved one: Save and Connect make it."""
+        self._loaded_profile_name = None
+
     def _start_clone(self, source: ConnectionProfile) -> None:
         """Clone mode: the form for a new profile, filled with every setting
         of *source* (core.profiles.clone_profile) under a free name, which is

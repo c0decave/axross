@@ -13,8 +13,11 @@ its Bookmarks menu.
 Files and folders dragged from a file pane can be dropped here as well:
 folders dropped on empty space, onto a group or between entries become
 bookmarks there (:pyattr:`BookmarkSidebar.bookmark_drop_requested`), and
-anything dropped onto a bookmark is moved (Ctrl: copied) into the
+anything dropped onto a folder bookmark is moved (Ctrl: copied) into the
 bookmarked folder (:pyattr:`BookmarkSidebar.transfer_drop_requested`).
+Files dropped anywhere else (empty space, a group, between entries, the
+Documents heading or a document bookmark) become document bookmarks
+(:pyattr:`BookmarkSidebar.document_drop_requested`).
 A Smart Folder (a saved Find Files search) is no folder: a click on it
 asks the main window to run the search, and nothing is dropped into it.
 The sidebar only reads the drag payload and its own tree - it never
@@ -25,16 +28,21 @@ thread. Payloads from other programs (text, URLs) are ignored.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
+import os
 from html import escape
 
 from PyQt6.QtCore import QItemSelectionModel, QRect, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QDialog,
     QDockWidget,
+    QInputDialog,
     QLabel,
+    QLineEdit,
     QMenu,
     QMessageBox,
     QPushButton,
@@ -48,6 +56,7 @@ from PyQt6.QtWidgets import (
 from core.bookmarks import (
     KIND_TERMINAL,
     LOCAL_SHELL,
+    SECTION_DOCUMENTS,
     SECTION_FOLDERS,
     SECTION_SHELLS,
     Bookmark,
@@ -173,6 +182,9 @@ class _BookmarkTree(QTreeWidget):
         item = self.itemAt(pos)
         node = item.data(0, _NODE_ROLE) if item is not None else None
         if node is None:
+            if (item is not None and item.data(0, _SECTION_ROLE) == SECTION_SHELLS
+                    and not payload["dirs"]):
+                return None  # a file is no shell
             where, rect = "end", self.viewport().rect()
         else:
             rect = self.visualItemRect(item)
@@ -181,8 +193,9 @@ class _BookmarkTree(QTreeWidget):
                 where = "above"
             elif pos.y() > rect.bottom() - margin:
                 where = "below"
-            elif isinstance(node, Bookmark) and node.is_smart_folder:
-                # A saved search is no folder: nothing can be moved into it.
+            elif isinstance(node, Bookmark) and (node.is_smart_folder or node.is_document):
+                # A saved search or a file is no folder: nothing can be
+                # moved into it.
                 where = "above" if pos.y() < rect.center().y() else "below"
             else:
                 where = "into" if isinstance(node, BookmarkGroup) else "onto"
@@ -192,15 +205,15 @@ class _BookmarkTree(QTreeWidget):
                 if where == "onto" or not payload["dirs"]:
                     return None
                 return payload, node, where, rect
-            # Files can only go INTO a bookmark; near its edge they still do.
+            # Files can only go INTO a folder bookmark; near its edge they
+            # still do.
             if (
                 isinstance(node, Bookmark)
                 and not node.is_smart_folder
+                and not node.is_document
                 and (where == "onto" or not payload["dirs"])
             ):
                 return payload, node, "onto", rect
-        if not payload["dirs"]:
-            return None  # only folders can be bookmarked
         return payload, node, where, rect
 
     def _set_drop_marker(self, marker: tuple[QRect, str] | None) -> None:
@@ -308,7 +321,7 @@ class _DropHint(QLabel):
     @staticmethod
     def _folders(event) -> dict | None:
         payload = decode_transfer_payload(event.mimeData())
-        return payload if payload is not None and payload["dirs"] else None
+        return payload if payload is not None and payload["paths"] else None
 
     def dragEnterEvent(self, event) -> None:
         self.dragMoveEvent(event)
@@ -344,6 +357,10 @@ class BookmarkTreeEditing:
     (:class:`ui.bookmark_manager_dialog.BookmarkManagerDialog`), so both
     edit the one store the same way.
 
+    Signals ``document_action`` (``"open"`` / ``"edit"`` / ``"folder"``, the
+    document bookmark) and ``document_drop_requested`` are declared by the
+    class mixing it in as well.
+
     The class mixing it in builds ``_tree`` (a :class:`_BookmarkTree`),
     ``_hint`` (shown when there is nothing), sets ``_manager``,
     ``_terminal_profiles`` and ``_rebuilding`` and declares the signals
@@ -352,11 +369,15 @@ class BookmarkTreeEditing:
 
     #: Shells (the heading of the terminal bookmarks) is unfolded.
     _shells_expanded = True
+    #: Documents (the heading of the document bookmarks) is unfolded.
+    _documents_expanded = True
 
     def rebuild(self) -> None:
         """Rebuild the tree from the manager: the folder bookmarks, then the
-        shell bookmarks under a heading of their own, **Shells** - one tree
-        in the store (core.bookmarks.in_section), two sections on screen."""
+        shell and document bookmarks under headings of their own, **Shells**
+        and **Documents** - one tree in the store (core.bookmarks.in_section),
+        three sections on screen. A heading shows only with something under
+        it."""
         self._rebuilding = True
         try:
             self._tree.clear()
@@ -365,23 +386,35 @@ class BookmarkTreeEditing:
             self._tree.setVisible(bool(nodes))
             root = self._tree.invisibleRootItem()
             self._add_nodes(root, section_nodes(nodes, SECTION_FOLDERS), SECTION_FOLDERS)
-            shells = section_nodes(nodes, SECTION_SHELLS)
-            if shells:
-                heading = QTreeWidgetItem(root)
-                heading.setText(0, tr("Shells"))
-                heading.setIcon(0, icon("terminal", 32))
-                heading.setData(0, _SECTION_ROLE, SECTION_SHELLS)
-                heading.setToolTip(0, tr("Shell bookmarks: ☆ in a terminal pane's header, or "
-                                         "Bookmark this Shell… in its right-click menu"))
-                # A heading takes a drop (onto the top level), it is not dragged.
-                heading.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsDropEnabled)
-                font = heading.font(0)
-                font.setBold(True)
-                heading.setFont(0, font)
-                self._add_nodes(heading, shells, SECTION_SHELLS)
-                heading.setExpanded(self._shells_expanded)
+            self._add_section(
+                root, nodes, SECTION_SHELLS, tr("Shells"), "terminal",
+                tr("Shell bookmarks: ☆ in a terminal pane's header, or "
+                   "Bookmark this Shell… in its right-click menu"), self._shells_expanded)
+            self._add_section(
+                root, nodes, SECTION_DOCUMENTS, tr("Documents"), "file",
+                tr("Document bookmarks: right-click a file, or drag it here"),
+                self._documents_expanded)
         finally:
             self._rebuilding = False
+
+    def _add_section(self, root, nodes: list, section: str, title: str, icon_name: str,
+                     tip: str, expanded: bool) -> None:
+        """The heading of *section* with its entries; nothing when empty."""
+        entries = section_nodes(nodes, section)
+        if not entries:
+            return
+        heading = QTreeWidgetItem(root)
+        heading.setText(0, title)
+        heading.setIcon(0, icon(icon_name, 32))
+        heading.setData(0, _SECTION_ROLE, section)
+        heading.setToolTip(0, tip)
+        # A heading takes a drop (onto the top level), it is not dragged.
+        heading.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsDropEnabled)
+        font = heading.font(0)
+        font.setBold(True)
+        heading.setFont(0, font)
+        self._add_nodes(heading, entries, section)
+        heading.setExpanded(expanded)
 
     def _decorate_item(self, item: QTreeWidgetItem, node) -> None:
         """More columns for *node*'s row; the sidebar shows the name only."""
@@ -429,7 +462,8 @@ class BookmarkTreeEditing:
                     + (f"<br>{_html_escape(node.path)}" if node.path else ""),
                 )
             else:
-                item.setIcon(0, icon(node.icon_name or "bookmark", 32, node.color))
+                default = "file" if node.is_document else "bookmark"
+                item.setIcon(0, icon(node.icon_name or default, 32, node.color))
                 # Qt renders tooltips as rich text, so escape every value.
                 item.setToolTip(
                     0,
@@ -508,8 +542,12 @@ class BookmarkTreeEditing:
     def _on_expanded(self, item: QTreeWidgetItem, expanded: bool) -> None:
         if self._rebuilding:
             return
-        if item.data(0, _SECTION_ROLE) == SECTION_SHELLS:
+        section = item.data(0, _SECTION_ROLE)
+        if section == SECTION_SHELLS:
             type(self)._shells_expanded = expanded  # (for this run: no store change)
+            return
+        if section == SECTION_DOCUMENTS:
+            type(self)._documents_expanded = expanded
             return
         node = item.data(0, _NODE_ROLE)
         if isinstance(node, BookmarkGroup):
@@ -528,7 +566,7 @@ class BookmarkTreeEditing:
 
     def _section_of(self, node) -> str:
         """The section of *node*'s row: the current row's when it shows
-        *node* (a group may be shown in both), else its first row's."""
+        *node* (a group may be shown in several), else its first row's."""
         tree = self._tree
         item = tree.currentItem()
         if item is None or item.data(0, _NODE_ROLE) is not node:
@@ -541,7 +579,7 @@ class BookmarkTreeEditing:
                 it += 1
         while item is not None:
             if item.data(0, _SECTION_ROLE):
-                return SECTION_SHELLS
+                return item.data(0, _SECTION_ROLE)
             item = item.parent()
         return SECTION_FOLDERS
 
@@ -637,12 +675,25 @@ class BookmarkTreeEditing:
                   lambda: self._delete_nodes(nodes), "x")
             return menu
         is_group = isinstance(node, BookmarkGroup)
+        is_document = not is_group and node.is_document
+        if is_document:
+            entry(menu, tr("&Open"), lambda: self.document_action.emit("open", node))
+            entry(menu, tr("Edit &File"), lambda: self.document_action.emit("edit", node),
+                  "edit")
+            entry(menu, tr("&Show in Folder"),
+                  lambda: self.document_action.emit("folder", node))
+            entry(menu, tr("&Copy Path"), lambda: self._copy_path(node))
+            menu.addSeparator()
+            entry(menu, tr("Re&name…"), lambda: self._rename_node(node))
         if is_group:
             entry(menu, tr("New Group &Inside"), lambda: self._new_group(node), "folder")
             entry(menu, tr("New &Terminal Bookmark…"),
                   lambda: self._new_terminal_bookmark(node), "terminal")
             menu.addSeparator()
-        entry(menu, tr("&Edit…"), lambda: self._edit_node(node), "edit")
+        if is_document:
+            entry(menu, tr("Bookmark Prope&rties…"), lambda: self._edit_node(node))
+        else:
+            entry(menu, tr("&Edit…"), lambda: self._edit_node(node), "edit")
         menu.addSeparator()
         siblings = self._siblings_of(node)
         pos = next(i for i, s in enumerate(siblings) if s is node)
@@ -654,7 +705,8 @@ class BookmarkTreeEditing:
         if is_group:
             self._add_sort_menu(menu, node)
         menu.addSeparator()
-        entry(menu, tr("&Delete Group") if is_group else tr("&Delete"),
+        label = tr("&Delete Group") if is_group else tr("&Delete")
+        entry(menu, tr("&Delete Bookmark") if is_document else label,
               lambda: self._delete_node(node), "x")
         return menu
 
@@ -680,6 +732,46 @@ class BookmarkTreeEditing:
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------
+    def _copy_path(self, node) -> None:
+        QApplication.clipboard().setText(node.path)
+
+    def _rename_node(self, node) -> None:
+        title = tr("Rename Group") if isinstance(node, BookmarkGroup) else tr("Rename Bookmark")
+        name, ok = QInputDialog.getText(
+            self, title, tr("New name:"), QLineEdit.EchoMode.Normal, node.name
+        )
+        name = name.strip()
+        if not ok or not name or name == node.name:
+            return
+        try:
+            if isinstance(node, BookmarkGroup):
+                self._manager.update_group(node, name=name)
+            else:
+                renamed = dataclasses.replace(node, name=name)
+                self._manager.update_bookmark(node, renamed)  # takes node's place
+                node = renamed
+        except KeyError as exc:
+            log.debug("bookmark rename ignored: %s", exc)
+            return
+        self.rebuild()
+        self.select_node(node)
+        self.changed.emit()
+
+    def select_node(self, node) -> None:
+        """Select and show the row of *node* (none when it is not shown)."""
+        it = QTreeWidgetItemIterator(self._tree)
+        while it.value():
+            item = it.value()
+            if item.data(0, _NODE_ROLE) is node:
+                parent = item.parent()
+                while parent is not None:
+                    parent.setExpanded(True)
+                    parent = parent.parent()
+                self._tree.clearSelection()
+                self._tree.setCurrentItem(item)
+                self._tree.scrollToItem(item)
+                return
+            it += 1
     def _after_change(self) -> None:
         self.rebuild()
         self.changed.emit()
@@ -738,8 +830,7 @@ class BookmarkTreeEditing:
                 self.transfer_drop_requested.emit(paths, source_pane_id, target, is_move)
             return
         folders = list(payload["dirs"])
-        if not folders:
-            return
+        files = [p for p in paths if p not in set(folders)]
         group, index = None, None
         try:
             if where == "into" and isinstance(target, BookmarkGroup):
@@ -751,7 +842,10 @@ class BookmarkTreeEditing:
                 index = position if where == "above" else position + 1
         except (KeyError, StopIteration):
             group, index = None, None
-        self.bookmark_drop_requested.emit(folders, source_pane_id, group, index)
+        if folders:
+            self.bookmark_drop_requested.emit(folders, source_pane_id, group, index)
+        if files:
+            self.document_drop_requested.emit(files, source_pane_id, group, index)
 
     def _new_group(self, parent: BookmarkGroup | None) -> None:
         dialog = GroupEditDialog(parent=self)
@@ -838,10 +932,18 @@ class BookmarkTreeEditing:
             )
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
+            changed = dialog.result_bookmark()
+            if changed.is_document:
+                path = changed.path
+                if changed.backend_name == "Local" and ".." not in path.split(os.sep):
+                    path = os.path.normpath(path)
+                taken = self._manager.find(path, changed.backend_name, changed.kind)
+                if taken is not None and taken is not node:
+                    QMessageBox.information(self, tr("Edit Bookmark"), as_written(
+                        tr("Already bookmarked as '{name}'.").format(name=taken.name)))
+                    return
             try:
-                self._manager.update_bookmark(
-                    node, dialog.result_bookmark(), group=dialog.result_group()
-                )
+                self._manager.update_bookmark(node, changed, group=dialog.result_group())
             except KeyError as exc:
                 QMessageBox.warning(self, tr("Edit Bookmark"), tr("Could not save changes: {error}").format(error=exc))
                 return
@@ -862,6 +964,8 @@ class BookmarkTreeEditing:
             parts.append(tr("{count} groups").format(count=groups) if groups > 1
                          else tr("1 group"))
         text = tr("Delete {what}?").format(what=tr(" and ").join(parts))
+        if any(isinstance(n, Bookmark) and n.is_document for n in nodes):
+            text += "\n\n" + tr("Only the bookmarks are removed: no file is deleted.")
         if groups:
             text += "\n\n" + tr(
                 "The bookmarks inside a deleted group are kept and move up one level."
@@ -900,6 +1004,8 @@ class BookmarkTreeEditing:
             where = "" if node.is_smart_folder or not node.path else f"\n{node.path}"
             text = tr("Delete this bookmark?\n\n{name}").format(name=node.name) + where
             title = tr("Delete Bookmark")
+            if node.is_document:
+                text += "\n\n" + tr("Only the bookmark is removed: the file itself stays.")
         reply = QMessageBox.question(
             self,
             title,
@@ -927,6 +1033,11 @@ class BookmarkSidebar(BookmarkTreeEditing, QDockWidget):
     # Items dragged from a pane onto a bookmark:
     # (paths, source pane id, Bookmark, move? - False when Ctrl copies).
     transfer_drop_requested = pyqtSignal(list, str, object, bool)
+    # Files dragged from a pane into the bookmarks: (paths, source pane id,
+    # group or None for the top level, index or None to append).
+    document_drop_requested = pyqtSignal(list, str, object, object)
+    # ("open" | "edit" | "folder", a document Bookmark).
+    document_action = pyqtSignal(str, object)
 
     def __init__(
         self, bookmark_manager: BookmarkManager, parent=None, *, terminal_profiles=None,

@@ -56,6 +56,7 @@ from models.file_table_model import (
     FileTableModel,
     prepare_listing,
 )
+from ui import notepad_icon  # noqa: F401 - registers the menus' "notepad"
 from ui.column_fit import detach_header_selection, enable_horizontal_scroll
 from ui.format_utils import backend_label
 from core.remote_name import sanitize_for_display
@@ -142,6 +143,7 @@ CONTEXT_COMMANDS: dict[str, tuple[str | None, str | None]] = {
     "identify": ("file", None),
     "identify-folder": ("folder", None),
     "analyse-sift": ("analysis", None),
+    "analyse-app": ("android", None),
     "analyse-folder-sift": ("analysis", None),
     "disk-image": ("disk-usage", None),
     "checksum": ("shield", None),
@@ -153,6 +155,7 @@ CONTEXT_COMMANDS: dict[str, tuple[str | None, str | None]] = {
     "metadata": ("metadata", None),
     "metadata-remove": ("metadata", None),
     "metadata-export": ("metadata", None),
+    "watermark-spy": ("shield", None),
     "duplicates": ("duplicates", "Ctrl+Shift+D"),
     "find-files": ("find-index", None),
     # this folder
@@ -165,6 +168,10 @@ CONTEXT_COMMANDS: dict[str, tuple[str | None, str | None]] = {
     "trash-browser": ("trash", None),
     "terminal": ("terminal", None),
     "external-terminal": ("terminal", None),
+    # our editor (core.notepad)
+    "notepad-here": ("notepad", None),
+    "open-notepad": ("notepad", None),
+    "edit-notepad": ("notepad", None),
     "android-device": ("android", None),
     "fuse-ro": (None, None),
     "fuse-rw": (None, None),
@@ -1401,7 +1408,7 @@ def _human_size(size: int) -> str:
     return FileItem(name="", size=size).size_human
 
 
-_DEFAULT_COLUMN_WIDTHS = {1: 90, 2: 150, 3: 110, 4: 150}
+_DEFAULT_COLUMN_WIDTHS = {1: 100, 2: 150, 3: 110, 4: 150}
 # How many rows the content-width measurement reads, and how many of the
 # longest texts per column it measures exactly. A listing larger than
 # _MEASURE_ROWS is judged by its first rows in the current sort order.
@@ -1447,6 +1454,7 @@ class FilePaneWidget(QWidget):
     #: A writability check's answer, from its thread: (backend, path, answer).
     _writable_probed = pyqtSignal(object, str, bool, int)
     bookmark_requested = pyqtSignal(str, str)  # path, backend_name
+    document_bookmark_requested = pyqtSignal(list)  # file paths of this pane
     close_requested = pyqtSignal()  # user clicked X on pane
     set_as_target_requested = pyqtSignal()  # user wants this pane as target
     # dragged_pane_id, target_pane, position ("left"/"right"/"top"/"bottom")
@@ -1656,6 +1664,16 @@ class FilePaneWidget(QWidget):
         header_layout.addWidget(self._btn_close)
 
         layout.addLayout(header_layout)
+
+        # How the connection was made, when axross had to find a way in (a VM: core.vm.access);
+        # plain text, hidden when empty.
+        from ui.elided_label import WrapAnywhereLabel as _Wrap
+
+        self._banner = _Wrap("")
+        self._banner.setObjectName("axPaneBanner")
+        self._banner.setProperty("role", "muted")
+        self._banner.hide()
+        layout.addWidget(self._banner)
 
         # Path bar
         path_bar = QHBoxLayout()
@@ -3013,6 +3031,57 @@ class FilePaneWidget(QWidget):
         dlg.start()
         return dlg
 
+    def open_watermark_spy(self):
+        """Watermark Spy on the selection (files and folders) or, with nothing
+        selected, on this folder (docs/WATERMARK-SPY.md); returns the window."""
+        from ui.watermark_spy import WatermarkSpyDialog
+
+        targets: list[tuple[str, bool]] = []
+        for item in self.selected_file_items():
+            path = self._safe_item_path(item, warn=False)
+            if path is not None:
+                targets.append((path, bool(item.is_dir)))
+        if not targets:
+            targets = [(self._current_path, True)]
+        dlg = WatermarkSpyDialog(self._backend, targets, parent=self)
+        dlg.changed.connect(lambda: self.refresh_after_change(quiet=True))
+        dlg.open_at.connect(self._watermark_open_at)
+        self.metadata_dialogs.append(dlg)
+        dlg.destroyed.connect(
+            lambda _obj=None, d=dlg: self.metadata_dialogs.remove(d)
+            if d in self.metadata_dialogs
+            else None
+        )
+        dlg.show()
+        dlg.start()
+        return dlg
+
+    def _watermark_open_at(self, path: str, page: int, offset: int) -> None:
+        """Show *path* where Watermark Spy found something: a PDF at *page*
+        (1-based) in the media viewer, else the hex viewer at *offset*."""
+        from ui import viewer_window as VW
+
+        if page > 0 and path.lower().endswith(".pdf"):
+            from core import media_collect as MC
+            from ui.media_viewer import START_BROWSE, MediaViewerDialog, MediaViewOptions
+
+            options = MediaViewOptions(kinds=frozenset({MC.PDF}), start_mode=START_BROWSE,
+                                       start_page=page - 1)
+            folder = self._backend.parent(path)
+            name = path.rsplit(self._backend.separator(), 1)[-1]
+            dialog = MediaViewerDialog(self._backend, folder, options, only_names={name},
+                                       include_hidden=True, parent=self.window(),
+                                       source_pane=self)
+            dialog.show()
+            dialog.start()
+            return
+        from ui.hex_editor import HexEditorDialog
+
+        dialog = HexEditorDialog(self._backend, path, parent=VW.owner_window(self),
+                                 read_only=True, background=True,
+                                 start_offset=max(0, offset))
+        VW.show_independent(dialog)
+
     def show_disk_image(self, path: str | None = None):
         """Disk Image…: the partitions and file systems of the selected
         image, with a loop mount for a local one (ui/disk_image_dialog.py).
@@ -3915,6 +3984,13 @@ class FilePaneWidget(QWidget):
         if current_index is not None:
             sel.setCurrentIndex(current_index, flags.NoUpdate)
 
+    def selected_file_paths(self) -> list[str]:
+        """The paths of the selected entries that are no folders (a name
+        the backend's paths cannot take is left out)."""
+        paths = (self._safe_item_path(item, warn=False)
+                 for item in self.selected_file_items() if not item.is_dir)
+        return [path for path in paths if path is not None]
+
     def selected_file_items(self) -> list[FileItem]:
         """Return FileItem objects for selected rows."""
         return [item for item in self._selected_source_items() if not item.is_nav]
@@ -3929,6 +4005,13 @@ class FilePaneWidget(QWidget):
         theme's muted colour; off: drawn like every other entry."""
         self._model.highlight_hidden = highlight
         self._model.hidden_color = colour
+
+    def set_banner(self, text: str, tooltip: str = "") -> None:
+        """A short note under the header (how a VM was reached and what axross did to get in);
+        ``""`` hides it."""
+        self._banner.setText(text)
+        self._banner.setToolTip(tooltip)
+        self._banner.setVisible(bool(text))
 
     def set_proxy_info(self, text: str, tooltip: str = "") -> None:
         """Show the proxy route in the status bar; ``""`` hides it."""
@@ -4201,7 +4284,7 @@ class FilePaneWidget(QWidget):
         from core import tags as T
 
         paths = self.selected_items()
-        if not paths:
+        if not paths or self._vm_tag_refused():
             return
         store = T.store()
         backend = self._backend.name
@@ -4212,10 +4295,24 @@ class FilePaneWidget(QWidget):
             store.tag_many(backend, self.profile_name, paths, name)
         self._tags_changed()
 
+    def _vm_tag_refused(self) -> bool:
+        """No tag on a virtual machine: the connection is temporary. Said in the status bar."""
+        from core.operation_journal import is_temporary_vm
+
+        if not is_temporary_vm(self._backend):
+            return False
+        bar = getattr(self.window(), "statusBar", None)
+        if bar is not None:
+            bar().showMessage(tr("Files on a virtual machine are not tagged: the connection is "
+                                 "temporary."), 8000)
+        return True
+
     def new_tag_for_selection(self) -> None:
         from core import tags as T
         from ui.tag_ui import ask_new_tag
 
+        if self._vm_tag_refused():
+            return
         tag = ask_new_tag(self)
         if tag is None:
             return
@@ -4955,6 +5052,11 @@ class FilePaneWidget(QWidget):
                 with_entry("open-root", tr("Open as root…"),
                            lambda: self._open_as_root(single_path))
             archive = self._add_archive_actions(with_entry, single, single_path)
+        # Our editor, for one or several local files (folders selected with
+        # them go along: a new tab there).
+        if files and not hostile and self._notepad_offered():
+            with_entry("open-notepad", tr("axross-&notepad"),
+                       lambda _checked=False: self.open_in_notepad())
         # Only for a selection with something to view: a folder (its media
         # are collected) or an image, PDF or video - not for a README.md.
         if any(_may_hold_media(item) for item in selected):
@@ -5005,6 +5107,18 @@ class FilePaneWidget(QWidget):
         # reason, where the connection has no shell. External Terminal and
         # Shell History ▸ are under More.
         self._add_terminal_actions(menu, external=False, history=False)
+        # Text files: our editor in the first level too (Open With has it for
+        # any file) - after the terminal: only ui.menu_order's first entries
+        # stand ahead of Open Terminal Here.
+        if files and not dirs and not hostile and self._notepad_offered() \
+                and all(self._is_text_name(item) for item in files):
+            entry("edit-notepad", tr("Open in Notepad"),
+                  lambda _checked=False: self.open_in_notepad())
+        # (on a folder or the empty space; on files: Open in Notepad above)
+        if not files and self._notepad_offered():
+            here = entry("notepad-here", tr("Start Notepad Here"),
+                         lambda _checked=False: self.start_notepad_here())
+            here.setToolTip(tr("Start axross-notepad with a new empty tab in this folder"))
 
         # -- clipboard / edit and transfer, one group (with a group of its
         # own each the longest menu no longer fit 1024x600). Paste is
@@ -5121,6 +5235,13 @@ class FilePaneWidget(QWidget):
         more_entry("media-view", tr("View Media…"), lambda _checked=False: self.view_media())
         # The name of View → Bookmarks → Bookmark This Folder (F8).
         more_entry("bookmark", tr("&Bookmark This Folder"), self._add_bookmark)
+        marked = [] if hostile else self.selected_file_paths()
+        if marked:
+            label = (tr("Bookmark &Document") if len(marked) == 1
+                     else tr("Bookmark {n} &Documents").format(n=len(marked)))
+            more_entry("bookmark", label,
+                       lambda _checked=False, p=marked:
+                       self.document_bookmark_requested.emit(p))
         more_entry("trash-browser", tr("Show Trash…"), self._show_trash_browser)
         group(more)
         # The paths alone, as text (Copy - Ctrl+C - marks the entries for
@@ -5153,6 +5274,8 @@ class FilePaneWidget(QWidget):
         ):
             meta_entry(command, tr(label),
                        lambda _checked=False, a=meta_action: self.open_metadata(a))
+        meta_entry("watermark-spy", tr("&Watermark Spy…"),
+                   lambda _checked=False: self.open_watermark_spy())
         attach(metadata, "metadata-menu", target=more)
         group(more)
         self._add_terminal_actions(more, embedded=False)
@@ -5234,6 +5357,7 @@ class FilePaneWidget(QWidget):
                 self._calculate_dir_size,
             )
         sub.addSeparator()
+        self._add_app_analysis_action(entry, single, single_path, files, hostile)
         self._add_sift_actions(entry, files, hostile)
         sub.addSeparator()
         # Acts on the folder you are standing in: offered with nothing selected.
@@ -5261,6 +5385,33 @@ class FilePaneWidget(QWidget):
             else:
                 previous_separator = False
         return sub
+
+    def _add_app_analysis_action(self, entry, single, single_path, files, hostile: bool) -> None:
+        """Analyse App… for one APK or IPA on the local disk: our own parsers
+        in a child process with limits (ui.fetch_app_report); no network, no
+        account - so it is offered whatever Fetch app is set to."""
+        from ui.fetch_app_report import is_app_file
+
+        if hostile or single_path is None or single is None or len(files) != 1:
+            return
+        if not is_app_file(getattr(single, "name", "")):
+            return
+        from core.remote_open import is_local_backend
+
+        if not is_local_backend(self.backend):
+            return
+        action = entry("analyse-app", tr("Analyse App (APK / IPA)…"),
+                       lambda _checked=False, p=single_path: self._analyse_app(p))
+        action.setToolTip(
+            tr("Permissions, components, signature, trackers and URLs of an Android app, or the "
+               "plists, entitlements and code signature of an iOS app, read in a separate "
+               "process with limits. The app is not run")
+        )
+
+    def _analyse_app(self, path: str) -> None:
+        from ui.fetch_app_report import open_analysis
+
+        self._app_analysis = open_analysis(self.window(), path)
 
     def _add_sift_actions(self, entry, files, hostile: bool) -> None:
         """Analyse with sift (the selected files) and Analyse Folder with sift
@@ -5511,6 +5662,51 @@ class FilePaneWidget(QWidget):
             refused(exc)
             return
         started(argv)
+
+    def _notepad_offered(self) -> bool:
+        """axross-notepad takes real local paths only: offered on folders of
+        the local disk (core.notepad.is_own_disk), and where the security
+        mode allows external viewers."""
+        from core import notepad as NP
+        from core.security_mode import current_policy
+
+        return NP.is_own_disk(self._backend) and bool(current_policy().allow_external_viewer)
+
+    @staticmethod
+    def _is_text_name(item) -> bool:
+        """A text file by its name (nothing is read for a menu)."""
+        from core import open_dispatch as OD
+
+        return (OD.binary_by_name(item.name) is False
+                or item.name.lower().endswith(OD.MARKDOWN_SUFFIXES))
+
+    def start_notepad_here(self) -> None:
+        """axross-notepad with a new empty tab in :meth:`terminal_directory`."""
+        if not self._notepad_offered():
+            self._status.setText(tr("Notepad opens local files and folders only."))
+            return
+        from core import notepad as NP
+        from ui import notepad_launch
+
+        notepad_launch.start(self, [NP.as_folder(self.terminal_directory())],
+                             refuse_temporary=True)
+
+    def open_in_notepad(self) -> None:
+        """Open With ▸ axross-notepad: the selected local files and folders."""
+        if not self._notepad_offered():
+            self._status.setText(tr("Notepad opens local files and folders only."))
+            return
+        from core import notepad as NP
+        from ui import notepad_launch
+
+        paths = []
+        for item in self.selected_file_items():
+            path = self._safe_item_path(item)
+            if path is None:
+                return  # (a name that cannot be joined safely: said already)
+            paths.append(NP.as_folder(path) if item.is_dir else path)
+        if paths and notepad_launch.confirm_many(self, len(paths)):
+            notepad_launch.start(self, paths, refuse_temporary=True)
 
     def _menu_at_current_row(self) -> None:
         """The context menu from the keyboard (F10, Shift+F10, the Menu
@@ -8124,6 +8320,14 @@ class FilePaneWidget(QWidget):
             # once: the card never queues behind a copy or a listing.
             if local or transfer_pool.parallel_safe(backend):
                 wanted.add("link_target")
+        if local and known and not item.is_dir and not item.is_link:
+            from core.watermark import quick as WQ
+            from core.watermark.scan import kind_of as watermark_kind
+
+            # Watermark Spy's cheap check: a few byte searches in the first
+            # 256 KiB and the last 64 KiB, on the card's worker thread.
+            if WQ.enabled() and watermark_kind(item.name) is not None:
+                wanted.add("provenance")
         if wanted:
             def fetch(wanted=frozenset(wanted)) -> dict:
                 found = {}
@@ -8134,6 +8338,11 @@ class FilePaneWidget(QWidget):
                         found["link_target"] = backend.readlink(path)
                     except (OSError, ValueError):
                         found["link_target"] = None
+                if "provenance" in wanted:
+                    from core.watermark import quick as WQ
+
+                    flags = WQ.flags(path)
+                    found["provenance"] = ", ".join(tr(f) for f in flags) if flags else None
                 return found
             info.fetch = fetch
             info.pending = wanted

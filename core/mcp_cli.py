@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 from core.crash_log import open_crash_log
+from core.i18n import tr
 
 #: The bearer token of a plain-HTTP server, when the operator sets one.
 MCP_HTTP_TOKEN_ENV = "AXROSS_MCP_HTTP_TOKEN"
@@ -44,93 +45,93 @@ def add_arguments(parser: argparse.ArgumentParser, *, standalone: bool = False) 
     parser.add_argument(
         "--mcp-write",
         action="store_true",
-        help="When running as an MCP server, expose the nine write tools "
+        help=tr("When running as an MCP server, expose the nine write tools "
         "(write_file, restore_file_version, create_directory, delete_path, move_path, "
         "copy_file, copy_tree, create_link, set_permissions) and the mutating tools of the "
         "--mcp-tools groups. "
-        "Needs --mcp-root. Off by default — read-only is safe.",
+        "Needs --mcp-root. Off by default – read-only is safe."),
     )
     parser.add_argument(
         "--mcp-allow-scripts",
         action="store_true",
-        help="Expose the list_scripts, get_script_api, read_script, write_script, "
+        help=tr("Expose the list_scripts, get_script_api, read_script, write_script, "
         "run_script and delete_script tools to the MCP client. run_script executes "
         "arbitrary Python as you (in a "
         "child process), so this is gated behind its own opt-in (separate from "
-        "--mcp-write). stdio only: refused together with --mcp-http.",
+        "--mcp-write). stdio only: refused together with --mcp-http."),
     )
     parser.add_argument(
         "--mcp-allow-exec",
         action="store_true",
-        help="Serve the exec group (run_backend_command: a command or a script): "
+        help=tr("Serve the exec group (run_backend_command: a command or a script): "
         "commands and scripts on remote hosts over SSH, SCP, Telnet, rsh, ADB, "
         "WinRM and Cisco (show only). Needs --mcp-tools exec (or all); its own "
-        "opt-in, separate from --mcp-write. Refused in the paranoid security mode.",
+        "opt-in, separate from --mcp-write. Refused in the paranoid security mode."),
     )
     parser.add_argument(
         "--mcp-tools",
         action="append",
         default=None,
         metavar="GROUP[,GROUP...]",
-        help="Add optional MCP capability groups on top of the file tools; "
+        help=tr("Add optional MCP capability groups on top of the file tools; "
         "repeatable or comma-separated, also via AXROSS_MCP_TOOLS. Groups: "
         "metadata, duplicates, archive (also as packer), crypto, index, filetype, "
         "transfer, remote, adb (Android devices on an ADB profile), exec, agent, extensions; "
         "'all' is every group but adb (a device group: name it, e.g. 'all,adb'). Mutating tools "
         "of a group additionally need --mcp-write (exec: --mcp-allow-exec). "
-        "Default: no group (the file tools only).",
+        "Default: no group (the file tools only)."),
     )
     parser.add_argument(
         "--mcp-list-tools",
         action="store_true",
-        help="Print a JSON manifest of the MCP tools that --mcp-server with the "
+        help=tr("Print a JSON manifest of the MCP tools that --mcp-server with the "
         "same --mcp-tools / --mcp-write / --mcp-allow-scripts / --mcp-allow-exec "
-        "flags (and their AXROSS_MCP_* variables) would serve - name, group, "
+        "flags (and their AXROSS_MCP_* variables) would serve – name, group, "
         "read-only or mutating, required flags, input schema, timeout class, "
-        "description - and exit without starting a server. docs/mcp-tools.json "
+        "description – and exit without starting a server. docs/mcp-tools.json "
         "is this output for '--mcp-tools all,adb --mcp-write --mcp-allow-scripts "
-        "--mcp-allow-exec'.",
+        "--mcp-allow-exec'."),
     )
     parser.add_argument(
         "--mcp-allow-secret-reads",
         action="store_true",
-        help="Let MCP tools read the contents of secret files: axross's own "
+        help=tr("Let MCP tools read the contents of secret files: axross's own "
         "tokens and keys (cloud OAuth tokens, the MCP HTTP token, chat and "
         "Bluetooth keys, its ADB key) and the private keys in ~/.ssh and "
         "~/.gnupg. Off by default: read_file, grep, checksum, preview, copies "
         "and the groups refuse them, whatever --mcp-root says (their names "
-        "are still listed). stdio only: refused together with --mcp-http.",
+        "are still listed). stdio only: refused together with --mcp-http."),
     )
     parser.add_argument(
         "--mcp-root",
         default=None,
-        help="Filesystem root exposed to MCP file tools. Defaults to the "
-        "backend home directory.",
+        help=tr("Filesystem root exposed to MCP file tools. Defaults to the "
+        "backend home directory."),
     )
     parser.add_argument(
         "--mcp-http",
         default=None,
-        help="Run the MCP server as HTTP on HOST:PORT (e.g. 127.0.0.1:7331, "
+        help=tr("Run the MCP server as HTTP on HOST:PORT (e.g. 127.0.0.1:7331, "
         "[::1]:7331) instead of stdio; implies --mcp-server. Non-loopback hosts "
         "require TLS flags; without TLS every request needs the bearer token "
-        "printed at start.",
+        "printed at start."),
     )
     parser.add_argument(
         "--mcp-cert",
         default=None,
-        help="Server certificate file for mTLS (PEM).",
+        help=tr("Server certificate file for mTLS (PEM)."),
     )
     parser.add_argument(
         "--mcp-key",
         default=None,
-        help="Server private-key file for mTLS (PEM).",
+        help=tr("Server private-key file for mTLS (PEM)."),
     )
     parser.add_argument(
         "--mcp-ca",
         default=None,
-        help="CA bundle that signs valid client certificates. mTLS is "
+        help=tr("CA bundle that signs valid client certificates. mTLS is "
         "enabled when all three of --mcp-cert / --mcp-key / --mcp-ca "
-        "are supplied.",
+        "are supplied."),
     )
 
 
@@ -193,8 +194,8 @@ def announce_token(token: str, host: str, port: int):
 
         path = MH.publish_token(token, port, host=host)
         print(
-            "MCP HTTP: every request needs the header 'Authorization: Bearer <token>'.\n"
-            f"Token: {token}\n(also in {path}, readable only by you)",
+            tr("MCP HTTP: every request needs the header 'Authorization: Bearer <token>'.\n"
+               "Token: {token}\n(also in {path}, readable only by you)").format(token=token, path=path),
             file=sys.stderr,
             flush=True,
         )
@@ -254,13 +255,13 @@ def run(args, *, install_excepthook=None) -> int:
 
     if args.mcp_allow_scripts and not current_policy().allow_scripts:
         print(
-            "Security mode 'paranoid' blocks MCP script execution.",
+            tr("Security mode 'paranoid' blocks MCP script execution."),
             file=sys.stderr,
         )
         return 2
     if args.mcp_allow_exec and not current_policy().allow_remote_exec:
         print(
-            "Security mode 'paranoid' blocks MCP remote command execution.",
+            tr("Security mode 'paranoid' blocks MCP remote command execution."),
             file=sys.stderr,
         )
         return 2
@@ -268,8 +269,8 @@ def run(args, *, install_excepthook=None) -> int:
         # The HTTP transport keeps the secret files out: a network
         # client reading the SSH keys and cloud tokens is not offered.
         print(
-            "--mcp-allow-secret-reads is stdio-only: secret files are not "
-            "read over a network transport (--mcp-http).",
+            tr("--mcp-allow-secret-reads is stdio-only: secret files are not "
+               "read over a network transport (--mcp-http)."),
             file=sys.stderr,
         )
         return 2
@@ -279,8 +280,8 @@ def run(args, *, install_excepthook=None) -> int:
         # reachable (or, worse, later wire them by accident) — and
         # Python execution over a network transport is not offered.
         print(
-            "--mcp-allow-scripts is stdio-only: script execution over a "
-            "network transport (--mcp-http) is not offered.",
+            tr("--mcp-allow-scripts is stdio-only: script execution over a "
+               "network transport (--mcp-http) is not offered."),
             file=sys.stderr,
         )
         return 2
@@ -294,8 +295,8 @@ def run(args, *, install_excepthook=None) -> int:
     if args.mcp_allow_exec and "exec" not in tool_groups:
         # The flag alone serves nothing: the exec tools are a group.
         print(
-            "--mcp-allow-exec needs the exec group: add --mcp-tools exec "
-            "(or all, or AXROSS_MCP_TOOLS=exec).",
+            tr("--mcp-allow-exec needs the exec group: add --mcp-tools exec "
+               "(or all, or AXROSS_MCP_TOOLS=exec)."),
             file=sys.stderr,
         )
         return 2
@@ -341,15 +342,15 @@ def run(args, *, install_excepthook=None) -> int:
         # prompt-injected client plant ~/.bashrc, ~/.ssh/authorized_keys
         # or an autostart entry, which the user then executes.
         print(
-            "MCP write tools need an explicit --mcp-root DIR: the default "
-            "root (your home directory) is too wide to be writable.",
+            tr("MCP write tools need an explicit --mcp-root DIR: the default "
+               "root (your home directory) is too wide to be writable."),
             file=sys.stderr,
         )
         return 2
     root = resolve_mcp_root(backend, args.mcp_root)
     if args.mcp_root and not os.path.isdir(root):
         # A typo served an empty tree: every call answered "not found".
-        print(f"--mcp-root {args.mcp_root}: no such directory.", file=sys.stderr)
+        print(tr("--mcp-root {root}: no such directory.").format(root=args.mcp_root), file=sys.stderr)
         return 2
     if args.mcp_http:
         # CLI-usage errors go to stderr regardless of the logging
@@ -383,7 +384,7 @@ def run(args, *, install_excepthook=None) -> int:
             MH.serve_http(config, announce=announce_token(config.auth_token, host, port)
                           if plain else None)
         except (ValueError, OSError) as exc:
-            print(f"--mcp-http {args.mcp_http}: {exc}", file=sys.stderr)
+            print(tr("--mcp-http {address}: {error}").format(address=args.mcp_http, error=exc), file=sys.stderr)
             return 2
         return 0
     return M.serve(
@@ -405,14 +406,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(
         prog="axross-headless-mcp",
-        description="axross's headless MCP server: its file tools for an LLM client, on "
-        "stdio (the default) or over HTTP (--mcp-http HOST:PORT). No GUI, no Qt.",
+        description=tr("axross's headless MCP server: its file tools for an LLM client, on "
+        "stdio (the default) or over HTTP (--mcp-http HOST:PORT). No GUI, no Qt."),
     )
     parser.add_argument("--version", action="version", version=f"axross-headless-mcp {__version__}")
+    parser.add_argument("--lang", metavar="XX", default=None,
+                        help=tr("Interface language for this run: de, en, es or pl (also AXROSS_LANG)"))
     parser.add_argument("--debug", action="store_true",
-                        help="Debug logging (to the log file and stderr; stdout is MCP's)")
+                        help=tr("Debug logging (to the log file and stderr; stdout is MCP's)"))
     parser.add_argument("-v", "--verbose", action="store_true",
-                        help="Log to stderr as well as to the log file")
+                        help=tr("Log to stderr as well as to the log file"))
     add_arguments(parser, standalone=True)
     return parser
 
@@ -438,7 +441,7 @@ def _own_version() -> str:
     return __version__
 
 
-def boot(debug: bool = False, verbose: bool = False) -> None:
+def boot(debug: bool = False, verbose: bool = False, lang: str | None = None) -> None:
     """What ``axross`` sets up before its MCP start, without the GUI's parts:
     the CA bundle, logging (never to stdout: that is the protocol's), the
     interface language of the messages, the SSH banner, the tmpfs temp
@@ -457,7 +460,7 @@ def boot(debug: bool = False, verbose: bool = False) -> None:
                                         file_name=MCP_CRASH_FILE)
     from core.i18n import detect_language, install, stored_language
 
-    install(detect_language(configured=stored_language()))
+    install(detect_language(configured=stored_language(), requested=lang))
     from core.client_identity import banner_override_on_import
 
     banner_override_on_import()
@@ -474,9 +477,18 @@ def boot(debug: bool = False, verbose: bool = False) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """``axross-headless-mcp``: the MCP server on stdio, or what the flags say."""
+    from core.i18n import detect_language, language_from_argv, stored_language
+    from core.i18n import install as install_language
+
+    # the language first, so that --help is in it (--lang is read from the raw arguments)
+    install_language(detect_language(configured=stored_language(),
+                            requested=language_from_argv(sys.argv[1:] if argv is None else argv)))
     args = build_parser().parse_args(argv)
     args.mcp_server = True
-    boot(args.debug, args.verbose)
+    boot(args.debug, args.verbose, getattr(args, 'lang', None))
+    from core.import_guard import install
+
+    install()               # the account stores' credentials are not reachable from MCP
     return run(args)
 
 

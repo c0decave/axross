@@ -16,6 +16,7 @@ import threading
 
 from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 
+from core import background_net as BN
 from core import markdown_update as MU
 
 log = logging.getLogger(__name__)
@@ -64,17 +65,38 @@ class UpdateController(QObject):
         self.scheduler = MU.Scheduler(self._background_check, start=self.start_thread)
         self.timer = QTimer(self)
         self.timer.setInterval(TICK_MS)
-        self.timer.timeout.connect(self.scheduler.tick)
+        self.timer.timeout.connect(self.tick)
 
     # -- the checks at the start and every day ------------------------------------------------------
 
     def start(self) -> None:
         """The timer: a first look soon after the start, then hourly (a check every 24 hours); the old
         program of an update removed once this one has run a minute."""
-        QTimer.singleShot(FIRST_CHECK_MS, self.scheduler.tick)
+        self.ask_from_the_window()
+        QTimer.singleShot(FIRST_CHECK_MS, self.tick)
         self.timer.start()
         if self.install_info.target is not None:
             QTimer.singleShot(MU.KEEP_PREVIOUS_SECONDS * 1000, self.cleanup)
+
+    def ask_from_the_window(self) -> None:
+        """The question about a check by itself is shown in the program's window."""
+        from ui import background_net_ui
+
+        MU.background_gate().set_asker(background_net_ui.ask)
+
+    def tick(self) -> None:
+        """(the GUI thread, the start and hourly) a check that is due is asked for first
+        (core.background_net); "No": asked again when the next one is due."""
+        scheduler = self.scheduler
+        if not MU.checks_allowed(scheduler.environ)[0]:
+            return
+        gate = MU.background_gate()
+        if gate.policy("markdown_update") != BN.NEVER:
+            if scheduler.get_mode() == "off" or not MU.due(scheduler.get_last(), scheduler.clock(),
+                                                           scheduler.interval):
+                return
+        now = scheduler.clock()
+        gate.request("markdown_update", scheduler.tick, on_refused=lambda: scheduler.record(now))
 
     def cleanup(self) -> None:
         """(this program has run a minute) the old program an earlier update kept, and what a cut
@@ -105,7 +127,11 @@ class UpdateController(QObject):
         return run
 
     def _background_check(self) -> None:
-        """(a worker thread) the check - and in "auto", the update."""
+        """(a worker thread) the check - and in "auto", the update; logged."""
+        with MU.background_gate().session("markdown_update"):
+            self._checked_by_itself()
+
+    def _checked_by_itself(self) -> None:
         result = MU.check(self.current, self.fetcher)
         MU.record_check(result)
         if not self._newer(result):
@@ -275,6 +301,23 @@ class UpdateController(QObject):
         checked()
         modes.aboutToShow.connect(checked)
         group.triggered.connect(chosen)
+        menu.addAction(tr("Background Connections…"),
+                       lambda: self.show_background_connections(menu.parentWidget()))
+
+    def show_background_connections(self, parent=None) -> None:
+        """Help > Background Connections…: the log and the permission."""
+        from PyQt6 import sip
+
+        from ui.background_net_ui import LogDialog
+
+        dialog = getattr(self, "_background_dialog", None)
+        if dialog is None or sip.isdeleted(dialog):
+            dialog = LogDialog(MU.background_gate(), parent, purposes=("markdown_update",))
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            self._background_dialog = dialog
+        dialog.reload()
+        dialog.show()
+        dialog.raise_()
 
 
 _CONTROLLER: list[UpdateController] = []

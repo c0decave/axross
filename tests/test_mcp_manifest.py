@@ -168,7 +168,7 @@ def test_sad_cli_unknown_group_exits_2():
 
 
 def test_sad_cli_scripts_with_http_is_refused_like_the_server():
-    proc = _cli("--mcp-allow-scripts", "--mcp-http", "127.0.0.1:7331")
+    proc = _cli("--mcp-allow-scripts", "--mcp-http", "127.0.0.1:7331", env=dict(_env(), AXROSS_LANG="en"))
     # The server's own refusal, not argparse's usage text (which also
     # names --mcp-http and made this pass before --mcp-list-tools existed).
     assert proc.returncode == 2 and "stdio-only" in proc.stderr

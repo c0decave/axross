@@ -1188,10 +1188,7 @@ def whois(query: str, *, timeout: float = 5.0) -> WhoisInfo:
     try:
         from ipwhois import IPWhois  # type: ignore
     except ImportError as exc:
-        raise OSError(
-            "whois() requires ipwhois — install with "
-            "`pip install ipwhois` (or via the axross[whois] extra)"
-        ) from exc
+        raise OSError(f"whois() requires ipwhois — install it with: {_extra_hint('whois')}") from exc
     try:
         res = IPWhois(str(ip), timeout=int(timeout)).lookup_rdap(depth=1)
     except Exception as exc:  # noqa: BLE001 — ipwhois raises various
@@ -1211,6 +1208,16 @@ def whois(query: str, *, timeout: float = 5.0) -> WhoisInfo:
         registry=res.get("asn_registry") or None,
         raw=res,
     )
+
+
+def _extra_hint(extra: str) -> str:
+    """``pip install axross[extra]``, or a distribution's own packages for a distribution install
+    (core.features.extra_hint: apt, dnf, pacman, zypper)."""
+    try:
+        from core import features
+    except ImportError:  # a standalone copy without core.features
+        return f"pip install axross[{extra}]"
+    return features.extra_hint(extra)
 
 
 @dataclass(frozen=True)
@@ -1247,10 +1254,7 @@ def mac_lookup(mac: str) -> OuiInfo:
     try:
         import manuf as _manuf  # type: ignore
     except ImportError as exc:
-        raise OSError(
-            "mac_lookup requires manuf — install with "
-            "`pip install manuf` (or via the axross[mac] extra)"
-        ) from exc
+        raise OSError(f"mac_lookup requires manuf — install it with: {_extra_hint('mac')}") from exc
     norm = _normalise_mac(mac)
     parser = _manuf.MacParser()
     info = parser.get_all(norm)

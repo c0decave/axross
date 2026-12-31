@@ -127,13 +127,49 @@ def hub() -> ThemeHub:
     if _HUB and not sip.isdeleted(_HUB[0]):
         return _HUB[0]
     _HUB[:] = [ThemeHub(QCoreApplication.instance())]
+    _HUB[0].changed.connect(_chrome_changed)  # (first: the window is in the theme before the pages are)
     return _HUB[0]
+
+
+def _chrome_changed(_theme_id: str = "") -> None:
+    """The hub's signal: the window in the new theme. A slot: whatever goes wrong is said in the log, never
+    raised into Qt (the page changes all the same)."""
+    try:
+        apply_chrome()
+    except Exception:  # noqa: BLE001
+        log.warning("The window could not take the new theme", exc_info=True)
+
+
+def apply_chrome(app=None, *, force: bool = False) -> None:
+    """(axross-markdown) the whole window in the one theme: the chosen one, "Automatic" the desktop's light or
+    dark scheme (ui.markdown_chrome). In axross the application's own theme rules its windows: nothing here."""
+    if not (force or standalone()):
+        return
+    from PyQt6.QtCore import QCoreApplication
+
+    from ui import markdown_chrome as chrome
+
+    app = app or QCoreApplication.instance()
+    if app is None or not hasattr(app, "setStyleSheet"):
+        return
+    theme = hub().theme()  # (not `or`: a light Theme is falsy - Theme.__bool__ is dark)
+    if theme is None:
+        theme = MT.for_dark(chrome.system_dark())
+    chrome.apply(app, theme)
+
+
+def file_dialog_options():
+    """Options for a QFileDialog: in axross-markdown Qt's own dialog (DontUseNativeDialog) - the desktop's
+    native one keeps the desktop's colours, not the theme's; axross keeps the platform's."""
+    from PyQt6.QtWidgets import QFileDialog
+
+    return QFileDialog.Option.DontUseNativeDialog if standalone() else QFileDialog.Option(0)
 
 
 def auto_label() -> str:
     from core.i18n import tr
 
-    return tr("Automatic (as the window)") if standalone() else tr("Automatic (as axross)")
+    return tr("Automatic (as the desktop)") if standalone() else tr("Automatic (as axross)")
 
 
 def fill_theme_menu(menu) -> None:
@@ -239,38 +275,6 @@ def scroll_bar_style(theme: MT.Theme) -> str:
             "QScrollBar::add-page, QScrollBar::sub-page { background: none; }")
 
 
-def window_style(theme: MT.Theme) -> str:
-    """The style sheet of the reader's window around a page of *theme* (axross-markdown: its toolbar, its find
-    field, the outline and the status line - they stayed in the window's light colours beside a dark page):
-    the page's ground and text, buttons and fields outlined in its muted colour, what is chosen in its
-    selection's colours, the focus in its link's."""
-    page = theme.page
-    ground, text, muted, raised = page["page_bg"], page["text"], page["muted"], page["code_bg"]
-    chosen, chosen_text = page["selection_bg"], page["selection_fg"]
-    return (
-        f"QDialog {{ background-color: {ground}; color: {text}; }}"
-        f"QLabel {{ color: {text}; background: transparent; }}"
-        f"QPushButton, QToolButton {{ background-color: {raised}; color: {text}; border: 1px solid {muted}; "
-        "border-radius: 4px; padding: 3px 8px; }"
-        f"QPushButton:hover, QToolButton:hover {{ background-color: {page['th_bg']}; border-color: {text}; }}"
-        f"QPushButton:pressed, QPushButton:checked, QToolButton:pressed {{ background-color: {chosen}; "
-        f"color: {chosen_text}; }}"
-        f"QPushButton:focus, QToolButton:focus, QLineEdit:focus {{ border: 2px solid {page['link']}; }}"
-        f"QPushButton:disabled, QToolButton:disabled {{ color: {muted}; border-color: {page['rule']}; }}"
-        f"QLineEdit {{ background-color: {ground}; color: {text}; border: 1px solid {muted}; border-radius: 4px; "
-        f"padding: 2px 4px; selection-background-color: {chosen}; selection-color: {chosen_text}; "
-        f"placeholder-text-color: {muted}; }}"
-        f"QListWidget {{ background-color: {ground}; color: {text}; border: 1px solid {page['rule']}; }}"
-        f"QListWidget::item:selected {{ background-color: {chosen}; color: {chosen_text}; }}"
-        f"QListWidget::item:hover {{ background-color: {raised}; }}"
-        f"QSplitter::handle {{ background-color: {page['rule']}; }}"
-        f"QMenu {{ background-color: {ground}; color: {text}; border: 1px solid {muted}; }}"
-        f"QMenu::item:selected {{ background-color: {chosen}; color: {chosen_text}; }}"
-        f"QMenu::item:disabled {{ color: {muted}; }}"
-        f"QToolTip {{ background-color: {raised}; color: {text}; border: 1px solid {muted}; }}"
-        + scroll_bar_style(theme))
-
-
 def add_theme_menu(menu):
     """A "Theme" submenu of *menu* (View): :func:`fill_theme_menu`. The submenu."""
     from core.i18n import tr
@@ -281,5 +285,5 @@ def add_theme_menu(menu):
     return themes
 
 
-__all__ = ["MIN_INTERVAL_MS", "ThemeHub", "add_theme_menu", "auto_label", "fill_theme_menu", "hub",
-           "page_palette", "rendered_contrasts", "scroll_bar_style", "standalone", "store_theme", "stored_theme", "window_style"]
+__all__ = ["MIN_INTERVAL_MS", "ThemeHub", "add_theme_menu", "apply_chrome", "auto_label", "fill_theme_menu", "hub",
+           "page_palette", "rendered_contrasts", "scroll_bar_style", "standalone", "store_theme", "stored_theme"]

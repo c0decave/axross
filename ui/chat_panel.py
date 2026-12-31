@@ -220,6 +220,25 @@ def message_html(message: C.ChatMessage, conversation_encryption: str = "",
 
 # --- the input line ----------------------------------------------------------------
 
+def _note_autoconnect(account) -> None:
+    """A chat the user set to "Connect when axross starts": not asked, logged -
+    the server only, never the user's name."""
+    import urllib.parse
+
+    from core import background_app
+
+    settings = getattr(account, "settings", None) or {}
+    server = str(settings.get("server") or settings.get("homeserver") or "").strip()
+    if not server:
+        server = str(settings.get("jid") or "").rsplit("@", 1)[-1].split("/", 1)[0]
+    try:
+        parts = urllib.parse.urlsplit(server if "://" in server else "//" + server)
+        host, port = parts.hostname or "", parts.port or int(settings.get("port") or 0)
+    except ValueError:
+        host, port = "", 0
+    background_app.gate().note("chat_autoconnect", host, port, "started")
+
+
 class ChatInput(QLineEdit):
     """Enter sends; Up/Down walk the history; Tab completes a name or a command."""
 
@@ -784,6 +803,7 @@ class ChatPanel(QWidget):
     def connect_autostart(self) -> None:
         for client in self.clients.values():
             if client.account.autoconnect:
+                _note_autoconnect(client.account)
                 client.connect_account()
 
     def edit_accounts(self) -> None:

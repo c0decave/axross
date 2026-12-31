@@ -30,11 +30,19 @@ from core.profiles import ConnectionProfile  # noqa: E402
 
 
 class _FakeTransport:
+    """Shaped like paramiko's Transport as core.terminal_here.ssh_transport asks it: without
+    ``open_session`` it was no shell transport, the pane gave its connect back at once, and a restart
+    started a second connect worker - which created a second session before the test's assertion or
+    after it, by thread timing (a busy machine)."""
+
     def __init__(self) -> None:
         self.active = True
 
     def is_active(self) -> bool:
         return self.active
+
+    def open_session(self):  # (the shell itself is _FakeShell)
+        raise AssertionError("the pane's shell opens through SSHTerminalSession")
 
 
 class _FakeSSHSession:
@@ -111,7 +119,7 @@ class _Base(unittest.TestCase):
             name="p", protocol="sftp", host="files.example", port=22, proxy_mode="none"
         )
 
-    def _pane(self, **kw):
+    def _pane(self, *, wait: bool = True, **kw):
         from ui.terminal_pane import TerminalPaneWidget
 
         pane = TerminalPaneWidget(
@@ -122,7 +130,7 @@ class _Base(unittest.TestCase):
         import time
 
         end = time.monotonic() + 10
-        while pane._connecting and time.monotonic() < end:
+        while wait and pane._connecting and time.monotonic() < end:
             self.app.processEvents()
             time.sleep(0.01)
         return pane
@@ -152,9 +160,61 @@ class BorrowedSessionTest(_Base):
         term.shutdown()
         self.assertEqual(file_session.disconnects, 0)
 
+    def _connect_on_this_thread(self, *, held: list | None = None) -> None:
+        """The pane's connect without threads: the keyring read and the connect run here, when asked.
+
+        _pane() waits for a background connect at most 10 s; on a busy machine (a distribution's parallel
+        test run) the connect came later, the restarts below then ran while it was still going and the
+        test failed (an 11 s connect fails it every time). *held*: the connect's callbacks wait there
+        until the test delivers them (``held.pop()()``) - the order a busy machine gives."""
+        import core.connect_worker as CW
+        from ui import background_task
+
+        def keyring_task(_parent, work, then=None, **_kw):
+            if then is not None:
+                then(work())
+
+        def run_connect(manager, profile, *, password="", on_success=None, on_failure=None, **_kw):
+            def deliver() -> None:
+                try:
+                    session = manager.connect(profile, password=password)
+                except Exception as exc:  # noqa: BLE001 - handed on as the worker does
+                    if on_failure is not None:
+                        on_failure(exc)
+                    return
+                if on_success is not None:
+                    on_success(session)
+
+            if held is None:
+                deliver()
+            else:
+                held.append(deliver)
+
+        for patcher in (mock.patch.object(background_task, "keyring_task", keyring_task),
+                        mock.patch.object(CW, "run_connect", run_connect)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def test_edge_restart_on_a_live_session_takes_no_extra_reference(self) -> None:
+        self._connect_on_this_thread()
         term = self._pane()  # connects: one reference
+        self.assertEqual((term._connecting, term._refs), (False, 1))
         term._restart_session()
+        term._restart_session()
+        self.assertEqual(term._refs, 1)
+        term.shutdown()
+        self.assertEqual([s.disconnects for s in self.created], [1])
+
+    def test_edge_restarts_while_the_first_connect_runs_take_no_extra_reference(self) -> None:
+        held: list = []
+        self._connect_on_this_thread(held=held)
+        term = self._pane(wait=False)
+        self.assertTrue(term._connecting)
+        term._restart_session()  # (a busy machine: the connect has not come back yet)
+        term._restart_session()
+        self.assertEqual(len(held), 1)  # no second connect
+        held.pop()()
+        self.assertEqual((term._connecting, term._refs), (False, 1))
         term._restart_session()
         term.shutdown()
         self.assertEqual([s.disconnects for s in self.created], [1])

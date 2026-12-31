@@ -579,7 +579,6 @@ class TerminalPaneWidget(QWidget):
                 # Telnet, rsh, ADB, WinRM: whether their session is alive
                 # is a round trip (a Telnet "echo ok") - asked on the
                 # connect worker, never here (connect() reuses a live one).
-                self._release_refs(background=True)
                 self._connect_async()
                 return CONNECTING
             session = self._connection_manager.get_session(self._profile)
@@ -593,9 +592,9 @@ class TerminalPaneWidget(QWidget):
                 self._hold_live_session()
                 return self._transport
 
-            # The session this pane held is gone; give its reference
-            # back before connect() takes a new one.
-            self._release_refs()
+            # The session this pane held is gone. Its reference is given back
+            # only once the new one is there (_connect_async): a VM's way in
+            # (port forward, started sshd) lasts as long as a session holds it.
             self._connect_async()
             return CONNECTING
 
@@ -631,6 +630,9 @@ class TerminalPaneWidget(QWidget):
                 _release_later(manager, profile)  # (not wanted any more)
                 return
             self._refs += 1
+            while self._refs > 1:       # the sessions before this one
+                self._refs -= 1
+                _release_later(manager, profile)
             from core import terminal_here as TH
 
             transport = TH.shell_transport(session)
@@ -715,6 +717,10 @@ class TerminalPaneWidget(QWidget):
         if not ok or sip.isdeleted(self) or self._closed:
             return None
         return text
+
+    def adopt_connection_reference(self) -> None:
+        """Take over a ConnectionManager reference on this pane's profile that the caller holds."""
+        self._refs += 1
 
     def _hold_live_session(self) -> None:
         """Take one reference on the live session the profile holds, so
@@ -1184,6 +1190,14 @@ class TerminalPaneWidget(QWidget):
         from core import remote_shell as RS
 
         self._release_refs(background=RS.is_opener(self._transport))
+        owned = getattr(self, "_owned_backend", None)
+        if owned is not None:
+            # a VM's guest-channel backend this pane was opened for: closing it takes back what
+            # was changed to get in, on a thread (the hypervisor's tools may take a while)
+            self._owned_backend = None
+            import threading
+
+            threading.Thread(target=owned.close, name="vm-undo", daemon=True).start()
 
     # -- a dragged pane dropped here ------------------------------------------------
 

@@ -336,7 +336,10 @@ Bluetooth needs BlueZ on the system bus (Linux) or a supported USB stick.
         # (a Markdown viewer has no backends to speak of: the registry's count not said at every start)
         rewrites=_child_path_rewrites("axross_markdown") + (
             ("core/backend_registry.py", 'log.info("Backend registry initialized: %d backends"',
-             'log.debug("Backend registry initialized: %d backends"'),),
+             'log.debug("Backend registry initialized: %d backends"'),
+            # (a program of axross's own side: no trace of it in the viewer)
+            ("core/log_areas.py", '"whats_new", "notepad"),', '"whats_new"),'),
+            ("core/log_areas.py", ' "notepad_editor", "notepad_icon", "notepad_launch",', "")),
         repo="https://github.com/c0decave/axross-markdown",
         repo_files="scripts/standalone_repo/axross-markdown",
         classifiers=("Topic :: Text Processing :: Markup :: Markdown", "Topic :: Utilities"),
@@ -354,6 +357,7 @@ Bluetooth needs BlueZ on the system bus (Linux) or a supported USB stick.
         scripts=(("axross-mdcat", "core/markdown_cli.py"),),
         lazy=("ui/markdown_viewer.py", "ui/markdown_view.py", "ui/markdown_safe.py",
               "ui/markdown_html.py", "core/markdown_doc.py", "core/markdown_term.py",
+              "core/mermaid.py", "core/mermaid_parse.py", "core/mermaid_layout.py", "core/mermaid_sequence.py",
               "core/markdown_cli.py",
               "ui/editor_window.py", "ui/text_editor.py", "ui/guide_view.py",
               "core/local_fs.py", "core/protected_places.py", "core/security_mode.py",
@@ -370,22 +374,22 @@ Bluetooth needs BlueZ on the system bus (Linux) or a supported USB stick.
               "core/xdg_dirs.py",
               # (0.17.0: the themes, the window's theme menu, the updates of the one-file programs)
               "core/markdown_themes.py", "core/markdown_settings.py", "core/markdown_update.py",
-              "core/ed25519_pure.py", "ui/markdown_theme_ui.py", "ui/markdown_update_ui.py", "ui/markdown_about.py",
+              "core/ed25519_pure.py", "core/background_net.py", "ui/background_net_ui.py", "ui/column_fit.py", "ui/markdown_theme_ui.py", "ui/markdown_chrome.py", "ui/markdown_update_ui.py", "ui/markdown_about.py",
               # (0.17.6: from a terminal the window goes to the background, as axross's)
               "core/startup_guard.py"),
-        version="0.17.6",
+        version="0.17.7",
         third_party=True,
         slim_catalogues=True,
         package_data=("*.json", LICENCES),
         pitch=(
             "- **GitHub Markdown, complete** - CommonMark, tables, task lists, footnotes, alerts, "
             "definition lists, front matter.",
-            "- **Math without a browser** - `$...$` and `$$...$$`: fractions, integrals, sums, "
-            "matrices and cases, drawn as text.",
+            "- **Math and diagrams without a browser** - `$...$` and `$$...$$` as text; Mermaid "
+            "flowcharts and sequence diagrams drawn, sharp on hi-DPI screens.",
             "- **An outline beside the text** - every heading one click away; find (Ctrl+F) "
             "marks every match.",
             "- **Twelve themes** - Light, Dark, Sepia, Solar, Arctic, Retro, Slate, Paper, High Contrast and "
-            "more; code coloured by Pygments in each; every one WCAG AA.",
+            "more; each one styles the whole window, not just the page; code coloured by Pygments; every one WCAG AA.",
             "- **Local images** - the pictures beside the file, clickable when linked, bounded "
             "in size.",
             "- **Shown, never run** - no scripts, styles, frames or forms; nothing is loaded "
@@ -434,10 +438,10 @@ Every dependency is pinned and reviewed in `requirements.lock.txt`
 ([how to install exactly those]({extended}#the-exact-reviewed-dependencies)).
 """,
         tagline="GitHub Markdown in a window of its own - or in the terminal: read, never run.",
-        settings_text=("it reads axross's settings\n(`~/.config/axross`) for the language and - until "
-                       "View → Window Theme chooses one in\n`~/.config/axross-markdown/settings.json` - the "
-                       "window's theme. The page's theme (View → Theme), the terminal's (`terminal_theme`) and "
-                       "the updates (`update_mode`) are kept in that file too."),
+        settings_text=("it reads axross's settings\n(`~/.config/axross`) for the language. The one theme "
+                       "of the page and the window (View → Theme, `page_theme`), the terminal's (`terminal_theme`) "
+                       "and the updates (`update_mode`) are kept in `~/.config/axross-markdown/settings.json`; "
+                       "the old window theme (`theme`) is ignored."),
         # (axross's tests of the reader that need nothing of axross but the reader - the release runs them)
         tests=("test_markdown_corpus.py", "test_markdown_emoji_font_scan_budget.py", "test_markdown_full.py",
                "test_markdown_golden.py",
@@ -456,7 +460,7 @@ Every dependency is pinned and reviewed in `requirements.lock.txt`
                "test_markdown_freeze_sweep.py", "test_markdown_regex_audit.py",
                "test_markdown_single_tilde_in_link.py", "test_markdown_viewer.py",
                "test_markdown_viewer_window.py", "markdown_heartbeat.py",
-               "test_markdown_themes.py", "test_markdown_update.py", "test_markdown_about.py",
+               "test_markdown_themes.py", "test_markdown_chrome.py", "test_markdown_update.py", "test_markdown_about.py",
                # (0.17.1: the marker timing - which tests, and the check that none is missing)
                "markdown_timing.py", "test_markdown_timing_marks.py",
                # (0.17.2: the page's font is its text font whatever fonts are installed)
@@ -475,7 +479,9 @@ Every dependency is pinned and reviewed in `requirements.lock.txt`
                "test_markdown_full_bugs29.py", "test_markdown_md4c_bugs29.py",
                "test_markdown_mdcat_bugs29.py",
                # (0.17.6: the thirtieth review - the detached start of an AppImage, the log on the terminal)
-               "test_markdown_detach_appimage.py", "test_markdown_reader_bugs30.py"),
+               "test_markdown_detach_appimage.py", "test_markdown_reader_bugs30.py",
+               # (0.17.6: mermaid flowcharts and sequence diagrams drawn natively)
+               "test_markdown_mermaid.py", "mermaid_corpus.py"),
         # (and the fonts the golden pictures are drawn with: theirs, whatever the machine has - their licence beside)
         test_data=("golden/markdown", "golden/fonts"),
         readme="""\
@@ -491,6 +497,7 @@ link opens in the browser only after a question that shows its real address.
 - [Started from a terminal](#started-from-a-terminal)
 - [Export and print](#export-and-print)
 - [Themes](#themes)
+- [Mermaid diagrams](#mermaid-diagrams)
 - [In the terminal: axross-mdcat](#in-the-terminal-axross-mdcat)
 - [Updates](#updates)
 - [The security model](#the-security-model)
@@ -557,11 +564,31 @@ progress window and *Cancel*. From the command line, without a window:
 axross-markdown --html notes.md > notes.html
 ```
 
+## Mermaid diagrams
+
+A ```` ```mermaid ```` block is drawn, by the program itself - no JavaScript, no web engine, nothing
+from the network. **Flowcharts** (`flowchart` / `graph`, directions TD TB BT LR RL): the shapes
+`[]` `()` `([])` `[[]]` `[()]` `(())` `((()))` `{}` `{{}}` `>]` `[/ /]` `[\ \]` `[/ \]` `[\ /]`,
+quoted and markdown-string labels, the links `-->` `---` `-.->` `==>` `--o` `--x` `<-->` `~~~` with
+their texts (`-->|text|`, `-- text -->`), chains, `A & B --> C`, nested subgraphs with their own
+direction, comments, `classDef` / `class` / `:::` / `style` / `linkStyle` (fill, stroke, colour,
+stroke width only); `click` lines are ignored. **Sequence diagrams**: participants and actors,
+messages, notes, `loop` / `alt` / `opt` / `par` / `critical` / `break` / `rect`, `autonumber`.
+The picture follows the theme, is scaled to the window's width and a click shows it whole; the
+right-click menu has *Copy Mermaid Source*, and the exported HTML page holds the picture as an SVG
+and the source in a closed *Mermaid source* box. A diagram this reader does not draw (another kind,
+a syntax it does not know, more than 150 nodes or 300 links, a layout that takes more than 1.5 s) is
+shown as its source, with a line saying why. In the terminal (`axross-mdcat`) a diagram is its source.
+
 ## Themes
 
-*View > Theme* (Alt+V) colours the page - its ground, text, headings, links, code and the
-code's syntax, quotes, tables, alerts, formulas and the selection - in one of twelve
-themes, or **Automatic**: Light or Dark as the window is.
+*View > Theme* (Alt+V) is the one theme of the page **and the window around it** - the page's
+ground, text, headings, links, code and syntax, quotes, tables, alerts, formulas and selection,
+and the window's background, toolbar, buttons, menus, tooltips, scroll bars, fields, outline,
+find bar, status line and dialogs (a palette of every role plus a style sheet, on the Fusion
+style, so no desktop or platform theme leaks in) - in one of twelve themes, or **Automatic**:
+Light or Dark as the desktop's colour scheme is, and anew when it changes. There is no separate
+window theme (an old `theme` setting is ignored).
 
 | Theme | Ground | Text | Links |
 |---|---|---|---|
@@ -576,12 +603,6 @@ One-Dark-like. Every open window changes with the choice, kept in
 stays in its old colours until it is made anew in the new ones (no flash, no blank page
 between), and switches faster than one in 0.4 s are taken together - the last of them
 counts.
-
-*View > Window Theme*: the window's own colours - **Modern (follow system)** (light or dark
-as the desktop's colour scheme is, and anew when it changes; light when the desktop does
-not say), Modern Light, Modern Dark, Classic, Light Mode (the desktop's own palette),
-Hacker and Amber - kept in the same file (`theme`); without one, the theme chosen in
-axross is taken, if axross is installed.
 
 ## In the terminal: axross-mdcat
 
@@ -710,7 +731,8 @@ What a file holds is shown, never run:
 - A table of more than 64 columns is shown as written (in the window also one of more
   than 300,000 cells); lists nested more than 16 levels and quotes more than 8 are shown
   flatter.
-- Mermaid, PlantUML, GeoJSON and STL blocks are shown as their source.
+- Mermaid flowcharts and sequence diagrams are drawn (see above); other Mermaid kinds, PlantUML, GeoJSON and STL
+  blocks, and every diagram in the terminal, are shown as their source.
 - Updates: tried against a fake GitHub (its API, its redirects, signed and badly signed
   releases) and on Linux; the Windows replacement and the macOS binary's are not tried on
   those systems yet. A release before 0.17.0 has no signature: 0.16.x is updated by hand once.
@@ -835,7 +857,7 @@ author), ported to PyQt6 and axross's backends.
 - **Read-only by default:** writing, moving and deleting need `--mcp-write` and an explicit `--mcp-root`.
 - **Confined to one folder:** every path stays under `--mcp-root`, checked through the folder's own descriptors.
 - **Secrets stay put:** SSH and GnuPG keys, tokens and `.env` files are refused; every stream is scanned for keys.
-- **74 tools in 15 groups, opt in:** only the core tools are on until you name more groups or `all` (every group but the Android one, `adb`: name it, `all,adb`).
+- **75 tools in 15 groups, opt in:** only the core tools are on until you name more groups or `all` (every group but the Android one, `adb`: name it, `all,adb`).
 - **Search and grep across servers:** name, size and date search, content grep, an offline index for repeated searches.
 - **Checksums without downloading:** SHA-256 on the server where the backend offers it, recursive checksums of whole trees.
 - **Duplicate finder:** duplicate groups by wasted space, dedupe to the trash, every copy re-verified first, a dry run by default; the trash listed and restored from.
@@ -850,7 +872,7 @@ author), ported to PyQt6 and axross's backends.
 - **Current MCP over stdio or HTTP:** protocol 2025-11-25, 2025-06-18, 2024-11-05; bearer token, mTLS off loopback, an audit trail.
 - **Runs anywhere, no GUI:** `uvx`, `pipx` or the container image; the same code as the axross desktop app and its tests.
 
-**The 74 tools** (only the file tools are on until `--mcp-tools GROUP,...` or `all` adds groups; `all` leaves out the Android tools, `all,adb` has them): **files (always on)** `list_directory`, `get_path_info`, `read_file`, `compute_file_checksum`, `search_index`, `walk_tree`, `compute_tree_checksums`, `render_preview`, `search_content`, `list_file_versions`, `read_file_version`; **write (`--mcp-write`)** `write_file`, `restore_file_version`, `create_directory`, `delete_path`, `move_path`, `copy_file`, `copy_tree`, `create_link`, `set_permissions`; **metadata** `read_metadata`, `export_metadata`, `strip_metadata`; **duplicates** `scan_duplicates`, `list_duplicate_scans`, `list_duplicate_groups`, `trash_duplicates`, `list_trash`, `restore_from_trash`; **archives** `list_archive_formats`, `create_archive`, `list_archive_members`, `extract_archive`; **crypto** `encrypt_file`, `decrypt_file`; **file types** `identify_file_type`, `scan_file_types`; **index** `build_index`; **transfers** `copy_path_to_backend`, `move_file_to_backend`; **remote profiles** `list_remote_profiles`, `open_remote_profile`, `close_remote_profile`, `list_backends`; **Android devices** `get_device_info`, `list_device_properties`, `get_battery_status`, `list_apps`, `get_app_info`, `list_running_apps`, `get_logcat`, `take_screenshot`, `list_sms`, and with `--mcp-write` `start_app`, `stop_app`, `install_app`, `uninstall_app`, `export_app`, `grant_permission`, `revoke_permission`, `reboot_device`, `write_sms`, `compose_sms`, `send_at_command`; **remote commands (`--mcp-allow-exec`)** `run_backend_command`; **scripts (`--mcp-allow-scripts`)** `list_scripts`, `get_script_api`, `read_script`, `write_script`, `delete_script`, `run_script`; **agent** `run_llm_agent`, `list_llm_profiles`; **extensions** `list_extensions`.
+**The 75 tools** (only the file tools are on until `--mcp-tools GROUP,...` or `all` adds groups; `all` leaves out the Android tools, `all,adb` has them): **files (always on)** `list_directory`, `get_path_info`, `read_file`, `compute_file_checksum`, `search_index`, `walk_tree`, `compute_tree_checksums`, `render_preview`, `search_content`, `list_file_versions`, `read_file_version`; **write (`--mcp-write`)** `write_file`, `restore_file_version`, `create_directory`, `delete_path`, `move_path`, `copy_file`, `copy_tree`, `create_link`, `set_permissions`; **metadata** `read_metadata`, `export_metadata`, `strip_metadata`, `scan_watermarks`; **duplicates** `scan_duplicates`, `list_duplicate_scans`, `list_duplicate_groups`, `trash_duplicates`, `list_trash`, `restore_from_trash`; **archives** `list_archive_formats`, `create_archive`, `list_archive_members`, `extract_archive`; **crypto** `encrypt_file`, `decrypt_file`; **file types** `identify_file_type`, `scan_file_types`; **index** `build_index`; **transfers** `copy_path_to_backend`, `move_file_to_backend`; **remote profiles** `list_remote_profiles`, `open_remote_profile`, `close_remote_profile`, `list_backends`; **Android devices** `get_device_info`, `list_device_properties`, `get_battery_status`, `list_apps`, `get_app_info`, `list_running_apps`, `get_logcat`, `take_screenshot`, `list_sms`, and with `--mcp-write` `start_app`, `stop_app`, `install_app`, `uninstall_app`, `export_app`, `grant_permission`, `revoke_permission`, `reboot_device`, `write_sms`, `compose_sms`, `send_at_command`; **remote commands (`--mcp-allow-exec`)** `run_backend_command`; **scripts (`--mcp-allow-scripts`)** `list_scripts`, `get_script_api`, `read_script`, `write_script`, `delete_script`, `run_script`; **agent** `run_llm_agent`, `list_llm_profiles`; **extensions** `list_extensions`.
 
 ## Install
 
@@ -1487,6 +1509,7 @@ locks = {locks}
 scanner_lock = ".axross/build/requirements-scan-tools.txt"
 index_config = {index}
 baseline_dir = ".axross/security/supply_chain_baseline"
+accepted_advisories = ".axross/build/accepted-advisories.txt"
 cache_dir = ".supply-chain-cache"
 min_age_days = 14
 user_agent = "{dist}-supply-chain-gate/1"
@@ -1596,6 +1619,7 @@ GATE_JOB = """
           sparse-checkout: |
             /security/
             /build/requirements-scan-tools.txt
+            /build/accepted-advisories.txt
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -2181,6 +2205,32 @@ def _reset_theme():
                 module._HUB.clear()
                 continue
             hub._pending, hub._theme, hub._applied, hub.clock = None, "auto", float("-inf"), time.monotonic
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _application_look_restored():
+    """The application's look back to Qt's own after a test module: no style sheet, Fusion and its
+    standard palette. The window applies its theme to the whole application (ui.markdown_chrome.apply),
+    and nothing undid it when a module's windows went: a later test that sets a palette on a window
+    found the earlier theme's style sheet over it (the dark find field's placeholder, a button's size)."""
+    yield
+    module = sys.modules.get("PyQt6.QtWidgets")
+    if module is None:
+        return
+    app = module.QApplication.instance()
+    if not isinstance(app, module.QApplication):
+        return
+    try:
+        if app.styleSheet():
+            app.setStyleSheet("")
+        if app.style().name().lower() != "fusion":
+            app.setStyle("Fusion")
+        standard = app.style().standardPalette()
+        if app.palette() != standard:
+            app.setPalette(standard)
+        app.setProperty("axross_theme", None)
+    except RuntimeError:  # (deleted with the test's application objects)
+        return
 
 
 @pytest.fixture(autouse=True)

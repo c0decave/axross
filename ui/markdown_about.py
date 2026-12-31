@@ -4,7 +4,8 @@ one-file programs contain - read-only.
 The texts are THIRD_PARTY_LICENSES.txt, which axross's scripts/export_standalone.py writes into the
 program's package (scripts/standalone_licences.py: the licence texts of every package of its lock, the
 notices, where the source code is); the one-file programs carry it (packaging/axross-markdown.spec).
-Run from axross's own tree, it is axross's THIRD_PARTY_LICENSES.md.
+Run from axross's own tree, it is axross's THIRD_PARTY_LICENSES.md; in an installed axross (its wheel, a
+distribution's package) the copy setup.py puts into resources/credits/.
 """
 
 from __future__ import annotations
@@ -24,11 +25,17 @@ MAX_BYTES = 4 * 1024 * 1024
 
 
 def licences_path() -> Path | None:
-    """The licence file: the package's (…/axross_markdown/THIRD_PARTY_LICENSES.txt beside _ax/) - or,
-    in axross's tree, axross's THIRD_PARTY_LICENSES.md; None when neither is there."""
+    """The licence file: the package's (…/axross_markdown/THIRD_PARTY_LICENSES.txt beside _ax/) - or, for
+    axross, its THIRD_PARTY_LICENSES.md: the wheel's resources/credits/ copy first (an installed axross;
+    a file of that name at the top of site-packages may be another package's), then the tree's own;
+    None when none is there."""
     here = Path(__file__).resolve().parent  # (…/axross_markdown/_ax/ui, or axross's ui/)
-    candidate = here.parent.parent / LICENCES if here.parent.name == "_ax" else here.parent / "THIRD_PARTY_LICENSES.md"
-    return candidate if candidate.is_file() else None
+    if here.parent.name == "_ax":
+        candidates = (here.parent.parent / LICENCES,)
+    else:
+        candidates = (here.parent / "resources" / "credits" / "THIRD_PARTY_LICENSES.md",
+                      here.parent / "THIRD_PARTY_LICENSES.md")
+    return next((path for path in candidates if path.is_file()), None)
 
 
 def licences_text() -> str:

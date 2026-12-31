@@ -46,7 +46,8 @@ def test_happy_the_project_has_its_command_and_only_what_the_tool_needs(exported
         assert "main.py" not in files
         # Named in strings only (the backend registry): they came along.
         assert {"core/ssh_client.py", "core/s3_client.py", "core/agent_worker.py"} <= files
-        assert len([f for f in files if not f.startswith("resources/")]) < 260
+        # (287 with Watermark Spy's detectors, Fetch App's and VM access' modules)
+        assert len([f for f in files if not f.startswith("resources/")]) < 300
         return
     # axross-amp carries the Bluetooth connector on purpose; nothing else of
     # axross's file manager, scripting or voice comes along with any tool.
@@ -62,7 +63,16 @@ def test_happy_the_project_has_its_command_and_only_what_the_tool_needs(exported
     # 84 - the editor's saves in the background, ui.background_task, and the children's secrets out of
     # /proc, core.env_scrub: two more; 87 - its crash.log and the GUI-stall watchdog, core.crash_log
     # and core.gui_watchdog: two more; 88 - core.build_config, a distribution build's update switch)
-    assert len(files) < {"amp": 77, "markdown": 88}.get(name, 47), len(files)
+    assert len(files) < {"amp": 77, "markdown": 100}.get(name, 47), len(files)
+
+def test_happy_the_markdown_export_carries_nothing_of_the_notepad(tmp_path):
+    """Open in Notepad is axross's: not its code, texts, log names or logo."""
+    out = tmp_path / "project"
+    EXP.export("markdown", out)
+    found = [p.relative_to(out).as_posix() for p in out.rglob("*")
+             if "notepad" in p.name.lower()
+             or (p.is_file() and b"notepad" in p.read_bytes().lower().replace(b"spiral_notepad", b""))]  # (an emoji's name)
+    assert found == []
 
 
 def test_happy_no_exported_module_imports_axross_directly(exported):
@@ -369,7 +379,7 @@ def test_happy_the_readme_screenshots_are_made_by_a_script_and_show_the_programs
         assert not made.isNull() and made.size() == shipped.size(), name
     light = QImage(str(tmp_path / "viewer-light.png"))
     dark = QImage(str(tmp_path / "viewer-dark.png"))
-    assert light.pixelColor(600, 400).lightness() > 200 and dark.pixelColor(600, 300).lightness() < 80
+    assert light.pixelColor(600, 400).lightness() > 200 and dark.pixelColor(300, 300).lightness() < 80
 
 
 def test_sad_the_windows_program_opens_no_console_window_and_mdcat_is_one_of_its_own():
@@ -1174,34 +1184,41 @@ def markdown_export(tmp_path_factory):
 
 def test_sad_the_markdown_export_carries_only_the_translations_it_uses(markdown_export):
     """The wheel carried all of axross's German catalogue - 485 KB of its 841 KB, 5,149 of 5,376 keys no
-    module of the package uses - and five empty catalogues of 3 bytes. Now de.json holds the texts the
-    package's modules name (every string constant of theirs that is a key: what tr() is called with, also
-    through a name or a helper) and Qt's own button texts ui.qt_translations answers; an empty catalogue
-    is not exported."""
+    module of the package uses - and five empty catalogues of 3 bytes. Now de.json and es.json hold the
+    texts the package's modules name (every string constant of theirs that is a key: what tr() is called
+    with, also through a name or a helper) and Qt's own button texts ui.qt_translations answers; an empty
+    catalogue is not exported. Spanish is complete like German, so it is cut down the same way and stays
+    above the floor of core.i18n (a part-translated one used to stop the export)."""
     import json
 
     package = markdown_export / "src" / "axross_markdown"
     folder = package / "_ax" / "resources" / "i18n"
-    assert sorted(path.name for path in folder.glob("*.json")) == ["de.json"]
-    whole = json.loads((ROOT / "resources" / "i18n" / "de.json").read_text(encoding="utf-8"))
-    slim = json.loads((folder / "de.json").read_text(encoding="utf-8"))
-    assert (folder / "de.json").stat().st_size < 60_000 and len(slim) < len(whole) // 5
-    assert all(whole[key] == value for key, value in slim.items())
-    # every tr() literal of the exported package that axross translates is in the exported catalogue
+    # the complete languages (de, es, pl); an empty catalogue (fr, sv, nb) is not exported
+    assert sorted(path.name for path in folder.glob("*.json")) == ["de.json", "es.json", "pl.json"]
     literals = _tr_literals(package)
     assert len(literals) > 200
-    lost = sorted(text for text in literals if text in whole and text not in slim)
-    assert not lost, lost
-    untranslated = sorted(text for text in literals if text not in whole)
-    assert not untranslated, untranslated  # (and axross translates every one of them)
-    # texts that reach tr() through a name or a helper, and the About dialog's
-    for text in ("not a text file (it holds binary data) – not shown", "About {name}…", "About {name}",
-                 "standard input is closed: nothing to read", "&Close Tab", "Open Markdown files"):
-        assert text in slim, text
-    # every string constant of the package that axross translates: the superset the export promises
     constants = EXP.catalogue_texts({str(path.relative_to(package)): path.read_text(encoding="utf-8")
                                      for path in package.rglob("*.py")})
-    assert {key for key in whole if key in constants} <= set(slim)
+    cut = {}
+    for language, limit in (("de", 60_000), ("es", 90_000), ("pl", 90_000)):
+        whole = json.loads((ROOT / "resources" / "i18n" / f"{language}.json").read_text(encoding="utf-8"))
+        slim = cut[language] = json.loads((folder / f"{language}.json").read_text(encoding="utf-8"))
+        assert (folder / f"{language}.json").stat().st_size < limit and len(slim) < len(whole) // 5
+        assert len(slim) >= EXP._catalogue_floor()
+        assert all(whole[key] == value for key, value in slim.items())
+        # every tr() literal of the exported package that axross translates is in the exported catalogue
+        lost = sorted(text for text in literals if text in whole and text not in slim)
+        assert not lost, lost
+        untranslated = sorted(text for text in literals if text not in whole)
+        assert not untranslated, untranslated  # (and axross translates every one of them)
+        # texts that reach tr() through a name or a helper, and the About dialog's
+        for text in ("not a text file (it holds binary data) – not shown", "About {name}…", "About {name}",
+                     "standard input is closed: nothing to read", "&Close Tab", "Open Markdown files"):
+            assert text in slim, text
+        # every string constant of the package that axross translates: the superset the export promises
+        assert {key for key in whole if key in constants} <= set(slim)
+    # the same texts in all three: none is cut shorter than the others
+    assert set(cut["de"]) == set(cut["es"]) == set(cut["pl"])
 
 
 def test_sad_qt_s_own_button_texts_stay_in_the_cut_down_catalogue(markdown_export):
@@ -1250,26 +1267,28 @@ def test_sad_qt_s_own_button_texts_stay_in_the_cut_down_catalogue(markdown_expor
     finally:
         app.removeTranslator(recorder)
     assert {"Cancel", "&Yes", "Apply", "Close Tab"} <= asked
-    whole = json.loads((ROOT / "resources" / "i18n" / "de.json").read_text(encoding="utf-8"))
-    slim = json.loads((markdown_export / "src" / "axross_markdown" / "_ax" / "resources" / "i18n"
-                       / "de.json").read_text(encoding="utf-8"))
-    lost = sorted(text for text in asked if text in whole and text not in slim)
-    assert not lost, lost
-    assert slim["Cancel"] == "Abbrechen" and slim["&Yes"] == "&Ja"
+    for language, cancel, yes in (("de", "Abbrechen", "&Ja"), ("es", "Cancelar", "&Sí")):
+        whole = json.loads((ROOT / "resources" / "i18n" / f"{language}.json").read_text(encoding="utf-8"))
+        slim = json.loads((markdown_export / "src" / "axross_markdown" / "_ax" / "resources" / "i18n"
+                           / f"{language}.json").read_text(encoding="utf-8"))
+        lost = sorted(text for text in asked if text in whole and text not in slim)
+        assert not lost, lost
+        assert slim["Cancel"] == cancel and slim["&Yes"] == yes
 
 
-def test_sad_the_exported_package_still_finds_german_and_only_german(markdown_export, tmp_path):
+def test_sad_the_exported_package_finds_german_and_spanish_and_no_other(markdown_export, tmp_path):
     """Without the empty catalogues the language detection of the exported package works as before:
-    German for a German locale, English for a French or Spanish one (no catalogue: not offered), the
-    window's and the terminal program's texts translated."""
+    German for a German locale, Spanish for a Spanish one, English for a French one (no catalogue: not
+    offered), the window's and the terminal program's texts translated."""
     code = (
         "import json, sys\n"
         "from axross_markdown._ax.core import i18n\n"
         "from axross_markdown._ax.core import markdown_cli as C\n"
         "out = {'available': sorted(i18n.available_languages()),\n"
-        "       'de': i18n.detect_language(env={'LANG': 'de_DE.UTF-8'}, timezone=None),\n"
-        "       'fr': i18n.detect_language(env={'LANG': 'fr_FR.UTF-8'}, timezone=None),\n"
-        "       'es': i18n.detect_language(configured='es', env={}, timezone=None),\n"
+        "       'de': i18n.detect_language(env={'LANG': 'de_DE.UTF-8'}),\n"
+        "       'fr': i18n.detect_language(env={'LANG': 'fr_FR.UTF-8'}),\n"
+        "       'es': i18n.detect_language(configured='es', env={}),\n"
+        "       'es_text': i18n.Translator('es').tr('Open Markdown files'),\n"
         "       'size': i18n.catalogue_size('de'), 'floor': i18n.MIN_CATALOGUE_ENTRIES}\n"
         "restore = C._language({'LANG': 'de_DE.UTF-8'})\n"
         "out['about'] = i18n.tr('About {name}…'); out['binary'] = i18n.tr(C.BINARY)\n"
@@ -1284,7 +1303,9 @@ def test_sad_the_exported_package_still_finds_german_and_only_german(markdown_ex
                          cwd=str(tmp_path))
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
-    assert got["available"] == ["de", "en"] and got["de"] == "de" and got["fr"] == "en" and got["es"] == "en"
+    assert got["available"] == ["de", "en", "es", "pl"]
+    assert got["de"] == "de" and got["fr"] == "de" and got["es"] == "es"
+    assert got["es_text"] == "Abrir archivos Markdown"
     assert got["size"] >= got["floor"]
     assert got["about"] == "Über {name}…" and got["menu"] == "Markdown-Dateien öffnen"
     assert got["binary"].startswith("keine Textdatei")

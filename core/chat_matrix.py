@@ -416,6 +416,7 @@ class MatrixClient(C.ChatClient):
                 response, BaseException) else getattr(response, "message", str(response))
             self._set_state(C.STATE_CONNECTING if not first else C.STATE_CONNECTING, f"retry in {delay} s")
             self._note(self.server_key, f"Sync failed ({text}); trying again in {delay} s.", C.KIND_ERROR)
+            C.note_reconnect(str(self.account.settings.get("homeserver", "")))
             await asyncio.sleep(delay)
 
     async def _after_sync(self) -> None:

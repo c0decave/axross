@@ -107,6 +107,39 @@ def pruned(binaries) -> tuple[list, list]:
     return kept, gone
 
 
+#: The font stack the host owns (axross's scripts/bundle_options.HOST_OWNED): fontconfig reads the HOST's
+#: /etc/fonts, written for the host's fontconfig, and the build machine's old copy (Debian 12: 2.14) warns on
+#: every element of a current system's configuration (xsi:nil, reset-dirs, the generic-family constants). The
+#: soname libfontconfig.so.1 / libfreetype.so.6 has been ABI-stable for over a decade.
+FONT_STACK = ("libfontconfig.so", "libfreetype.so")
+#: Where the program keeps its own copy of the stack, used only by a system without one (entry.font_fallback).
+FALLBACK_DIR = "fontconfig-fallback"
+FALLBACK_CONF = "fonts.conf"
+
+
+def split_font_stack(binaries) -> tuple[list, list]:
+    """(*binaries* without the font stack, the font stack's entries)."""
+    entries = list(binaries)
+    fonts = [e for e in entries if os.path.basename(e[0]).startswith(FONT_STACK)]
+    return [e for e in entries if e not in fonts], fonts
+
+
+def fallback(fonts, pool, kept) -> list:
+    """The entries to add under FALLBACK_DIR: the font stack *fonts* and every system library of *pool* (the
+    ones pruned) their DT_NEEDED closure reaches that *kept* does not already carry."""
+    have = {os.path.basename(name) for name, _source, _kind in kept}
+    by_name = {os.path.basename(name): (name, source, kind) for name, source, kind in pool}
+    wanted, queue = {}, list(fonts)
+    while queue:
+        name, source, kind = queue.pop()
+        base = os.path.basename(name)
+        if base in wanted or (base in have and not base.startswith(FONT_STACK)):
+            continue
+        wanted[base] = (f"{FALLBACK_DIR}/{base}", source, kind)
+        queue += [by_name[n] for n in needed(source) if n in by_name]
+    return sorted(wanted.values())
+
+
 def _run(*args: str) -> str:
     return subprocess.run(args, capture_output=True, text=True, check=True, timeout=120).stdout
 

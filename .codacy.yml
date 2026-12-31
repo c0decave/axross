@@ -9,3 +9,5 @@ exclude_paths:
   - "**/*.flac"
   - "**/*.gz"
   - "**/*.ttf"
+  # Watermark Spy's fixtures (tests/data/watermark): pictures, sound, documents.
+  - "tests/data/watermark/**"

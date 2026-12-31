@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import queue
+import signal
 import struct
 import subprocess
 import sys
@@ -290,6 +291,9 @@ class ImageChild:
     #: What a request does, and the child, in the texts of the errors.
     work_text = "decoding the picture"
     process_text = "the picture decoding process"
+    #: POSIX: the child leads its own process group, and ending it ends the
+    #: group - the tools it started (Watermark Spy's ffmpeg) with it.
+    own_group = False
 
     def __init__(self, seconds: float | None = None) -> None:
         self._seconds = self._default_seconds() if seconds is None else float(seconds)
@@ -319,6 +323,8 @@ class ImageChild:
                 self._shm = os.memfd_create("axross-image", getattr(os, "MFD_CLOEXEC", 1))
         if self._shm is not None:
             kwargs["pass_fds"] = (self._shm,)
+        if self.own_group and os.name == "posix":
+            kwargs["start_new_session"] = True
         try:
             # From the launcher thread: PR_SET_PDEATHSIG fires when the thread
             # that started the child ends - a pooled child started by a short-lived
@@ -478,6 +484,10 @@ class ImageChild:
         if proc is None:
             return
         if proc.poll() is None:
+            if self.own_group and os.name == "posix":
+                # Not reaped yet: its pid (the group's id) is still its own.
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
             with contextlib.suppress(OSError):
                 proc.kill()
         for stream in (proc.stdin, proc.stdout):

@@ -60,7 +60,7 @@
     },
     {
       "id": "helpers-before-session-methods",
-      "text": "Change files with the axross.* helpers, not the raw session methods. copy, move, write_bytes, write_text and encrypt refuse an existing target unless overwrite=True (move across backends refuses it even then); remove and trash refuse without confirm=True; write_bytes writes atomically where the backend allows it; copy, move, remove, trash, write_bytes, write_text, dedupe and remove_metadata wait for the production countdown on a profile flagged production. b.remove(), b.rename(), b.open_write() and the other session methods do none of this."
+      "text": "Change files with the axross.* helpers, not the raw session methods. copy, move, write_bytes, write_text and encrypt refuse an existing target unless overwrite=True (move across backends refuses it even then); remove and trash refuse without confirm=True; write_bytes writes atomically where the backend allows it; copy, move, remove, trash, write_bytes, write_text, dedupe, remove_metadata and watermark_clean wait for the production countdown on a profile flagged production. b.remove(), b.rename(), b.open_write() and the other session methods do none of this."
     },
     {
       "id": "no-human",
@@ -284,7 +284,9 @@
       "functions": [
         "metadata",
         "remove_metadata",
-        "export_metadata"
+        "export_metadata",
+        "watermark_scan",
+        "watermark_clean"
       ],
       "classes": []
     },
@@ -1219,7 +1221,7 @@
     {
       "name": "add_bookmark",
       "group": "Bookmarks + scripts",
-      "signature": "add_bookmark(name: str, path: str, backend_name: str = 'Local', profile_name: str = '', icon_name: str = 'bookmark') -> None",
+      "signature": "add_bookmark(name: str, path: str, backend_name: str = 'Local', profile_name: str = '', icon_name: str = 'bookmark', kind: str = 'folder') -> None",
       "parameters": [
         {
           "name": "name",
@@ -1253,13 +1255,22 @@
           "annotation": "str",
           "required": false,
           "default": "bookmark"
+        },
+        {
+          "name": "kind",
+          "kind": "positional_or_keyword",
+          "annotation": "str",
+          "required": false,
+          "default": "folder"
         }
       ],
       "returns": "None",
-      "summary": "Create a new bookmark. Idempotent on (path, backend_name). Raises OSError when the bookmarks file could not be written.",
-      "doc": "Create a new bookmark. Idempotent on (path, backend_name). Raises\nOSError when the bookmarks file could not be written.",
+      "summary": "Create a new bookmark; *kind* is \"folder\" or \"document\" (one file). Idempotent on (kind, path, backend_name). Raises ValueError for another kind and OSError when the bookmarks file could not be written.",
+      "doc": "Create a new bookmark; *kind* is \"folder\" or \"document\" (one file).\nIdempotent on (kind, path, backend_name). Raises ValueError for another\nkind and OSError when the bookmarks file could not be written.",
       "examples": [],
-      "raises": [],
+      "raises": [
+        "ValueError"
+      ],
       "mutates": true,
       "prompts": false
     },
@@ -3397,6 +3408,92 @@
       ],
       "mutates": true,
       "prompts": false
+    },
+    {
+      "name": "watermark_scan",
+      "group": "File metadata",
+      "signature": "watermark_scan(backend: FileBackend | str | os.PathLike[str], path: str | None = None, *, recursive: bool = False, pixels: bool = True) -> FileReport | list[FileReport]",
+      "parameters": [
+        {
+          "name": "backend",
+          "kind": "positional_or_keyword",
+          "annotation": "FileBackend | str | os.PathLike[str]",
+          "required": true
+        },
+        {
+          "name": "path",
+          "kind": "positional_or_keyword",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "recursive",
+          "kind": "keyword_only",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "pixels",
+          "kind": "keyword_only",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        }
+      ],
+      "returns": "FileReport | list[FileReport]",
+      "summary": "Scan a file (or every supported file in a folder) for watermarks, tracking fingerprints, provenance / AI marks and signs of hidden data - what Watermark Spy shows. Never online, never changes anything.",
+      "doc": "Scan a file (or every supported file in a folder) for watermarks,\ntracking fingerprints, provenance / AI marks and signs of hidden data -\nwhat Watermark Spy shows. Never online, never changes anything.\n\nPass a backend and a path, or just a local path. A file gives one\n``FileReport``; a folder a list of them (``recursive`` descends into\nsubfolders). A report has ``name``, ``path``, ``kind``, ``findings``\n(each with ``category``, ``kind``, ``title``, ``severity``,\n``confidence``, ``evidence``, ``location``, ``heuristic``,\n``removable``), ``analysed``, ``skipped``, ``incomplete`` (detectors\nthat did not finish), ``truncated``, ``error`` (set instead of raising\nfor an unreadable file) and ``to_dict()``. Each file is parsed in a\nseparate process bounded in time and memory; a remote file is read\nthrough a private temporary copy (up to the open-size limit).\n``pixels=False`` skips the picture checks that decode pixels. Evidence\nis text from the file: treat it as untrusted. A folder walk's notes\n(its limits, unreadable folders) are logged as warnings. Anything but\na backend before a path raises ``TypeError``.\n\nExample::\n\n    r = axross.watermark_scan(\"/home/me/report.pdf\")\n    for f in r.findings:\n        print(f.severity, f.title, f.where(), f.evidence)\n    for r in axross.watermark_scan(b, \"/inbox\", recursive=True):\n        print(r.name, len(r.findings), r.error)",
+      "examples": [
+        "r = axross.watermark_scan(\"/home/me/report.pdf\")\nfor f in r.findings:\n    print(f.severity, f.title, f.where(), f.evidence)\nfor r in axross.watermark_scan(b, \"/inbox\", recursive=True):\n    print(r.name, len(r.findings), r.error)"
+      ],
+      "raises": [
+        "FileNotFoundError",
+        "TypeError"
+      ],
+      "mutates": false,
+      "prompts": false
+    },
+    {
+      "name": "watermark_clean",
+      "group": "File metadata",
+      "signature": "watermark_clean(backend: FileBackend | str | os.PathLike[str], path: str | None = None, *, remove_provenance: bool = False) -> CleanResult",
+      "parameters": [
+        {
+          "name": "backend",
+          "kind": "positional_or_keyword",
+          "annotation": "FileBackend | str | os.PathLike[str]",
+          "required": true
+        },
+        {
+          "name": "path",
+          "kind": "positional_or_keyword",
+          "annotation": "str | None",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "remove_provenance",
+          "kind": "keyword_only",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "returns": "CleanResult",
+      "summary": "Write a cleaned copy of one file next to it - ``name.clean.ext`` (``name.clean (1).ext`` if taken; nothing is ever overwritten) - without its identifying metadata, as Watermark Spy's *Make a Cleaned Copy…* does, without a dialog. The original is never written to.",
+      "doc": "Write a cleaned copy of one file next to it - ``name.clean.ext``\n(``name.clean (1).ext`` if taken; nothing is ever overwritten) -\nwithout its identifying metadata, as Watermark Spy's *Make a Cleaned\nCopy…* does, without a dialog. The original is never written to.\n\nC2PA Content Credentials are kept unless ``remove_provenance=True``:\nthey can prove where a picture, video or PDF comes from (removing them\nremoves that proof), and they can identify the creator; kept ones no\nlonger validate once other metadata is removed. Reviewer names and\naccount IDs of Office files, annotation authors of PDFs and the\nmetadata of embedded pictures are removed; visible watermarks, hidden\ntext, comments, deleted text of tracked changes and other content stay\nin the copy (and are listed under ``remains``).\n\nReturns a ``CleanResult`` with ``output`` (the copy's path), ``error``\n(set instead of raising when no copy could be made), ``steps``,\n``removed`` / ``remains`` / ``new`` / ``unverified`` (findings of the\noriginal, as the copy's rescan saw them; ``unverified`` when the\nrescan did not finish), ``notes``, ``summary()`` (one line: whether\nthe rescan found anything identifying), ``c2pa_present`` and\n``provenance`` (``\"kept\"`` / ``\"removed\"``; ``c2pa_text()`` says it\nwhen the file had C2PA), ``original_unchanged`` with ``original_check`` (how it\nwas checked: ``sha256`` locally, the server's ``checksum`` or only\n``size+date`` remotely) and ``sha256`` of the copy. Audio / video\nneed ffmpeg, PDFs pypdf. A folder raises ``IsADirectoryError``. On a\nprofile flagged production it waits for the production countdown.\n\nExample::\n\n    res = axross.watermark_clean(\"/home/me/photo.jpg\")\n    print(res.output, res.provenance, [f.title for f in res.removed])\n    axross.watermark_clean(b, \"/share/report.pdf\", remove_provenance=True)",
+      "examples": [
+        "res = axross.watermark_clean(\"/home/me/photo.jpg\")\nprint(res.output, res.provenance, [f.title for f in res.removed])\naxross.watermark_clean(b, \"/share/report.pdf\", remove_provenance=True)"
+      ],
+      "raises": [
+        "FileNotFoundError",
+        "IsADirectoryError",
+        "TypeError"
+      ],
+      "mutates": true,
+      "prompts": true
     },
     {
       "name": "diagnose",
@@ -5912,6 +6009,113 @@
         {
           "name": "file_id",
           "annotation": "str | None"
+        },
+        {
+          "name": "connection",
+          "annotation": "str | None"
+        }
+      ]
+    },
+    {
+      "name": "CleanResult",
+      "module": "core.watermark.clean",
+      "kind": "class",
+      "bases": [],
+      "summary": "CleanResult(path: 'str', output: 'str' = '', error: 'str' = '', steps: 'list[str]' = <factory>, removed: 'list[M.Finding]' = <factory>, remains: 'list[M.Finding]' = <factory>, new: 'list[M.Finding]' = <factory>, unverified: 'list[M.Finding]' = <factory>, notes: 'list[str]' = <factory>, original_unchanged: 'bool | None' = None, original_check: 'str' = '', sha256: 'str' = '', provenance: 'str' = 'kept', c2pa_present: 'bool' = False)",
+      "fields": [
+        {
+          "name": "path",
+          "annotation": "str"
+        },
+        {
+          "name": "output",
+          "annotation": "str"
+        },
+        {
+          "name": "error",
+          "annotation": "str"
+        },
+        {
+          "name": "steps",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "removed",
+          "annotation": "list[M.Finding]"
+        },
+        {
+          "name": "remains",
+          "annotation": "list[M.Finding]"
+        },
+        {
+          "name": "new",
+          "annotation": "list[M.Finding]"
+        },
+        {
+          "name": "unverified",
+          "annotation": "list[M.Finding]"
+        },
+        {
+          "name": "notes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "original_unchanged",
+          "annotation": "bool | None"
+        },
+        {
+          "name": "original_check",
+          "annotation": "str"
+        },
+        {
+          "name": "sha256",
+          "annotation": "str"
+        },
+        {
+          "name": "provenance",
+          "annotation": "str"
+        },
+        {
+          "name": "c2pa_present",
+          "annotation": "bool"
+        }
+      ],
+      "methods": [
+        {
+          "name": "c2pa_text",
+          "signature": "c2pa_text() -> str",
+          "returns": "str",
+          "summary": "What happened to C2PA Content Credentials (\"\" when the original had none): kept ones say that they no longer validate."
+        },
+        {
+          "name": "left",
+          "signature": "left() -> list[M.Finding]",
+          "returns": "list[M.Finding]",
+          "summary": "What the copy still holds above info (the cleaner's own random values are info: they identify nothing)."
+        },
+        {
+          "name": "left_lists",
+          "signature": "left_lists() -> str",
+          "returns": "str",
+          "summary": "The list(s) :meth:`left` comes from, as the result names them."
+        },
+        {
+          "name": "original_text",
+          "signature": "original_text() -> str",
+          "returns": "str",
+          "summary": "One line on whether the original is unchanged, worded by how that was checked."
+        },
+        {
+          "name": "summary",
+          "signature": "summary() -> str",
+          "returns": "str",
+          "summary": "One line: whether the copy's rescan found anything identifying. Never an all-clear unless the rescan finished and found nothing."
+        },
+        {
+          "name": "to_dict",
+          "signature": "to_dict() -> dict",
+          "returns": "dict",
+          "summary": ""
         }
       ]
     },
@@ -6018,6 +6222,14 @@
         {
           "name": "_proxy_password_override",
           "annotation": "str | None"
+        },
+        {
+          "name": "_host_key_alias",
+          "annotation": "str"
+        },
+        {
+          "name": "_session_hook",
+          "annotation": "object"
         },
         {
           "name": "address_family",
@@ -6663,6 +6875,104 @@
       ]
     },
     {
+      "name": "FileReport",
+      "module": "core.watermark.model",
+      "kind": "class",
+      "bases": [],
+      "summary": "FileReport(path: 'str', name: 'str', kind: 'str | None' = None, size: 'int' = 0, findings: 'list[Finding]' = <factory>, analysed: 'list[str]' = <factory>, skipped: 'list[str]' = <factory>, error: 'str' = '', truncated: 'bool' = False, seconds: 'float' = 0.0, online: 'list[dict]' = <factory>, incomplete: 'list[str]' = <factory>, extras: 'dict' = <factory>, capped: 'list[str]' = <factory>)",
+      "fields": [
+        {
+          "name": "path",
+          "annotation": "str"
+        },
+        {
+          "name": "name",
+          "annotation": "str"
+        },
+        {
+          "name": "kind",
+          "annotation": "str | None"
+        },
+        {
+          "name": "size",
+          "annotation": "int"
+        },
+        {
+          "name": "findings",
+          "annotation": "list[Finding]"
+        },
+        {
+          "name": "analysed",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "skipped",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "error",
+          "annotation": "str"
+        },
+        {
+          "name": "truncated",
+          "annotation": "bool"
+        },
+        {
+          "name": "seconds",
+          "annotation": "float"
+        },
+        {
+          "name": "online",
+          "annotation": "list[dict]"
+        },
+        {
+          "name": "incomplete",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "extras",
+          "annotation": "dict"
+        },
+        {
+          "name": "capped",
+          "annotation": "list[str]"
+        }
+      ],
+      "properties": [
+        {
+          "name": "stopped",
+          "returns": "bool",
+          "summary": "Whether the list is incomplete for more than the kinds in ``capped`` (``truncated`` set by anything but the per-kind limit)."
+        }
+      ],
+      "methods": [
+        {
+          "name": "add",
+          "signature": "add(finding: Finding) -> None",
+          "returns": "None",
+          "summary": "Keep *finding* within the limits: at most :data:`MAX_PER_KIND` of one kind, :data:`MAX_FINDINGS` in all - when full, a less severe finding makes room, so a high one is never dropped for low ones."
+        },
+        {
+          "name": "by_category",
+          "signature": "by_category() -> dict[str, list[Finding]]",
+          "returns": "dict[str, list[Finding]]",
+          "summary": ""
+        },
+        {
+          "name": "to_dict",
+          "signature": "to_dict() -> dict",
+          "returns": "dict",
+          "summary": ""
+        },
+        {
+          "name": "worst",
+          "signature": "worst() -> str | None",
+          "returns": "str | None",
+          "summary": ""
+        }
+      ]
+    },
+    {
       "name": "FileTypeInfo",
       "module": "core.file_type",
       "kind": "class",
@@ -6772,6 +7082,82 @@
         {
           "name": "label",
           "annotation": "str"
+        }
+      ]
+    },
+    {
+      "name": "Finding",
+      "module": "core.watermark.model",
+      "kind": "class",
+      "bases": [],
+      "summary": "Finding(category: 'str', kind: 'str', title: 'str', severity: 'str' = 'low', confidence: 'float' = 1.0, evidence: 'str' = '', location: 'dict' = <factory>, heuristic: 'bool' = False, removable: 'bool' = False, detector: 'str' = '')",
+      "fields": [
+        {
+          "name": "category",
+          "annotation": "str"
+        },
+        {
+          "name": "kind",
+          "annotation": "str"
+        },
+        {
+          "name": "title",
+          "annotation": "str"
+        },
+        {
+          "name": "severity",
+          "annotation": "str"
+        },
+        {
+          "name": "confidence",
+          "annotation": "float"
+        },
+        {
+          "name": "evidence",
+          "annotation": "str"
+        },
+        {
+          "name": "location",
+          "annotation": "dict"
+        },
+        {
+          "name": "heuristic",
+          "annotation": "bool"
+        },
+        {
+          "name": "removable",
+          "annotation": "bool"
+        },
+        {
+          "name": "detector",
+          "annotation": "str"
+        }
+      ],
+      "properties": [
+        {
+          "name": "rank",
+          "returns": "int",
+          "summary": ""
+        }
+      ],
+      "methods": [
+        {
+          "name": "key",
+          "signature": "key() -> tuple",
+          "returns": "tuple",
+          "summary": "What identifies the finding across the original and its cleaned copy (offsets shift, so they are left out)."
+        },
+        {
+          "name": "to_dict",
+          "signature": "to_dict() -> dict",
+          "returns": "dict",
+          "summary": ""
+        },
+        {
+          "name": "where",
+          "signature": "where() -> str",
+          "returns": "str",
+          "summary": "The location as short text: ``page 3, offset 0x1f0``."
         }
       ]
     },

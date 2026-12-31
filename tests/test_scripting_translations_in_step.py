@@ -45,7 +45,7 @@ def _example_scripts(text: str) -> list[str]:
 def test_happy_a_translation_has_the_english_outline(name):
     english = _outline(_text("SCRIPTING.md"))
     translated = _outline(_text(name))
-    assert english.count("###") == 10
+    assert english.count("###") == 11  # with the Watermark Spy section
     assert translated == english, (
         f"{name}: {translated.count('##')} H2 / {translated.count('###')} H3 against "
         f"{english.count('##')} / {english.count('###')} in SCRIPTING.md - a section is missing")

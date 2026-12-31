@@ -164,11 +164,36 @@ def store_theme(name: str, theme: str) -> None:
         log.warning("Could not keep the theme in %s", settings_file(name), exc_info=True)
 
 
+def _own_title_bars() -> bool:
+    from core import i18n
+    from ui import window_prefs
+    from ui.state_files import _read_json_file
+
+    try:
+        data = _read_json_file(i18n.SETTINGS_FILE)
+    except (OSError, ValueError):
+        data = None
+    return window_prefs.parse(data.get("window") if isinstance(data, dict) else None).own_title_bars
+
+
 def apply_theme(app, theme: str | None = None, name: str | None = None) -> str:
     """The theme *theme* - else the one chosen in the program (*name*'s own
     settings), else the one chosen in axross, else "modern": the desktop's
     light or dark scheme, light when it cannot tell (a fresh home was dark
     always: "classic"). Its name."""
+    if name == "axross-markdown":
+        # (one theme for the page and the window: View > Theme, "Automatic": the desktop's scheme -
+        # ui.markdown_chrome; the old window theme setting is ignored)
+        try:
+            from ui.markdown_theme_ui import apply_chrome
+        except ImportError:  # (the other tools' exports have no Markdown theme)
+            apply_chrome = None
+        if apply_chrome is not None:
+            from ui import title_bar
+
+            apply_chrome(app, force=True)
+            title_bar.set_own_title_bars(_own_title_bars())
+            return str(app.property("axross_theme"))
     from core import i18n
     from ui import themes, window_prefs
     from ui.state_files import _read_json_file
@@ -207,7 +232,9 @@ def follow_system_scheme(app, name: str | None = None) -> None:
         return
 
     def changed(_scheme) -> None:
-        if app.property("axross_theme") == "modern":
+        if name == "axross-markdown":  # (Automatic follows the desktop's scheme)
+            apply_theme(app, name=name)
+        elif app.property("axross_theme") == "modern":
             apply_theme(app, "modern", name)
 
     signal.connect(changed)

@@ -63,7 +63,7 @@ EXTRAS: dict[str, tuple[str, ...]] = {
     "mac": ("manuf>=1.1",),
     "whois": ("ipwhois>=1.3",),
     "ntp": ("ntplib>=0.3.3",),
-    "metadata": ("pypdf>=6.21.4",),
+    "metadata": ("pypdf>=7.2.0",),
     "sift": ("sift-summarizer>=0.1.86",),
     "bluetooth-raw": ("bumble>=0.0.236",),
     "media": ("numpy>=2.0",),
@@ -349,7 +349,8 @@ def can_pip_install() -> tuple[bool, str]:
                        "build of the same release has every optional feature.")
     if distribution_install():
         return False, ("axross was installed by your distribution's package manager, which owns this "
-                       "Python: pip cannot add to it. Install the packages it names (apt, dnf), or run "
+                       "Python: pip cannot add to it. Install the packages it names (apt, dnf, pacman, "
+                       "zypper), or run "
                        "axross from a virtual environment that sees them "
                        "(python3 -m venv --system-site-packages).")
     # sys.path only, past the meta path: setuptools' distutils hack answers

@@ -652,8 +652,8 @@ def test_l7_a_field_starting_like_a_formula_gets_a_quote(name):
     from ui.transfer_errors_dialog import errors_text
 
     text = errors_text([(name, "/dest/" + name, "Permission denied")])
-    if "\r" in name:  # (a bare CR is not quoted by csv: the text itself)
-        assert text.split("\n")[1].startswith("'" + name), text
+    if "\r" in name:  # (csv quotes a bare CR only on a newer Python: the text itself)
+        assert text.split("\n")[1].lstrip('"').startswith("'" + name), text
         return
     rows = list(csv.reader(io.StringIO(text, newline=""), delimiter="\t"))
     assert rows[1][0] == "'" + name

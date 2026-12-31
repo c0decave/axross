@@ -316,6 +316,49 @@ def test_sad_osv_malicious_entries_and_advisories_fail(tmp_path, monkeypatch, ba
     assert any(p.check == "osv" and "MALICIOUS" in p.message for p in general)
 
 
+def _accept(tmp_path, monkeypatch, text):
+    f = tmp_path / "accepted-advisories.txt"
+    f.write_text("# why\n" + text, encoding="utf-8")
+    monkeypatch.setattr(G, "ADVISORY_FILE", f)
+
+
+def _osv_problems(ids, *, fixed=False, name="demo", version="1.0"):
+    return [p.message for p in G.advisory_problems(name, version, ids, G.accepted_advisories(),
+                                                   lambda *a: fixed)]
+
+
+def test_happy_an_accepted_advisory_without_a_fix_passes(tmp_path, monkeypatch):
+    _accept(tmp_path, monkeypatch, "Demo==1.0 GHSA-aaaa not reached\n")
+    assert _osv_problems(["GHSA-aaaa"]) == []
+
+
+def test_sad_an_acceptance_covers_only_its_version_and_advisory_and_ends_with_a_fix(tmp_path, monkeypatch):
+    _accept(tmp_path, monkeypatch, "demo==1.0 GHSA-aaaa not reached\n")
+    assert "GHSA-bbbb" in _osv_problems(["GHSA-aaaa", "GHSA-bbbb"])[0]
+    assert _osv_problems(["GHSA-aaaa"], version="1.1")
+    assert _osv_problems(["GHSA-aaaa"], name="other")
+    assert "fixed" in _osv_problems(["GHSA-aaaa"], fixed=True)[0]
+    assert "MALICIOUS" in _osv_problems(["GHSA-aaaa", "MAL-2026-1"])[0]
+
+
+@pytest.mark.parametrize("line", ["demo==1.0 GHSA-aaaa", "demo GHSA-aaaa why", "demo==* GHSA-aaaa why",
+                                  "demo==1.0 all of them", "demo==1.0 MAL-2026-1 why"])
+def test_sad_a_vague_acceptance_is_an_error(tmp_path, monkeypatch, line):
+    _accept(tmp_path, monkeypatch, line + "\n")
+    with pytest.raises(G.GateError):
+        G.accepted_advisories()
+
+
+def test_sad_an_acceptance_of_a_version_no_longer_locked_fails(tmp_path, monkeypatch, baseline_dir):
+    (tmp_path / "build").mkdir()
+    pypi = FakePypi(tmp_path, honest_wheel(tmp_path)).install(monkeypatch)
+    h = pypi.file["digests"]["sha256"]
+    (tmp_path / "build" / "requirements-scan-tools.txt").write_text(f"demo==1.0 \\\n    --hash=sha256:{h}\n")
+    _accept(tmp_path, monkeypatch, "demo==0.9 GHSA-aaaa not reached\n")
+    _, general = G.run_check(["linux-x86_64"], root=tmp_path, top=TOP, osv=lambda pairs: [[]])
+    assert any(p.check == "osv" and "not locked any more" in p.message for p in general)
+
+
 def test_sad_osv_unreachable_does_not_pass(monkeypatch):
     import urllib.error
 
@@ -574,7 +617,7 @@ def _project(tmp_path: Path, extra: str = "") -> Path:
 
 @pytest.fixture
 def restore_config():
-    keys = ("ROOT", "LOCKS", "INDEX_CONFIG", "BASELINE_DIR", "CACHE_DIR", "TOP_PACKAGES", "YOUNG_FILE",
+    keys = ("ROOT", "LOCKS", "INDEX_CONFIG", "BASELINE_DIR", "CACHE_DIR", "TOP_PACKAGES", "YOUNG_FILE", "ADVISORY_FILE",
             "FROM_SOURCE_FILE", "CAPA_RULES_FILE", "CAPA_SIGS_FILE", "MIN_AGE_DAYS", "USER_AGENT")
     saved = {k: getattr(G, k) for k in keys}
     yield

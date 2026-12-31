@@ -781,8 +781,12 @@ def test_edge_start_check_switched_off_three_ways(settings, monkeypatch):
 
 def test_happy_the_bundle_records_its_flavor():
     """build/axross.spec writes the marker file this module reads, in the
-    folder this module reads it from."""
-    spec = (Path(__file__).resolve().parent.parent / "build" / "axross.spec").read_text()
+    folder this module reads it from. An sdist has no build/ (setuptools prunes
+    it): nothing to check there."""
+    path = Path(__file__).resolve().parent.parent / "build" / "axross.spec"
+    if not path.is_file():
+        pytest.skip("no build/axross.spec here (an sdist or an installed axross)")
+    spec = path.read_text()
     folder, name = SU.FLAVOR_PATH
     assert f'"{name}"' in spec
     assert f'datas.append((_flavor_file, "{folder}"))' in spec

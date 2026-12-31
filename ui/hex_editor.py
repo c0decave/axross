@@ -548,9 +548,12 @@ class HexEditorDialog(QDialog):
         read_only: bool = False,
         *,
         background: bool = False,
+        start_offset: int | None = None,
     ):
         super().__init__(parent)
         set_window_icon(self, "hex")
+        #: Where the cursor goes once the file is read (Watermark Spy's "Show").
+        self._start_offset = start_offset
         self._backend = backend
         self._file_path = file_path
         self._original_data = b""
@@ -754,6 +757,8 @@ class HexEditorDialog(QDialog):
         self._status_label.setText(tr("Loaded"))
         self._btn_save.setEnabled(False)
         self._loaded_once = True
+        if self._start_offset is not None:
+            self._hex_widget.goto_offset(self._start_offset)
         log.debug("Hex loaded: %s (%d bytes)", self._file_path, len(self._original_data))
 
     def _load_failed(self, exc: BaseException) -> None:

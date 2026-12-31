@@ -161,7 +161,8 @@ def _gui_smoke_ms() -> int | None:
     except ValueError:
         value = -1
     if value < 0:
-        print(f"AXROSS_SMOKE_GUI_MS must be a number of milliseconds, not {raw!r}", file=sys.stderr)
+        print(tr("AXROSS_SMOKE_GUI_MS must be a number of milliseconds, not {raw}").format(raw=repr(raw)),
+              file=sys.stderr)
         return -1
     return value
 
@@ -186,12 +187,10 @@ def _no_screen_message(app) -> str | None:
     """
     if app.screens():
         return None
-    return (
-        f"axross: no screen to open the window on (Qt platform '{app.platformName()}'). "
-        "Start axross in a desktop session - over SSH on macOS only the user logged in "
-        "at the screen has one - or run it without a window: --mcp-server, --script FILE, "
-        "or QT_QPA_PLATFORM=offscreen."
-    )
+    return tr("axross: no screen to open the window on (Qt platform '{platform}'). "
+              "Start axross in a desktop session – over SSH on macOS only the user logged in "
+              "at the screen has one – or run it without a window: --mcp-server, --script FILE, "
+              "or QT_QPA_PLATFORM=offscreen.").format(platform=app.platformName())
 
 
 #: How long a detached start watches its child for an immediate failure
@@ -225,6 +224,8 @@ def should_detach(
     stay = bool(
         args.foreground or args.debug or args.verbose
         or args.script or args.mcp_server or args.mcp_list_tools or args.mcp_http
+        or getattr(args, "fetch_cli", False)
+        or getattr(args, "vm_cli", False)
         or environ.get("AXROSS_MCP", "").strip().lower() in _TRUTHY
     )
     return shared(stay, environ, streams, platform, system, stay_env=("AXROSS_SMOKE_GUI_MS",))
@@ -263,9 +264,11 @@ def detach_from_terminal() -> bool:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from core.i18n import tr
+
     # prog: argparse names the script it was started as - "__main__.py" for
     # `python -m axross`, "main.py" from a checkout; the command is axross.
-    parser = argparse.ArgumentParser(prog="axross", description="Axross File Manager")
+    parser = argparse.ArgumentParser(prog="axross", description=tr("Axross File Manager"))
     from axross._version import __version__
 
     parser.add_argument(
@@ -274,34 +277,40 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"axross {__version__}",
     )
     parser.add_argument(
-        "--debug", action="store_true", help="Enable debug logging (also on the terminal)"
+        "--lang",
+        metavar="XX",
+        default=None,
+        help=tr("Interface language for this run: de, en, es or pl (also AXROSS_LANG)"),
+    )
+    parser.add_argument(
+        "--debug", action="store_true", help=tr("Enable debug logging (also on the terminal)")
     )
     parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
-        help="Log to the terminal as well as to the log file; stays in the foreground",
+        help=tr("Log to the terminal as well as to the log file; stays in the foreground"),
     )
     parser.add_argument(
         "--foreground",
         action="store_true",
-        help="Keep the terminal: started from a terminal, the window otherwise "
-        "runs in the background and the prompt returns at once",
+        help=tr("Keep the terminal: started from a terminal, the window otherwise "
+        "runs in the background and the prompt returns at once"),
     )
     parser.add_argument(
         "--safe-mode",
         action="store_true",
-        help="Load no extension at the start (they stay switched on; Extensions > "
+        help=tr("Load no extension at the start (they stay switched on; Extensions › "
         "Manage Extensions… can still switch one on). For a start that hangs or "
-        "crashes in an extension",
+        "crashes in an extension"),
     )
     parser.add_argument(
         "--profile",
         metavar="NAME",
         default=None,
-        help="Open the PATH on this saved connection (Connection Manager) instead of "
+        help=tr("Open the PATH on this saved connection (Connection Manager) instead of "
         "the local disk: axross --profile=NAME -- /remote/path. Connects as Quick "
-        "Connect does (it asks for a password that is not stored).",
+        "Connect does (it asks for a password that is not stored)."),
     )
     parser.add_argument(
         "--connection-manager",
@@ -309,17 +318,17 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const="",
         default=None,
-        help="Open the Connection Manager at the start, with the saved connection NAME "
+        help=tr("Open the Connection Manager at the start, with the saved connection NAME "
         "loaded when one is given (to store a password for it; a key's passphrase is "
-        "never stored).",
+        "never stored)."),
     )
     parser.add_argument(
         "paths",
         nargs="*",
         metavar="PATH",
-        help="Show these files or folders in panes, each selected in the folder "
+        help=tr("Show these files or folders in panes, each selected in the folder "
         "holding it. Taken literally (no ~ or wildcards); put -- before paths that "
-        "start with '-'.",
+        "start with '-'."),
     )
     _add_mode_arguments(parser)
     return parser
@@ -335,6 +344,13 @@ PATH_CHECK_THREADS = 16
 PATH_CHECK_SECONDS = 1.0
 
 
+def tr(text: str) -> str:
+    """core.i18n.tr, imported on first use (this module loads before core)."""
+    from core.i18n import tr as _tr
+
+    return _tr(text)
+
+
 def command_line_targets_problem(args, environ=None) -> str | None:
     """Why the paths / --profile of *args* cannot be used (None: they can).
     They open panes in the window: not with --script or an MCP mode."""
@@ -346,27 +362,25 @@ def command_line_targets_problem(args, environ=None) -> str | None:
     if not wants:
         return None
     if getattr(args, "script", None):
-        return (
-            "--script runs a script and exits; PATH, --profile and --connection-manager "
-            "open the window."
-        )
+        return tr("--script runs a script and exits; PATH, --profile and --connection-manager "
+                  "open the window.")
     env = os.environ if environ is None else environ
     if env.get("AXROSS_MCP", "").strip().lower() in _TRUTHY and not getattr(args, "script", None):
-        return (
-            "AXROSS_MCP is set, which serves MCP tools and opens no window; PATH, --profile "
-            "and --connection-manager need the window (unset AXROSS_MCP)."
-        )
+        return tr("AXROSS_MCP is set, which serves MCP tools and opens no window; PATH, --profile "
+                  "and --connection-manager need the window (unset AXROSS_MCP).")
     if args.mcp_server or args.mcp_http or args.mcp_list_tools:
-        return (
-            "an MCP mode serves tools and opens no window; PATH, --profile and "
-            "--connection-manager need the window."
-        )
+        return tr("an MCP mode serves tools and opens no window; PATH, --profile and "
+                  "--connection-manager need the window.")
+    if getattr(args, "fetch_cli", False):
+        return tr("--analyse-app, --fetch-app, --fetch-list and --fetch-search run without a window; "
+                  "PATH, --profile and --connection-manager need it.")
     if getattr(args, "profile", None) is not None and not args.profile.strip():
-        return "--profile needs the name of a saved connection."
+        return tr("--profile needs the name of a saved connection.")
     paths = getattr(args, "paths", None) or []
     if len(paths) > MAX_COMMAND_LINE_PATHS:
-        return (f"{len(paths)} paths are more than the {MAX_COMMAND_LINE_PATHS} the command "
-                "line takes: name their folder instead.")
+        return tr("{count} paths are more than the {most} the command "
+                  "line takes: name their folder instead.").format(count=len(paths),
+                                                                   most=MAX_COMMAND_LINE_PATHS)
     return None
 
 
@@ -386,14 +400,14 @@ def command_line_targets_missing(args) -> str | None:
             known = None
         for name in names:
             if known is not None and name not in known:
-                return f"no saved connection named {name!r} (Connection Manager)."
+                return tr("no saved connection named {name} (Connection Manager).").format(name=repr(name))
     if getattr(args, "profile", None) is None:
         paths = list(getattr(args, "paths", None) or [])
         # (all looked at together, within one second: paths on mounts that
         # do not answer never hold the start - the window says it then)
         for path, there in zip(paths, _lexists_within(paths, PATH_CHECK_SECONDS)):
             if there is False:
-                return f"no such file or folder: {_printable(path)}"
+                return tr("no such file or folder: {path}").format(path=_printable(path))
     return None
 
 
@@ -557,6 +571,12 @@ def main() -> int:
         from core.analysis_worker import _child_main
 
         return _child_main()
+    if sys.argv[1:2] == ["--fetch-app-worker"]:
+        # Fetch app's reader of untrusted APK / IPA / index files
+        # (core.fetch_app.worker starts it): stdin/stdout are its channel.
+        from core.fetch_app.worker import _child_main as fetch_worker_main
+
+        return fetch_worker_main()
     if sys.argv[1:2] == ["--regex-worker"]:
         # The MCP grep tool's matcher (core.regex_worker starts it): no GUI,
         # stdin/stdout are its channel. The frozen build's "python -c".
@@ -593,6 +613,12 @@ def main() -> int:
         from core.image_worker import _child_main as image_worker_main
 
         return image_worker_main()
+    if sys.argv[1:2] == ["--watermark-worker"]:
+        # Watermark Spy's file parser (core.watermark.worker starts it):
+        # stdin/stdout are its channel.
+        from core.watermark.worker import _child_main as watermark_worker_main
+
+        return watermark_worker_main()
     if sys.argv[1:2] == ["--lex-worker"]:
         # The editor's syntax highlighting lexed (core.lex_worker starts
         # it): stdin/stdout are its channel.
@@ -611,10 +637,21 @@ def main() -> int:
         from core.multimedia_probe import _child_main as multimedia_probe_main
 
         return multimedia_probe_main()
+    # The language first, so that --help is in it too (--lang is read from
+    # the raw arguments; the parser's own --lang repeats it for --help).
+    from core.i18n import detect_language, install, language_from_argv, stored_language
+
+    install(detect_language(configured=stored_language(),
+                            requested=language_from_argv(sys.argv[1:])))
     args = build_parser().parse_args()
+    from core.fetch_app.cli import requested as fetch_cli_requested
+    from core.vm.cli import requested as vm_cli_requested
+
+    args.fetch_cli = fetch_cli_requested(args)
+    args.vm_cli = vm_cli_requested(args)
     problem = command_line_targets_problem(args) or command_line_targets_missing(args)
     if problem:
-        print(f"axross: {problem}", file=sys.stderr)
+        print(f"axross: {problem}", file=sys.stderr)  # (problem is translated above)
         return 2
     detach = should_detach(args, os.environ, (sys.stdout, sys.stderr))
     consume_detached_marker(os.environ)
@@ -642,22 +679,30 @@ class _ScriptAction(argparse.Action):
 
 
 def _add_mode_arguments(parser: argparse.ArgumentParser) -> None:
+    from core.i18n import tr
+
     parser.add_argument(
         "--script",
         default=None,
         nargs=argparse.REMAINDER,
         action=_ScriptAction,
-        help="Run a Python script against the axross scripting surface "
+        help=tr("Run a Python script against the axross scripting surface "
         "(headless, no GUI). Use '-' to read from stdin. Inside the script "
         "the curated API is reachable as `axross.*`. Everything after FILE "
         "goes to the script as sys.argv[1:]; axross's own options go before "
         "--script. Wins over AXROSS_MCP; refused together with --mcp-server, "
-        "--mcp-http and --mcp-list-tools.",
+        "--mcp-http and --mcp-list-tools."),
     )
     parser.set_defaults(script_args=[])
     from core.mcp_cli import add_arguments as add_mcp_arguments
 
     add_mcp_arguments(parser)
+    from core.fetch_app.cli import add_arguments as add_fetch_arguments
+
+    add_fetch_arguments(parser)
+    from core.vm.cli import add_arguments as add_vm_arguments
+
+    add_vm_arguments(parser)
 
 
 def _run(args) -> int:
@@ -675,9 +720,10 @@ def _run(args) -> int:
 
         log.info("Crash traces go to %s", tilde(crash_log))
         if args.debug:
-            print(f"axross: a crash writes every thread's stack to {crash_log}", file=sys.stderr)
+            print(tr("axross: a crash writes every thread's stack to {path}").format(path=crash_log),
+                  file=sys.stderr)
             if hasattr(__import__("signal"), "SIGUSR1"):
-                print(f"axross: hanging? kill -USR1 {os.getpid()} writes them there too",
+                print(tr("axross: hanging? kill -USR1 {pid} writes them there too").format(pid=os.getpid()),
                       file=sys.stderr)
 
     # Interface language, before any window is built. Precedence and the
@@ -686,7 +732,7 @@ def _run(args) -> int:
     # is and not what its owner reads.
     from core.i18n import detect_language, install, stored_language
 
-    install(detect_language(configured=stored_language()))
+    install(detect_language(configured=stored_language(), requested=args.lang))
 
     # The SSH banner override for every Transport made later - set the
     # moment paramiko is imported, not by importing it now: the window
@@ -716,6 +762,19 @@ def _run(args) -> int:
 
     apply_stored_mode()
 
+    # Fetch app on the command line: no window, no MCP (core.fetch_app.cli).
+    if getattr(args, "fetch_cli", False):
+        from core.fetch_app import cli as fetch_cli
+
+        fetch_cli.arm_account()
+        return fetch_cli.run(args)
+
+    # Virtual machines on the command line: no window, no MCP (core.vm.cli).
+    if getattr(args, "vm_cli", False):
+        from core.vm import cli as vm_cli
+
+        return vm_cli.run(args)
+
     # Feature flag: the MCP path must be explicitly opted into, either
     # via --mcp-server (or --mcp-http) or via AXROSS_MCP={1,true,yes,on}. Anything
     # else boots the GUI as before — PyQt isn't imported on the MCP
@@ -725,8 +784,8 @@ def _run(args) -> int:
     mcp_flags = bool(args.mcp_list_tools or args.mcp_server or args.mcp_http)
     if args.script and mcp_flags:
         print(
-            "--script runs a script and exits; it cannot be combined with "
-            "--mcp-server, --mcp-http or --mcp-list-tools.",
+            tr("--script runs a script and exits; it cannot be combined with "
+               "--mcp-server, --mcp-http or --mcp-list-tools."),
             file=sys.stderr,
         )
         return 2
@@ -739,7 +798,9 @@ def _run(args) -> int:
     # --mcp-http is a mode of its own (SPEC.md): it implies --mcp-server.
     if mcp_flags or (mcp_env in truthy and not args.script):
         from core import mcp_cli
+        from core.import_guard import install as _fence_credentials
 
+        _fence_credentials()        # the account stores' credentials are not reachable from MCP
         return mcp_cli.run(args, install_excepthook=_install_excepthook)
 
     if args.script:
@@ -747,11 +808,14 @@ def _run(args) -> int:
 
         if not current_policy().allow_scripts:
             print(
-                "Security mode 'paranoid' blocks --script execution.",
+                tr("Security mode 'paranoid' blocks --script execution."),
                 file=sys.stderr,
             )
             return 2
         log.info("Running Axross script %s", args.script)
+        from core.import_guard import install as _fence_credentials
+
+        _fence_credentials()        # before any user code: the account stores are not reachable
         from core.backend_registry import init_registry
 
         init_registry()
@@ -765,7 +829,8 @@ def _run(args) -> int:
                     source = fh.read()
             except (OSError, UnicodeDecodeError) as exc:
                 reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
-                print(f"--script {args.script}: {reason}", file=sys.stderr)
+                print(tr("--script {script}: {reason}").format(script=args.script, reason=reason),
+                      file=sys.stderr)
                 return 2
             filename = args.script
         # The script's own command line, as with `python FILE ARG ...`
@@ -838,6 +903,9 @@ def _run(args) -> int:
     from PyQt6.QtWidgets import QApplication
 
     from ui.main_window import MainWindow
+    from core.fetch_app.cli import arm_account
+
+    arm_account()             # the Fetch window's secrets answer only in this process
 
     # Qt gets the program's name only: it acts on its own options anywhere in
     # argv, after "--" too - "axross -- -reverse -stylesheet=x.qss" turned the
@@ -912,6 +980,8 @@ def _run(args) -> int:
         # Once: a notice in the status bar offers the Getting Started tour
         # (never a dialog - nothing at the start may wait for an answer).
         QTimer.singleShot(0, window.offer_getting_started_tour)
+        # What an axross that ended unexpectedly left in a VM (core.vm.access): taken back, on a thread.
+        QTimer.singleShot(1500, window._recover_vm_leftovers)
         # A pip install with libraries older than their advisory floors: said
         # in the status bar too (the log alone was read by nobody).
         if dep_findings:

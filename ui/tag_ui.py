@@ -69,8 +69,10 @@ def add_tags_menu(pane, menu: QMenu, title: str | None = None) -> QMenu | None:
     selected file has it), New Tag…, Tagged Files…. *title* is the submenu's
     label (with the letter free in *menu*). Returns the submenu (None
     without a selection)."""
+    from core.operation_journal import is_temporary_vm
+
     paths = pane.selected_items()
-    if not paths:
+    if not paths or is_temporary_vm(pane.backend):
         return None
     store = T.store()
     sub = menu.addMenu(title or tr("T&ags"))

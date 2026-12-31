@@ -55,6 +55,8 @@ if _TYPE_CHECKING:  # names of the type hints only; nothing here is imported at 
     from core.search_federation import SearchHit, SearchQuery, SearchResult
     from core.trail import Snapshot, TrailDiff
     from core.visit_history import HostVisit
+    from core.watermark.clean import CleanResult
+    from core.watermark.model import FileReport
     from models.exec_result import ExecResult
     from models.file_item import FileItem
     from models.interactive_shell import InteractiveShell
@@ -1421,11 +1423,15 @@ def add_bookmark(
     backend_name: str = "Local",
     profile_name: str = "",
     icon_name: str = "bookmark",
+    kind: str = "folder",
 ) -> None:
-    """Create a new bookmark. Idempotent on (path, backend_name). Raises
-    OSError when the bookmarks file could not be written."""
-    from core.bookmarks import Bookmark, BookmarkManager
+    """Create a new bookmark; *kind* is "folder" or "document" (one file).
+    Idempotent on (kind, path, backend_name). Raises ValueError for another
+    kind and OSError when the bookmarks file could not be written."""
+    from core.bookmarks import KIND_DOCUMENT, KIND_FOLDER, Bookmark, BookmarkManager
 
+    if kind not in (KIND_FOLDER, KIND_DOCUMENT):
+        raise ValueError(f"kind must be 'folder' or 'document', not {kind!r}")
     mgr = BookmarkManager()
     mgr.raise_save_errors = True
     mgr.add(
@@ -1435,6 +1441,7 @@ def add_bookmark(
             backend_name=backend_name,
             profile_name=profile_name,
             icon_name=icon_name,
+            kind=kind,
         )
     )
     log.info(
@@ -3209,6 +3216,138 @@ def export_metadata(
 
 
 # ---------------------------------------------------------------------------
+# Watermark Spy (docs/WATERMARK-SPY.md): scan, and the cleaned copy
+# ---------------------------------------------------------------------------
+
+
+def _local_or(backend, path, verb: str):
+    """``(backend, path)`` from ``(backend, path)`` or just a local path."""
+    if path is None:
+        if isinstance(backend, str) or hasattr(backend, "__fspath__"):
+            import os as _os
+
+            return localfs(), _os.fspath(backend)
+        raise TypeError(f"axross.{verb}: pass (backend, path) or a local path")
+    if isinstance(backend, (str, bytes)) or hasattr(backend, "__fspath__") or not all(
+            callable(getattr(backend, m, None)) for m in ("stat", "exists")):
+        raise TypeError(f"axross.{verb}: the first argument must be a backend when a path "
+                        f"follows (got {type(backend).__name__})")
+    if not isinstance(path, str):
+        raise TypeError(f"axross.{verb}: path must be a str (got {type(path).__name__})")
+    return backend, path
+
+
+@_api(mutates=False)
+def watermark_scan(
+    backend: FileBackend | str | os.PathLike[str],
+    path: str | None = None,
+    *,
+    recursive: bool = False,
+    pixels: bool = True,
+) -> FileReport | list[FileReport]:
+    """Scan a file (or every supported file in a folder) for watermarks,
+    tracking fingerprints, provenance / AI marks and signs of hidden data -
+    what Watermark Spy shows. Never online, never changes anything.
+
+    Pass a backend and a path, or just a local path. A file gives one
+    ``FileReport``; a folder a list of them (``recursive`` descends into
+    subfolders). A report has ``name``, ``path``, ``kind``, ``findings``
+    (each with ``category``, ``kind``, ``title``, ``severity``,
+    ``confidence``, ``evidence``, ``location``, ``heuristic``,
+    ``removable``), ``analysed``, ``skipped``, ``incomplete`` (detectors
+    that did not finish), ``truncated``, ``error`` (set instead of raising
+    for an unreadable file) and ``to_dict()``. Each file is parsed in a
+    separate process bounded in time and memory; a remote file is read
+    through a private temporary copy (up to the open-size limit).
+    ``pixels=False`` skips the picture checks that decode pixels. Evidence
+    is text from the file: treat it as untrusted. A folder walk's notes
+    (its limits, unreadable folders) are logged as warnings. Anything but
+    a backend before a path raises ``TypeError``.
+
+    Example::
+
+        r = axross.watermark_scan("/home/me/report.pdf")
+        for f in r.findings:
+            print(f.severity, f.title, f.where(), f.evidence)
+        for r in axross.watermark_scan(b, "/inbox", recursive=True):
+            print(r.name, len(r.findings), r.error)
+    """
+    from core.watermark import worker as _w
+
+    backend, path = _local_or(backend, path, "watermark_scan")
+    options = {**_w.default_options(), "pixels": bool(pixels)}
+    if _is_folder(backend, path):
+        reports, notes = _w.scan_targets(backend, [(path, True)], recursive=recursive,
+                                         options=options)
+        for note in notes:  # what the walk left out (limits, unreadable folders)
+            log.warning("watermark_scan: %s", note)
+        _record_backend_visit(backend, path, verb="watermark_scan",
+                              desc=f"{len(reports)} files")
+        return reports
+    if not backend.exists(path):
+        raise FileNotFoundError(path)
+    report = _w.scan_file(backend, path, options=options)
+    _record_backend_visit(backend, path, verb="watermark_scan",
+                          desc=f"{len(report.findings)} findings")
+    return report
+
+
+@_api(mutates=True, prompts=True)
+def watermark_clean(
+    backend: FileBackend | str | os.PathLike[str],
+    path: str | None = None,
+    *,
+    remove_provenance: bool = False,
+) -> CleanResult:
+    """Write a cleaned copy of one file next to it - ``name.clean.ext``
+    (``name.clean (1).ext`` if taken; nothing is ever overwritten) -
+    without its identifying metadata, as Watermark Spy's *Make a Cleaned
+    Copy…* does, without a dialog. The original is never written to.
+
+    C2PA Content Credentials are kept unless ``remove_provenance=True``:
+    they can prove where a picture, video or PDF comes from (removing them
+    removes that proof), and they can identify the creator; kept ones no
+    longer validate once other metadata is removed. Reviewer names and
+    account IDs of Office files, annotation authors of PDFs and the
+    metadata of embedded pictures are removed; visible watermarks, hidden
+    text, comments, deleted text of tracked changes and other content stay
+    in the copy (and are listed under ``remains``).
+
+    Returns a ``CleanResult`` with ``output`` (the copy's path), ``error``
+    (set instead of raising when no copy could be made), ``steps``,
+    ``removed`` / ``remains`` / ``new`` / ``unverified`` (findings of the
+    original, as the copy's rescan saw them; ``unverified`` when the
+    rescan did not finish), ``notes``, ``summary()`` (one line: whether
+    the rescan found anything identifying), ``c2pa_present`` and
+    ``provenance`` (``"kept"`` / ``"removed"``; ``c2pa_text()`` says it
+    when the file had C2PA), ``original_unchanged`` with ``original_check`` (how it
+    was checked: ``sha256`` locally, the server's ``checksum`` or only
+    ``size+date`` remotely) and ``sha256`` of the copy. Audio / video
+    need ffmpeg, PDFs pypdf. A folder raises ``IsADirectoryError``. On a
+    profile flagged production it waits for the production countdown.
+
+    Example::
+
+        res = axross.watermark_clean("/home/me/photo.jpg")
+        print(res.output, res.provenance, [f.title for f in res.removed])
+        axross.watermark_clean(b, "/share/report.pdf", remove_provenance=True)
+    """
+    from core.watermark import clean as _clean
+
+    backend, path = _local_or(backend, path, "watermark_clean")
+    if _is_folder(backend, path):
+        raise IsADirectoryError(f"{path} is a folder; axross.watermark_clean takes one file")
+    if not backend.exists(path):
+        raise FileNotFoundError(path)
+    with _mutation_gate(backend, f"watermark clean copy of {path!r}"):
+        result = _clean.make_clean_copy(backend, path,
+                                        remove_provenance=bool(remove_provenance))
+    _record_backend_visit(backend, path, verb="watermark_clean",
+                          desc=result.output or result.error)
+    return result
+
+
+# ---------------------------------------------------------------------------
 # File type identification (content, not name)
 # ---------------------------------------------------------------------------
 
@@ -3398,6 +3537,8 @@ _HELP_GROUPS: list[tuple[str, list[str]]] = [
             "metadata",
             "remove_metadata",
             "export_metadata",
+            "watermark_scan",
+            "watermark_clean",
         ],
     ),
     (
@@ -4781,6 +4922,8 @@ __all__ = [
     "metadata",
     "remove_metadata",
     "export_metadata",
+    "watermark_scan",
+    "watermark_clean",
     # safety + diagnostics
     "diagnose",
     "preview_delete",

@@ -1,0 +1,671 @@
+{
+ "findings": [
+  {
+   "aliases": [
+    "CVE-2026-115906",
+    "RUSTSEC-2026-0545"
+   ],
+   "fixed": [
+    "9.0.0"
+   ],
+   "id": "GHSA-8hxf-qr8p-62x4",
+   "packages": [
+    "zip 8.6.0"
+   ],
+   "summary": "zip: AES Entry HMAC Authentication Bypass on Premature EOF",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-115907",
+    "RUSTSEC-2026-0547"
+   ],
+   "fixed": [
+    "9.0.0"
+   ],
+   "id": "GHSA-9hj8-73fh-9963",
+   "packages": [
+    "zip 8.6.0"
+   ],
+   "summary": "zip: legacy Shrink/Reduce/Implode decoder: denial of service from attacker-controlled ZIP64 uncompressed size",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-123609",
+    "RUSTSEC-2026-0346"
+   ],
+   "fixed": [
+    "0.23.46",
+    "0.24.0-dev.2"
+   ],
+   "id": "GHSA-c8m5-c952-6cm4",
+   "packages": [
+    "rustls 0.23.45"
+   ],
+   "summary": "Rustls: Session Debug formatting exposes TLS master secrets and resumption PSKs",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-123610",
+    "RUSTSEC-2026-0348"
+   ],
+   "fixed": [
+    "0.23.46",
+    "0.24.0-dev.2"
+   ],
+   "id": "GHSA-h2v8-394m-p7vv",
+   "packages": [
+    "rustls 0.23.45"
+   ],
+   "summary": "Rustls: Brotli certificate decompression can allocate an attacker-controlled amount of memory up to 1 GiB before authentication.",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-115908",
+    "RUSTSEC-2026-0546"
+   ],
+   "fixed": [
+    "9.0.0"
+   ],
+   "id": "GHSA-hjqx-j4rw-g7xv",
+   "packages": [
+    "zip 8.6.0"
+   ],
+   "summary": "zip: Arbitrary file write outside the extraction directory, because ZipArchive::extract validates symlink targets lexically. ",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-115905",
+    "RUSTSEC-2026-0548"
+   ],
+   "fixed": [
+    "9.0.5"
+   ],
+   "id": "GHSA-m665-v7pm-7grj",
+   "packages": [
+    "zip 8.6.0"
+   ],
+   "summary": "zip: Critical Parser Differential & Security Control Bypass via Dual-Header Inconsistencies (Zip Cloaking) Leading to Arbitrary File Overwrite & RCE",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-115909",
+    "RUSTSEC-2026-0429"
+   ],
+   "fixed": [
+    "9.0.0"
+   ],
+   "id": "GHSA-q7v9-x93c-xqv3",
+   "packages": [
+    "zip 8.6.0"
+   ],
+   "summary": "zip: Unbounded Symlink-Target Handling Can Abort Or Exhaust Memory During Extraction",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-123612",
+    "RUSTSEC-2026-0347"
+   ],
+   "fixed": [
+    "0.23.46",
+    "0.24.0-dev.2"
+   ],
+   "id": "GHSA-vp88-798v-h67f",
+   "packages": [
+    "rustls 0.23.45"
+   ],
+   "summary": "rustls: ECH rejection can expose buffered application data to authenticated outer server before `ech_required` alert",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-123611",
+    "RUSTSEC-2026-0349"
+   ],
+   "fixed": [
+    "0.23.46",
+    "0.24.0-dev.2"
+   ],
+   "id": "GHSA-w44r-93j7-qv28",
+   "packages": [
+    "rustls 0.23.45"
+   ],
+   "summary": "rustls: An unauthenticated ServerHello poisons the per-name key-exchange record, so later ClientHellos carry only a classical X25519 share",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [],
+   "id": "RUSTSEC-2025-0141",
+   "packages": [
+    "bincode 2.0.1"
+   ],
+   "summary": "Bincode is unmaintained",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-123609",
+    "GHSA-c8m5-c952-6cm4"
+   ],
+   "fixed": [
+    "0.23.46"
+   ],
+   "id": "RUSTSEC-2026-0346",
+   "packages": [
+    "rustls 0.23.45"
+   ],
+   "summary": "`Debug` impls for client session values expose TLS secrets",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-123612",
+    "GHSA-vp88-798v-h67f"
+   ],
+   "fixed": [
+    "0.23.46"
+   ],
+   "id": "RUSTSEC-2026-0347",
+   "packages": [
+    "rustls 0.23.45"
+   ],
+   "summary": "Buffered application data sent to outer server after ECH rejection",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-123610",
+    "GHSA-h2v8-394m-p7vv"
+   ],
+   "fixed": [
+    "0.23.46"
+   ],
+   "id": "RUSTSEC-2026-0348",
+   "packages": [
+    "rustls 0.23.45"
+   ],
+   "summary": "Brotli certificate decompression can allocate up to 1 GiB before authentication",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-123611",
+    "GHSA-w44r-93j7-qv28"
+   ],
+   "fixed": [
+    "0.23.46"
+   ],
+   "id": "RUSTSEC-2026-0349",
+   "packages": [
+    "rustls 0.23.45"
+   ],
+   "summary": "Unauthenticated ServerHello can downgrade later connections to classical key exchange",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "GHSA-vv5m-jxxh-4627"
+   ],
+   "fixed": [
+    "9.0.0"
+   ],
+   "id": "RUSTSEC-2026-0367",
+   "packages": [
+    "zip 8.6.0"
+   ],
+   "summary": " Insecure Preservation of SUID/SGID Bits during ZIP Extraction Leading to Potential Privilege Escalation",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "GHSA-4v9h-p7m9-rh26"
+   ],
+   "fixed": [
+    "9.0.0"
+   ],
+   "id": "RUSTSEC-2026-0368",
+   "packages": [
+    "zip 8.6.0"
+   ],
+   "summary": "zip: `ZipArchive::extract` creates symbolic links whose attacker-controlled targets are outside the destination directory",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "GHSA-4684-h2q9-2vcp"
+   ],
+   "fixed": [
+    "9.0.0"
+   ],
+   "id": "RUSTSEC-2026-0369",
+   "packages": [
+    "zip 8.6.0"
+   ],
+   "summary": "ZipStreamReader::extract() and ZipArchive::extract() apply Unix permissions through symlinks without confining the target",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "BIT-golang-2026-111943",
+    "CVE-2026-111943",
+    "GO-2026-6809",
+    "RUSTSEC-2026-0382",
+    "RUSTSEC-2026-0383"
+   ],
+   "fixed": [
+    "0.26.11",
+    "1.0.10"
+   ],
+   "id": "RUSTSEC-2026-0381",
+   "packages": [
+    "webpki-roots 1.0.9"
+   ],
+   "summary": "Bundled root certificates allow trust in distrusted emSign intermediates",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "BIT-golang-2026-111943",
+    "CVE-2026-111943",
+    "GO-2026-6809",
+    "RUSTSEC-2026-0381",
+    "RUSTSEC-2026-0383"
+   ],
+   "fixed": [
+    "0.103.16",
+    "0.104.0-alpha.8"
+   ],
+   "id": "RUSTSEC-2026-0382",
+   "packages": [
+    "rustls-webpki 0.103.15"
+   ],
+   "summary": "Certificate verification may accept distrusted intermediates",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "BIT-golang-2026-111943",
+    "CVE-2026-111943",
+    "GO-2026-6809",
+    "RUSTSEC-2026-0381",
+    "RUSTSEC-2026-0382"
+   ],
+   "fixed": [
+    "0.26.11",
+    "1.0.10"
+   ],
+   "id": "RUSTSEC-2026-0383",
+   "packages": [
+    "webpki-root-certs 1.0.9"
+   ],
+   "summary": "Bundled root certificates allow trust in distrusted emSign intermediates",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "0.4.4"
+   ],
+   "id": "RUSTSEC-2026-0385",
+   "packages": [
+    "ctutils 0.4.2"
+   ],
+   "summary": "Non-constant-time mask generation and `u128` comparisons",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "1.51.6",
+    "1.53.3"
+   ],
+   "id": "RUSTSEC-2026-0386",
+   "packages": [
+    "tokio 1.53.1"
+   ],
+   "summary": "`AsyncFd::new` and related constructors violate I/O safety",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "0.13.4",
+    "0.14.3"
+   ],
+   "id": "RUSTSEC-2026-0391",
+   "packages": [
+    "zstd 0.13.3"
+   ],
+   "summary": "Data from an abandoned stream leaks into the next stream on a reused context",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "7.4.0",
+    "8.2.0"
+   ],
+   "id": "RUSTSEC-2026-0395",
+   "packages": [
+    "zstd-safe 7.3.0"
+   ],
+   "summary": "Use-after-free with `CParameter::StableInBuffer`",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "7.4.0",
+    "8.2.0"
+   ],
+   "id": "RUSTSEC-2026-0396",
+   "packages": [
+    "zstd-safe 7.3.0"
+   ],
+   "summary": "`Seekable` reads a NULL or out-of-bounds seek table",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "7.4.0",
+    "8.2.0"
+   ],
+   "id": "RUSTSEC-2026-0397",
+   "packages": [
+    "zstd-safe 7.3.0"
+   ],
+   "summary": "`OutBuffer::around_pos` exposes uninitialized memory",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "7.4.0",
+    "8.2.0"
+   ],
+   "id": "RUSTSEC-2026-0398",
+   "packages": [
+    "zstd-safe 7.3.0"
+   ],
+   "summary": "`Seekable::decompress` sets a `Vec` length beyond its capacity for offsets past the end",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "7.4.0",
+    "8.2.0"
+   ],
+   "id": "RUSTSEC-2026-0399",
+   "packages": [
+    "zstd-safe 7.3.0"
+   ],
+   "summary": "Use-after-free through `init_using_cdict` and `init_using_ddict`",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "7.4.0",
+    "8.2.0"
+   ],
+   "id": "RUSTSEC-2026-0400",
+   "packages": [
+    "zstd-safe 7.3.0"
+   ],
+   "summary": "Use-after-free of a dictionary after a one-shot call on a context with an open stream",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "7.4.0",
+    "8.2.0"
+   ],
+   "id": "RUSTSEC-2026-0401",
+   "packages": [
+    "zstd-safe 7.3.0"
+   ],
+   "summary": "Out-of-bounds read in `train_from_buffer` when sample sizes overflow",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "7.4.0",
+    "8.2.0"
+   ],
+   "id": "RUSTSEC-2026-0402",
+   "packages": [
+    "zstd-safe 7.3.0"
+   ],
+   "summary": "Heap buffer overflow in `CCtx::try_clone` on a multithreaded context",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "7.4.0",
+    "8.2.0"
+   ],
+   "id": "RUSTSEC-2026-0403",
+   "packages": [
+    "zstd-safe 7.3.0"
+   ],
+   "summary": "Uninitialized memory exposed when streaming decompression of a legacy frame fails",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "7.4.0",
+    "8.2.0"
+   ],
+   "id": "RUSTSEC-2026-0404",
+   "packages": [
+    "zstd-safe 7.3.0"
+   ],
+   "summary": "Double free in `DCtx::try_clone`",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "7.4.0",
+    "8.2.0"
+   ],
+   "id": "RUSTSEC-2026-0405",
+   "packages": [
+    "zstd-safe 7.3.0"
+   ],
+   "summary": "Out-of-bounds read with an out-of-range `InBuffer::pos`",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "7.4.0",
+    "8.2.0"
+   ],
+   "id": "RUSTSEC-2026-0406",
+   "packages": [
+    "zstd-safe 7.3.0"
+   ],
+   "summary": "Use-after-free when changing a multithreaded context with an unfinished frame",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "2.1.2"
+   ],
+   "id": "RUSTSEC-2026-0410",
+   "packages": [
+    "zstd-sys 2.1.0+zstd.1.5.7"
+   ],
+   "summary": "WebAssembly allocator shim corrupts memory on allocation failure",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-115909",
+    "GHSA-q7v9-x93c-xqv3"
+   ],
+   "fixed": [
+    "9.0.0"
+   ],
+   "id": "RUSTSEC-2026-0429",
+   "packages": [
+    "zip 8.6.0"
+   ],
+   "summary": "zip: `ZipArchive::extract` aborts the process on a symlink entry with a large declared size",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "GHSA-jh2m-fhpj-3vr7"
+   ],
+   "fixed": [
+    "1.1.6"
+   ],
+   "id": "RUSTSEC-2026-0486",
+   "packages": [
+    "rustix 1.1.5"
+   ],
+   "summary": "xattr functions mark unwritten bytes as initialized when given a zero-length buffer",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [],
+   "id": "RUSTSEC-2026-0543",
+   "packages": [
+    "chrono 0.4.45"
+   ],
+   "summary": "chrono is unmaintained",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-115906",
+    "GHSA-8hxf-qr8p-62x4"
+   ],
+   "fixed": [
+    "9.0.0"
+   ],
+   "id": "RUSTSEC-2026-0545",
+   "packages": [
+    "zip 8.6.0"
+   ],
+   "summary": "AES entries returned without checking their authentication code when the data ends early or is empty",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-115908",
+    "GHSA-hjqx-j4rw-g7xv"
+   ],
+   "fixed": [
+    "9.0.0"
+   ],
+   "id": "RUSTSEC-2026-0546",
+   "packages": [
+    "zip 8.6.0"
+   ],
+   "summary": "`ZipArchive::extract` can write outside the destination through absolute or chained symlink targets",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-115907",
+    "GHSA-9hj8-73fh-9963"
+   ],
+   "fixed": [
+    "9.0.0"
+   ],
+   "id": "RUSTSEC-2026-0547",
+   "packages": [
+    "zip 8.6.0"
+   ],
+   "summary": "Legacy Shrink, Reduce and Implode decoders preallocate the declared uncompressed size",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "CVE-2026-115905",
+    "GHSA-m665-v7pm-7grj"
+   ],
+   "fixed": [
+    "9.0.5"
+   ],
+   "id": "RUSTSEC-2026-0548",
+   "packages": [
+    "zip 8.6.0"
+   ],
+   "summary": "`ZipStreamReader` extracts entries under local-header names that can differ from the central directory",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [
+    "GHSA-hrj5-67jp-wqp9"
+   ],
+   "fixed": [
+    "2.5.9"
+   ],
+   "id": "RUSTSEC-2026-0592",
+   "packages": [
+    "url 2.5.8"
+   ],
+   "summary": "Stack overflow in `Url::origin()` on nested `blob:` URLs",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "1.0.157"
+   ],
+   "id": "RUSTSEC-2026-0649",
+   "packages": [
+    "serde_json 1.0.151"
+   ],
+   "summary": "Deserializing RawValue from Map skips JSON validation",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "1.0.157"
+   ],
+   "id": "RUSTSEC-2026-0650",
+   "packages": [
+    "serde_json 1.0.151"
+   ],
+   "summary": "Parsing Value from untrusted input can overflow stack",
+   "withdrawn": ""
+  },
+  {
+   "aliases": [],
+   "fixed": [
+    "1.0.156"
+   ],
+   "id": "RUSTSEC-2026-0659",
+   "packages": [
+    "serde_json 1.0.151"
+   ],
+   "summary": "Deserialization of `bool` in a map key can produce non-UTF-8 error message",
+   "withdrawn": ""
+  }
+ ],
+ "note": "Cargo.lock of apkeep 1.1.0: every registry package. Google Play path only is used by axross.",
+ "packages": 313,
+ "queried": "2026-12-26",
+ "source": "https://api.osv.dev/v1/querybatch"
+}

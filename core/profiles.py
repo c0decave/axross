@@ -277,6 +277,13 @@ class ConnectionProfile:
     # Set only on the transient copy ConnectionManager resolves for a
     # connection: the password of the proxy that was chosen for it.
     _proxy_password_override: str | None = field(default=None, repr=False, compare=False)
+    # A name the SSH host key is remembered under instead of host:port. Never saved in
+    # a profile: set by the VM access feature (core.vm.access), whose connection goes to
+    # a temporary port forward - a new port every time - of the same machine.
+    _host_key_alias: str = field(default="", repr=False, compare=False)
+    # Called with each new session ConnectionManager makes for this profile. Never saved:
+    # set by the VM access feature (core.vm.access).
+    _session_hook: object = field(default=None, repr=False, compare=False)
 
     # Address family preference
     address_family: str = "auto"  # "auto", "ipv4", "ipv6"

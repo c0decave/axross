@@ -113,6 +113,50 @@ PROJECT_INDEX_FILES = ("pip.conf", "pip.ini", "uv.toml", ".pip/pip.conf")
 MIN_AGE_DAYS = 14
 #: Reviewed security fixes the lock scripts may take before MIN_AGE_DAYS.
 YOUNG_FILE = ROOT / "build" / "young-release-exceptions.txt"
+#: Advisories the maintainer accepted, one by one, while no fix exists.
+ADVISORY_FILE = ROOT / "build" / "accepted-advisories.txt"
+
+
+def accepted_advisories() -> dict[tuple[str, str, str], str]:
+    """(name, version, advisory id) -> reason, from ADVISORY_FILE's lines
+    "NAME==VERSION ADVISORY REASON". A line that says less, or names a
+    malicious-package entry, is an error: it never accepts by accident."""
+    out: dict[tuple[str, str, str], str] = {}
+    try:
+        text = ADVISORY_FILE.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return out
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = line.split(None, 2)
+        name, eq, version = parts[0].partition("==")
+        if len(parts) != 3 or not (name and eq and version) or "*" in version or "-" not in parts[1]:
+            raise GateError(f"{ADVISORY_FILE.name}:{number}: not \"NAME==VERSION ADVISORY REASON\"")
+        if parts[1].startswith("MAL-"):
+            raise GateError(f"{ADVISORY_FILE.name}:{number}: a malicious package is never accepted")
+        out[canonical(name), version, parts[1]] = parts[2].strip()
+    return out
+
+
+def advisory_problems(name: str, version: str, ids: list[str], accepted: dict[tuple[str, str, str], str],
+                      fixed) -> list[Problem]:
+    """What OSV's *ids* mean for this pin: every one fails, but an advisory
+    accepted for exactly this version - and that one too as soon as OSV
+    knows a fixed release (*fixed*: osv_fixed)."""
+    malicious = [i for i in ids if i.startswith("MAL-")]
+    if malicious:
+        return [Problem(name, f"{version}: MALICIOUS PACKAGE " + ", ".join(malicious), "osv")]
+    out, left = [], []
+    for vid in ids:
+        if (canonical(name), version, vid) not in accepted:
+            left.append(vid)
+        elif fixed(vid, "PyPI", name):
+            out.append(Problem(name, f"{version}: {vid} is accepted in {ADVISORY_FILE.name} but has a fixed "
+                                     "release now: take it and remove the line", "osv"))
+    if left:
+        out.append(Problem(name, f"{version}: advisories " + ", ".join(left), "osv"))
+    return out
 
 
 def _young_exceptions() -> dict[str, str]:
@@ -1282,18 +1326,24 @@ def write_reduced_locks(results: list[PinResult], out_dir: Path, root: Path | No
 
 
 def run_check(platforms: list[str], *, root: Path | None = None, locks=None, top: list[str] | None = None,
-              osv=osv_batch, checker=check_pin, scan_python: str | None = None,
+              osv=osv_batch, checker=check_pin, scan_python: str | None = None, fixed=osv_fixed,
               ) -> tuple[list[PinResult], list[Problem]]:
     pins = read_locks(root, locks)
     general: list[Problem] = []
     for line in index_problems(root):
         general.append(Problem("(build)", f"another package index can be used: {line}", "index"))
     pairs = list(dict.fromkeys((p.name, p.version) for _, p in pins))
+    accepted = accepted_advisories()
     for (name, version), ids in zip(pairs, osv(pairs)):
-        if ids:
-            malicious = [i for i in ids if i.startswith("MAL-")]
-            text = ("MALICIOUS PACKAGE " + ", ".join(malicious)) if malicious else "advisories " + ", ".join(ids)
-            general.append(Problem(name, f"{version}: {text}", "osv"))
+        general.extend(advisory_problems(name, version, ids, accepted, fixed))
+    versions: dict[str, set[str]] = {}
+    for name, version in pairs:
+        versions.setdefault(canonical(name), set()).add(version)
+    for name, version, vid in accepted:
+        # (another version is locked now: the line has done its work)
+        if name in versions and version not in versions[name]:
+            general.append(Problem(name, f"{ADVISORY_FILE.name} still accepts {vid} for {version}, which is "
+                                         "not locked any more: remove the line", "osv"))
     known = top if top is not None else load_top_packages()
     locked_names = sorted({p.name for _, p in pins})
     for name in locked_names:
@@ -1835,7 +1885,7 @@ CONFIG_NAME = "supply-chain-gate.toml"
 #: Without a config the gate checks axross; an exported copy
 #: (scripts/export_supply_chain_gate.py) has no default project.
 REQUIRE_CONFIG = False
-_CONFIG_PATHS = {"root", "baseline_dir", "cache_dir", "top_packages", "young_exceptions",
+_CONFIG_PATHS = {"root", "baseline_dir", "cache_dir", "top_packages", "young_exceptions", "accepted_advisories",
                  "build_from_source", "capa_rules", "capa_sigs"}
 _CONFIG_KEYS = _CONFIG_PATHS | {"locks", "scanner_lock", "index_config", "min_age_days", "user_agent"}
 
@@ -1853,10 +1903,11 @@ def configure(path: Path) -> None:
         baseline_dir = "supply_chain_baseline"
         cache_dir = ".supply-chain-cache"   # downloads, by hash
         young_exceptions = "young-release-exceptions.txt"
+        accepted_advisories = "accepted-advisories.txt"   # while no fix exists, one by one
         min_age_days = 14
         user_agent = "my-project-supply-chain-gate/1"
     """
-    global ROOT, LOCKS, INDEX_CONFIG, BASELINE_DIR, CACHE_DIR, TOP_PACKAGES, YOUNG_FILE
+    global ROOT, LOCKS, INDEX_CONFIG, BASELINE_DIR, CACHE_DIR, TOP_PACKAGES, YOUNG_FILE, ADVISORY_FILE
     global FROM_SOURCE_FILE, CAPA_RULES_FILE, CAPA_SIGS_FILE, MIN_AGE_DAYS, USER_AGENT
     text = path.read_text(encoding="utf-8")
     if path.suffix == ".json":
@@ -1886,6 +1937,7 @@ def configure(path: Path) -> None:
         else where("cache_dir", ROOT / ".supply-chain-cache")
     TOP_PACKAGES = where("top_packages", HERE / "top_pypi_packages.txt")
     YOUNG_FILE = where("young_exceptions", ROOT / "young-release-exceptions.txt")
+    ADVISORY_FILE = where("accepted_advisories", ROOT / "accepted-advisories.txt")
     FROM_SOURCE_FILE = where("build_from_source", ROOT / "build_from_source.txt")
     CAPA_RULES_FILE = where("capa_rules", _packaged("capa-rules.txt", CAPA_RULES_FILE))
     CAPA_SIGS_FILE = where("capa_sigs", _packaged("capa-sigs.txt", CAPA_SIGS_FILE))

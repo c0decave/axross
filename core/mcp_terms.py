@@ -54,7 +54,7 @@ IDEMPOTENT_RULE = (
 NAME_RULE = (
     "Names are verb_resource; the resource says what a tool takes or makes: file, "
     "directory (one folder), tree (a folder and all below it), path (a file or a folder). "
-    "Former names (up to 0.15.182) and merged tools' names still work."
+    "Former names (up to 0.15.182) and merged tools' names work."
 )
 PARAM_RULE = (
     "One parameter name, one meaning: path is what a tool works on, max_<what> caps a "
@@ -101,7 +101,7 @@ AGENT_CORE_TOOLS = ("list_dir", "stat", "read_file", "checksum", "search", "walk
                     "recursive_checksum", "preview", "grep", "list_versions",
                     "open_version_read")
 AGENT_GROUP_TOOLS = {
-    "metadata": ("metadata_read", "metadata_export"),
+    "metadata": ("metadata_read", "metadata_export", "watermark_scan"),
     "duplicates": ("duplicates_scan", "duplicates_scans", "duplicates_groups", "trash_list"),
     "archive": ("pack_formats", "archive_list"),
     "index": ("index_build",),
@@ -112,7 +112,7 @@ AGENT_GROUP_TOOLS = {
 AGENT_RULE = (
     "run_llm_agent's model gets the core file tools ("
     + ", ".join(_N.public(n) + (" where served" if n == "preview" else "")
-                for n in AGENT_CORE_TOOLS) + ") and, per group asked for: "
+                for n in AGENT_CORE_TOOLS) + ") and, per group: "
     + "; ".join(f"{g} {', '.join(_N.public(n) for n in names)}"
                 + (", list_backends" if g == "remote" else "")
                 for g, names in AGENT_GROUP_TOOLS.items())

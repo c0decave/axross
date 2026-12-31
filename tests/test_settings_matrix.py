@@ -82,6 +82,7 @@ from core import i18n  # noqa: E402
 from core import metadata_tools as MT  # noqa: E402
 from core import shell_history as SH  # noqa: E402
 from core import shell_start as TS  # noqa: E402
+from core import notepad as NP  # noqa: E402
 from core import open_limits as OL  # noqa: E402
 from core import pane_activation as PA  # noqa: E402
 from core import proxy_settings as PS  # noqa: E402
@@ -242,10 +243,10 @@ def _ram_session():
 
 def effect_language(ctx, win, value) -> None:
     ctx.stores.close_windows()
-    i18n.install(i18n.detect_language(configured=i18n.stored_language(), env={}, timezone=None))
+    i18n.install(i18n.detect_language(configured=i18n.stored_language(), env={}))
     fresh = ctx.win = ctx.stores.make_window()
     titles = [a.text() for a in fresh.menuBar().actions()]
-    assert ("&Datei" if value == "de" else "&File") in titles, titles
+    assert ("&File" if value == "en" else "&Datei") in titles, titles
 
 
 def effect_restore(ctx, win, value) -> None:
@@ -454,6 +455,15 @@ def effect_terminal_open_in(ctx, win, value) -> None:
     where = "Terminal Panel" if value == TH.OPEN_IN_PANEL else "new Terminal Pane"
     assert where in here.toolTip()
     menu.deleteLater()
+
+
+def effect_notepad_path(ctx, win, value) -> None:
+    """The program named is the one looked for (core.notepad)."""
+    NP.forget()
+    if value:
+        with pytest.raises(NP.NotepadMissing) as raised:
+            NP.find_notepad()
+        assert raised.value.configured == value
 
 
 def effect_theme(ctx, win, value) -> None:
@@ -958,6 +968,14 @@ def _run_update_check(win, *, auto_install=None):
             controller.opener_factory = lambda: SU.build_opener(
                 handlers=[FakeHttpsHandler(server.port)])
             controller.install_info = auto_install or SU.detect_install(frozen=False)
+            # A switch left at its default asks first (core.background_net): "Yes".
+            from core import background_app
+
+            def yes(_pid, answer, _window):
+                answer("once")
+                return lambda: None
+
+            background_app.gate().set_asker(yes)
             controller.start_check()
             end = _time.time() + 10
             while _time.time() < end and (controller.state in ("checking", "downloading")
@@ -1220,7 +1238,7 @@ def _combo_shown(page_id, attr):
 
 
 ROWS = [
-    Row("language", "general", "session.json window.language", ("de",), "",
+    Row("language", "general", "session.json window.language", ("en",), "",
         _set_combo("general", "language_combo"), _combo_shown("general", "language_combo"),
         lambda c: i18n.stored_language() or "",
         lambda c, v: _edit_window(c, "language", v), ("klingon", 5, None, ["de"]),
@@ -1354,6 +1372,12 @@ ROWS = [
         lambda c: OL.max_open_mb(),
         lambda c, v: _edit_settings(c, "max_open_mb", v), (0, 99999, True, "8"),
         effect_open_limit),
+    Row("notepad_path", "files", "settings.json notepad_path", ("/opt/x/axross-notepad",), "",
+        lambda ctx, d, v: d.page("files").notepad_edit.setText(v),
+        _page_attr("files", "notepad_edit", "text"),
+        lambda c: NP.configured_path(),
+        lambda c, v: _edit_settings(c, NP.PATH_SETTING, v), (5, None, True, ["x"]),
+        effect_notepad_path),
     Row("sqlite_page_rows", "files", "settings.json sqlite_page_rows", (50, 1000),
         SQS.DEFAULT_PAGE_ROWS,
         _set_spin("files", "sqlite_rows_spin"), _page_attr("files", "sqlite_rows_spin", "value"),
@@ -1569,6 +1593,7 @@ _ROW_WIDGETS = {
     "terminal_shell_colours": ("terminal.colours_check",),
     "terminal_alt_is_meta": ("terminal.alt_meta_check",),
     "max_open_mb": ("files.open_limit_spin",),
+    "notepad_path": ("files.notepad_edit",),
     "sqlite_page_rows": ("files.sqlite_rows_spin",),
     "sqlite_backup_before_write": ("files.sqlite_backup_check",),
     "sqlite_open_read_only": ("files.sqlite_read_only_check",),

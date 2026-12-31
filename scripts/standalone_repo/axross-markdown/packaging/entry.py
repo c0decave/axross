@@ -62,8 +62,48 @@ def _handed_on(kernel32, which: int, mode: str):
         return None
 
 
+def font_fallback(root=None, environ=None, load=None, platform=sys.platform) -> bool:
+    """Only for a Linux system without fontconfig: load the copy the program carries (fontconfig-fallback/)
+    before Qt does, and point it at its own minimal fonts.conf - it must never read the system's configuration.
+    A system that has libfontconfig.so.1 is left alone (its own library reads its own configuration: the
+    program carries none of the build machine's, whose old parser warned on every newer element). Whether
+    the copy was put to use."""
+    import os
+
+    if not platform.startswith("linux"):
+        return False
+    root = root or getattr(sys, "_MEIPASS", None)
+    folder = os.path.join(root, "fontconfig-fallback") if root else ""
+    if not folder or not os.path.isdir(folder):
+        return False
+    if load is None:
+        import ctypes
+
+        def load(name):
+            return ctypes.CDLL(name, mode=ctypes.RTLD_GLOBAL)
+    try:
+        load("libfontconfig.so.1")
+        return False
+    except OSError:
+        pass
+    pending = sorted(f for f in os.listdir(folder) if ".so" in f)
+    while pending:  # (a library's dependencies first: retry what failed until nothing more loads)
+        failed = []
+        for name in pending:
+            try:
+                load(os.path.join(folder, name))
+            except OSError:
+                failed.append(name)
+        if len(failed) == len(pending):
+            break
+        pending = failed
+    (os.environ if environ is None else environ)["FONTCONFIG_FILE"] = os.path.join(folder, "fonts.conf")
+    return True
+
+
 def run() -> int:
     attach_console(sys.argv)
+    font_fallback()
     from axross_markdown.__main__ import main
 
     return main()

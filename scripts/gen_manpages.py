@@ -93,6 +93,10 @@ Settings, saved connections (credentials in the system keyring) and bookmarks.
 .I ~/.local/state/axross/logs/
 The log files and crash.log.
 .TP
+.I ~/.config/axross/background\\-net.log
+The connections axross started by itself, and those refused (Help, Background Connections). axross
+asks before the first of each purpose.
+.TP
 .I /etc/axross/no\\-update\\-check
 An empty file a distribution package installs: no check against GitHub for new releases at
 start; the update window names the package manager. A distribution build can set the same
@@ -100,7 +104,7 @@ at build time instead (PACKAGING.md, "Update check")."""
 
 AXROSS_ENV = """.TP
 .B AXROSS_NO_UPDATE_CHECK=1
-No check for new releases at start.
+No check for new releases at start (and no question about it).
 .TP
 .B QT_QPA_PLATFORM
 Qt's platform plugin (e.g. \\fBwayland\\fR, \\fBxcb\\fR, \\fBoffscreen\\fR)."""
@@ -108,6 +112,10 @@ Qt's platform plugin (e.g. \\fBwayland\\fR, \\fBxcb\\fR, \\fBoffscreen\\fR)."""
 MARKDOWN_FILES = """.TP
 .I ~/.config/axross\\-markdown/settings.json
 The window's and the terminal's settings (theme, update checks), written only by the user's choice.
+The window asks before it looks for a new release by itself.
+.TP
+.I ~/.local/state/axross\\-markdown/background\\-net.log
+The connections the window started by itself, and those refused (Help, Background Connections).
 .TP
 .I /etc/axross\\-markdown/no\\-update\\-check
 An empty file a distribution package installs: the window's update checks stay off; the update

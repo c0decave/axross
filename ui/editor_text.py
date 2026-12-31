@@ -918,6 +918,10 @@ class BigTextEditor(CodeEditor):
                 return
         super().keyPressEvent(event)
 
+    #: Entries of the window that holds the text, added to the right-click
+    #: menu (ui.editor_window): called with the menu before it shows.
+    context_extras = None
+
     def contextMenuEvent(self, event) -> None:  # noqa: N802 - Qt
         """The standard menu - its Undo, Redo, Cut and Delete this widget's
         own (Qt's undo one step of a group, and take a big selection out at once)."""
@@ -932,5 +936,7 @@ class BigTextEditor(CodeEditor):
                 except TypeError:  # (nothing connected)
                     pass
                 action.triggered.connect(lambda _checked=False, call=slot: call())
+        if self.context_extras is not None:
+            self.context_extras(menu)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         menu.popup(event.globalPos())

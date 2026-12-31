@@ -29,6 +29,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 
 from core import apk_signature as AS  # noqa: E402
+from core import background_app  # noqa: E402
+from core import background_net as BN  # noqa: E402
 from core import messages_companion as MC  # noqa: E402
 from core import messages_companion_update as CU  # noqa: E402
 from core import self_update as SU  # noqa: E402
@@ -388,9 +390,15 @@ def test_edge_only_the_newest_releases_stay_cached(github, monkeypatch):
 def test_happy_the_automatic_check_follows_the_self_updates_rules_and_a_day(monkeypatch):
     assert CU.auto_check_allowed(environ={}) == (True, "")
     assert CU.auto_check_allowed(environ={SU.NO_CHECK_ENV: "1"})[0] is False
+    # "Check for updates at start" is about axross's own check: the companion's is its own
+    # purpose (core.background_app), and "Never" there stops it.
     SU.set_check_at_start(False)
-    assert CU.auto_check_allowed(environ={})[0] is False
+    assert CU.auto_check_allowed(environ={})[0] is True
     SU.set_check_at_start(True)
+    gate = background_app.gate()
+    gate.set_policy("companion_check", BN.NEVER)
+    assert CU.auto_check_allowed(environ={}) == (False, "switched off (background connections)")
+    gate.set_policy("companion_check", BN.ASK)
     from core import security_mode as SM
 
     with monkeypatch.context() as m:
@@ -583,6 +591,11 @@ def window_env(monkeypatch):
     from ui import messages_window as W
 
     monkeypatch.setattr(W, "COMPANION_IDLE_MS", 50)
+    from core import background_app
+
+    # (the automatic check is asked for - these tests are of what follows a yes;
+    # the question itself: the tests at the end)
+    background_app.gate().set_policy("companion_check", "allow")
     yield app, W
     for window in list(W._WINDOWS.values()):
         window.close()
@@ -794,3 +807,61 @@ def test_sad_an_older_phone_is_never_called_up_to_date(window_env, github):
     _wait(app, lambda: "older than the one this axross brings" in window.banner.text.text())
     assert "up to date" not in window.banner.text.text()
     assert window.companion_update is None and shell.installs == []
+
+
+# -- the automatic check is asked for first (core.background_net) ----------------------------
+
+
+def cards_of(window):
+    from ui import background_net_ui as UI
+
+    return [c for c in window.findChildren(UI.Card) if c.isVisibleTo(window)]
+
+
+def test_the_automatic_check_waits_for_the_answer_in_the_window(window_env, github):
+    from core import background_app
+    from core import background_net as BN
+    from ui import background_net_ui as UI
+
+    app, W = window_env
+    github.listing = [release(NEW)]
+    background_app.gate().set_policy("companion_check", "ask")
+    background_app.gate().set_asker(UI.ask)
+    shell = PhoneShell(apk(MC.COMPANION_VERSION), MC.COMPANION_VERSION)
+    window = open_window(W, app, shell)
+    _wait(app, lambda: cards_of(window))
+    _pump(app, 0.4)
+    assert github.requests == [] and window.companion_update is None
+    assert [c.pid for c in cards_of(window)] == ["companion_check"]
+    cards_of(window)[0].buttons[BN.ONCE].click()
+    _wait(app, lambda: window.companion_update is not None)
+    assert github.api_requests() == 1 and cards_of(window) == []
+    entries = background_app.gate().log.entries()
+    assert {e["purpose"] for e in entries} == {"companion_check"}
+    assert sum(e["bytes"] for e in entries) > 0 and all(e["result"] == "ok" for e in entries)
+
+
+@pytest.mark.parametrize("answer", ["no", "window closed", "never"])
+def test_without_a_yes_github_is_not_asked(window_env, github, answer):
+    from core import background_app
+    from core import background_net as BN
+    from ui import background_net_ui as UI
+
+    app, W = window_env
+    github.listing = [release(NEW)]
+    background_app.gate().set_policy("companion_check", "ask")
+    gate = background_app.gate()
+    gate.set_asker(UI.ask)
+    if answer == "never":
+        gate.set_policy("companion_check", BN.NEVER)
+    shell = PhoneShell(apk(MC.COMPANION_VERSION), MC.COMPANION_VERSION)
+    window = open_window(W, app, shell)
+    if answer == "no":
+        _wait(app, lambda: cards_of(window))
+        cards_of(window)[0].buttons[BN.NO].click()
+    elif answer == "window closed":
+        _wait(app, lambda: cards_of(window))
+        window.close()
+    _pump(app, 0.5)
+    assert github.requests == []
+    assert gate.log.entries()[-1]["result"].startswith("refused: ")

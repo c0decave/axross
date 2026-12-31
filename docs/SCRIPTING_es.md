@@ -171,6 +171,23 @@ Copy/write/encrypt rechazan destinos existentes por defecto. Pase
 `trash()` exigen `confirm=True` para que los scripts headless no borren
 por accidente.
 
+Algunos borrados hacen más de lo que sugiere la ruta, y `remove()` lanza
+`ConfirmationRequired` (un `PermissionError`; no se borra nada) cuyo mensaje
+nombra la palabra clave que dice que sí:
+
+```python
+# IMAP, todas las carpetas bajo INBOX: borra esas carpetas, INBOX y su correo se quedan
+axross.remove(b, "/INBOX", recursive=True, confirm=True, keep_namespace_root=True)
+# Enlace DFS de SMB: borra el contenido del recurso al que lleva; el enlace se queda
+axross.remove(b, "/links/proj", recursive=True, confirm=True, follow_dfs_link=True)
+# WinRM/WMI: un último nombre solo de puntos y espacios es la carpeta de arriba en Windows
+axross.remove(b, "C:\\data\\...", recursive=True, confirm=True, confirm_alias=True)
+```
+
+El panel de archivos hace la misma pregunta en su lugar. El agente y los
+clientes MCP no pueden pasar estas palabras clave: reciben la explicación
+como error.
+
 ### Cifrado + archivos
 
 ```python
@@ -186,7 +203,7 @@ axross.is_archive("/tmp/x.zip")
 ```python
 axross.list_bookmarks()
 axross.add_bookmark(name="logs", path="/var/log", backend_name="Local")
-axross.remove_bookmark(index)
+axross.remove_bookmark(index)              # como los lista list_bookmarks(); IndexError fuera de ella
 ```
 
 ### Directorio de scripts
@@ -231,6 +248,27 @@ Las imágenes conservan solo la orientación EXIF y el perfil ICC y nunca
 se recodifican; quitarla de un PDF necesita el extra `[metadata]`
 (pypdf), audio / vídeo necesita ffmpeg. Una llamada a `remove_metadata`
 es un paso de deshacer.
+
+### Watermark Spy
+
+```python
+r = axross.watermark_scan("/home/me/report.pdf")       # FileReport (una carpeta: una lista)
+for f in r.findings:
+    print(f.severity, f.title, f.where(), f.evidence)
+res = axross.watermark_clean(b, "/photos/IMG_0001.jpg")  # name.clean.jpg a su lado
+print(res.output, res.provenance, [f.title for f in res.removed], res.unverified)
+axross.watermark_clean(b, "/docs/offer.pdf", remove_provenance=True)
+```
+
+`watermark_scan` nunca se conecta a internet y no cambia nada; cada
+fichero se lee en un proceso aparte y limitado. `watermark_clean` escribe
+una copia sin metadatos identificativos (nunca encima de nada; el
+original solo se lee) y la vuelve a analizar: `removed` aparece solo si
+ese análisis terminó, si no `unverified`. Las Content Credentials C2PA se
+quedan en la copia salvo con `remove_provenance=True`: pueden probar de
+dónde viene un fichero y pueden identificar a su autor. La evidencia es
+texto del propio fichero: no es de fiar. Detalles:
+[WATERMARK-SPY.md](WATERMARK-SPY.md).
 
 ### Seguridad + diagnósticos
 

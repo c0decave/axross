@@ -1493,6 +1493,31 @@ finden (`core.file_search`, `core.file_categories`, `core.archive`).
   gespeichert, wie es ist – mit jedem Feld, das diese Version nicht kennt.
   Einträge, die sich nicht lesen lassen, werden vor dem nächsten Speichern
   in `bookmarks.json.unreadable-<Zeit>-<ID>` aufbewahrt.
+- **Dokument-Bookmarks** merken sich eine Datei (`.txt`, `.md`, `.pdf`,
+  Office-Dokumente, E-Books – jede normale Datei). Lege sie an mit
+  *Dokument als Bookmark anlegen* im Rechtsklickmenü einer Datei (unter
+  *Weitere ▸*, auch für mehrere ausgewählte Dateien), mit *Bookmarks →
+  Ausgewählte Dateien als Bookmarks anlegen* (Strg+Umschalt+O) für die im
+  aktiven Pane ausgewählten Dateien, durch Ziehen von Dateien
+  in die Sidebar (freie Fläche, eine Gruppe oder den Abschnitt
+  **Dokumente**), mit dem Eintrag *Dokument als Bookmark anlegen* im Editor
+  (in seinem Datei-Menü) und im Markdown-Viewer (im Menü *Ansicht* des
+  Viewers) oder dem Knopf im Media-Viewer (PDF). Dieselbe Datei wird nicht
+  doppelt angelegt.
+  Sie stehen unter **Dokumente** in der Sidebar, in *Bookmarks verwalten* und
+  im Menü Bookmarks. Ein Klick öffnet die Datei im selben Viewer wie ein
+  Doppelklick – ausgeführt wird sie nie. Das Rechtsklickmenü hat *Öffnen*,
+  *Datei bearbeiten*, *Im Ordner zeigen*, *Pfad kopieren*, *Umbenennen…*,
+  *Bookmark-Eigenschaften…* (Icon, Farbe, Gruppe) und *Bookmark löschen* –
+  das entfernt nur den Bookmark, nie die Datei. Ein Dokument auf einem
+  Server verbindet zuerst über sein Profil (ohne gespeicherte Verbindung wird
+  kein Bookmark angelegt); kein Passwort und kein Pfad einer temporären Kopie
+  wird gespeichert. Fehlt die Datei oder wurde sie
+  verschoben, meldet das Öffnen es mit *Ordner zeigen*, *Datei neu wählen…*
+  und *Bookmark löschen* – zum Zeichnen der Liste wird keine Datei angefasst.
+  Ein PDF öffnet auf der ersten Seite. Ältere axross-Versionen behalten
+  Dokument-Bookmarks unverändert; ein Klick meldet dort, dass der Pfad kein
+  Ordner ist.
 - **Terminal-Bookmarks** öffnen eine Shell statt eines Ordners: eine
   lokale Shell, eine auf einem SSH- (SFTP/SCP), Telnet-, rsh- (rlogin),
   ADB- oder WinRM-Profil oder eine auf einem bloßen Host – *SSH-Host (ohne Profil)*: Host oder IP-Adresse, Port (22),
@@ -1962,9 +1987,9 @@ PDFs, Videos und Datenbanken in den Editoren, überall gleich.
   einzige Änderung ohne Aufblitzen: Die Seite behält ihre alten Farben,
   bis sie in den neuen fertig gesetzt ist. Das eigenständige
   axross-markdown hat dasselbe Menü und speichert deine Wahl in
-  `~/.config/axross-markdown/settings.json`. Die Farben des Fensters
-  selbst wählst du dort im Menü Ansicht unter *Fenster-Theme*; ohne Wahl folgen
-  sie dem hellen oder dunklen Schema des Desktops. Seine Programme aus
+  `~/.config/axross-markdown/settings.json`. Es gibt ein einziges Theme
+  für Seite und Fenster (Automatisch folgt dem hellen oder dunklen Schema
+  des Desktops); ein altes eigenes Fenster-Theme wird ignoriert. Seine Programme aus
   einer Datei aktualisieren sich aus signierten Releases (im Menü Hilfe
   unter *Updates*: aus, melden oder automatisch installieren; `--check-update`,
   `--update`). Mit `axross-mdcat --theme NAME` nutzt du dieselben Themes
@@ -1997,7 +2022,22 @@ PDFs, Videos und Datenbanken in den Editoren, überall gleich.
   vorigen / nächsten Datei (Stopp am ersten und letzten Element; auch
   im PDF, und die Slideshow blättert nur in einem allein geöffneten PDF;
   eine gehaltene Pfeiltaste blättert höchstens drei Bilder oder Seiten pro
-  Sekunde). Ein PDF wird in einem eigenen Prozess geöffnet und gezeichnet:
+  Sekunde). **Ein Video** hat unter dem
+  Bild eine eigene Leiste (Wiedergabe / Pause, Positionsregler mit
+  verstrichener und Gesamtzeit, -60 / -10 / +10 / +60 s, Einzelbild bei Pause,
+  Lautstärke und Stumm, Tempo 0,5-2x, Wiederholen, Vollbild) und eigene
+  Tasten, daher verlassen Links / Rechts / Leertaste es nicht: Leertaste
+  oder K pausiert, Links / Rechts (oder J / L) springen 10 s, mit Umschalt
+  60 s, Hoch / Runter ändern die Lautstärke (Umschalt: um 10), M schaltet
+  stumm, Pos1 / Ende springen zum Anfang / Ende des Videos, `,` / `.` gehen bei
+  Pause ein Einzelbild, `[` / `]` ändern das Tempo, R wiederholt, F oder F11
+  ist Vollbild (dort verschwinden die Leisten nach 3 s Ruhe; Esc verlässt
+  erst das Vollbild). **Bild auf / Bild ab, Alt+Links / Alt+Rechts und
+  Rücktaste (zurück) gehen immer zur vorigen / nächsten Datei**, auch wenn
+  ein Regler oder Knopf der Leiste den Fokus hat; ein Klick aufs Bild pausiert,
+  ein Doppelklick schaltet Vollbild um. Lautstärke und Stumm bleiben
+  erhalten (Einstellungen > Audio, „Medien-Preview“); das nächste Video
+  startet dort. Strg+F1 listet die Tasten. Ein PDF wird in einem eigenen Prozess geöffnet und gezeichnet:
   Eine Seite, die länger als 15 Sekunden braucht oder ihn abstürzen lässt,
   zeigt den Grund, und die anderen Seiten werden trotzdem gezeichnet; eine
   Seite, die nicht gezeichnet werden konnte, wird noch einmal versucht, wenn
@@ -2324,6 +2364,69 @@ Video: das hieße ffprobe / ffmpeg auf den Dateiinhalt loszulassen.
 Skripte: `axross.metadata`, `axross.remove_metadata`,
 `axross.export_metadata` (siehe [SCRIPTING_de.md](SCRIPTING_de.md)).
 
+### Wasserzeichen-Spion
+
+Rechtsklick → *Mehr* → *Metadaten* → **Wasserzeichen-Spion…** (oder
+*Werkzeuge → Wasserzeichen-Spion…*) untersucht die gewählten Dateien
+oder den Ordner auf vier Arten von Kennzeichen und listet sie je Datei,
+nach Art gruppiert, mit Schwere, Sicherheit und Fundort:
+
+- **sichtbare Wasserzeichen**: PDF-Wasserzeichen-Anmerkungen und
+  -Ebenen, Acrobat-Wasserzeichen-Objekte, Text oder Bilder auf jeder
+  Seite (gedreht oder halbtransparent höher bewertet), Word- /
+  LibreOffice-Wasserzeichen-Formen, halbtransparente oder gekachelte
+  Überlagerungen in Bildern;
+- **Tracking-Fingerabdrücke**: Dokument- und Instanz-IDs (XMP, die
+  PDF-`/ID`, Words `docId` und `rsid`), Autoren, Firmen,
+  Vorlagenpfade, benutzerdefinierte Eigenschaften, Seriennummern,
+  Shop-Konto-IDs in Musikdateien, Namen und Konten von Überarbeitern in
+  Änderungsverfolgung und Kommentaren, SharePoint-Daten und Metadaten von
+  Bildern in Office-Dateien, Verfasser von PDF-Anmerkungen und
+  ausgefüllte Formulare, versteckter / weißer / winziger Text oder Text
+  außerhalb der Seite, Nullbreiten- und andere unsichtbare Zeichen (nicht
+  die, die eine Schrift oder ein Emoji braucht), zweiwertige
+  Abstandsmuster, Drucker-Tracking-Punkte in Scans;
+- **Herkunft und KI-Kennzeichen**: C2PA Content Credentials (gelesen,
+  nicht geprüft), IPTC- / XMP-DigitalSourceType, Parameter und Namen
+  von KI-Generatoren;
+- **versteckte Daten** (heuristisch, mit Konfidenz): LSB-Statistik
+  verlustfreier Bilder und von WAV- / FLAC-Audio, Echo Hiding, Daten
+  hinter dem Ende einer Datei.
+
+Jede Datei wird in einem eigenen Prozess gelesen, der nach 60 s beendet
+wird; Bilder, PDFs und Office-Dateien werden bis 256 MiB gelesen (oder
+bis zur *Öffnungsgrenze*, wenn sie höher ist); entfernte Dateien werden
+in einen privaten Temp-Ordner kopiert und danach gelöscht. *Anzeigen* öffnet ein
+PDF auf der Seite oder den Hex-Betrachter am Byte-Offset; *JSON
+exportieren…* / *Markdown exportieren…* speichern den Bericht.
+**Bereinigte Kopie erstellen…** fragt zuerst, schreibt dann
+`name.clean.ext` neben das Original ohne die identifizierenden
+*Metadaten* (mit neuer zufälliger PDF-`/ID`, ohne Words `rsid` /
+`docId`, Namen und Konto-IDs von Überarbeitern, SharePoint-Daten und
+Bild-Metadaten, ohne Verfasser von PDF-Anmerkungen), prüft die Kopie
+erneut, sagt, ob noch etwas Identifizierendes darin ist, und listet, was
+entfernt wurde, was bleibt und – wenn diese Prüfung nicht fertig wurde –
+was nicht bestätigt ist; das Ergebnis bleibt als Zeile *Bereinigte
+Kopie* unter der Datei. Das Original wird nie verändert, sichtbare
+Wasserzeichen, versteckter Text, gelöschter Text aus der
+Änderungsverfolgung (alle Änderungen annehmen entfernt ihn), Kommentare
+und anderer Inhalt werden nie entfernt. Hat die Datei C2PA Content
+Credentials, bietet die Frage *Auch die Herkunftsnachweise entfernen
+(C2PA)* an: Sie können belegen, woher ein Bild, Video oder PDF stammt,
+und sie können den Urheber erkennbar machen; behaltene passen nicht
+mehr, sobald andere Metadaten entfernt sind, und das Ergebnis sagt es. Nichts geht online außer *Zertifikat online prüfen…* für eine
+Datei, nach einer Frage, die den Host nennt (`verify.contentauthenticity.org`);
+das Ergebnis sagt, ob der Signierer des aktiven Manifests auf der
+C2PA-Vertrauensliste steht und ob seine Signatur geprüft wurde
+(Signierer früherer Manifeste, der Zutaten, stehen getrennt) – nicht, ob
+die Datei echt ist. *Abbrechen* beendet die Prüfung sofort. Mit der Infokarte bekommt ein lokales Bild oder PDF,
+dessen erste und letzte Bytes C2PA- oder KI-Kennzeichen zeigen, eine
+Zeile *Herkunft* (*Hinweis in der Infokarte* schaltet sie;
+Cloud-Platzhalter und Netzlaufwerke werden dafür nicht gelesen).
+Entwurf, Detektoren und Grenzen: [WATERMARK-SPY.md](WATERMARK-SPY.md).
+MCP: `scan_watermarks`; Skripte: `axross.watermark_scan`,
+`axross.watermark_clean`.
+
 ## Werkzeuge
 
 Fenster der Menüs *Ansicht* und *Tools*, die kein Panel sind. **F1** in
@@ -2348,6 +2451,20 @@ alle Zeilen – die Dateien selbst bleiben, wo sie sind. Zeilen, die
 indiziert wurden, bevor Scans festgehalten wurden, bilden einen Eintrag
 *früher*: er lässt sich zeigen und entfernen, nicht neu scannen (sein
 Ordner ist unbekannt).
+
+### App holen und App analysieren
+
+*Werkzeuge → App holen…* holt eine App von F-Droid (dem offiziellen Repository oder einem
+mit seinem Signatur-Fingerabdruck hinzugefügten) oder aus den Releases eines GitHub- oder
+GitLab-Projekts und legt sie als `PKG-VERSION/` mit `info.json` ab; Hash, Signatur
+(APK v1, v2, v3) und Signierer werden geprüft, eine Datei, die das nicht besteht, wird
+gelöscht. *Analysieren → App analysieren (APK / IPA)…* im Rechtsklick-Menü einer APK oder
+IPA auf der lokalen Platte liest sie mit eigenen Parsern in einem eigenen Prozess mit
+Grenzen und zeigt Berechtigungen, Komponenten, Signatur, Tracker und URLs (bei einer IPA
+Plists, Entitlements und Codesignatur), mit Export nach JSON und Markdown. Auf der
+Kommandozeile: `--analyse-app`, `--fetch-search`, `--fetch-list`, `--fetch-app`. Die ganze
+Anleitung: [FETCH_APP_de.md](FETCH_APP_de.md).
+
 
 ### Speicherbelegung
 
@@ -2903,7 +3020,7 @@ neu. Das Fenster behält seine Größe.
 ## Scripting & eingebettete REPL
 
 axross liefert ein kuratiertes Python-Surface (``axross.*``) mit
-122 öffentlichen Namen (111 Funktionen + 11 Klassen: die Result-Typen
+124 öffentlichen Namen (113 Funktionen + 11 Klassen: die Result-Typen
 der Network-, Grep- und Archiv-Helper, NonInteractiveError). Drei Wege zum
 gleichen Surface:
 
@@ -4023,6 +4140,25 @@ jeder Redirect wird gegen diese Liste geprüft. Der Default-Proxy
 Environment. Der Check beim Start läuft nicht mit
 `AXROSS_NO_UPDATE_CHECK=1` im Environment oder im Paranoid Security Mode;
 *Jetzt prüfen* funktioniert trotzdem.
+
+## Verbindungen im Hintergrund
+
+axross verbindet sich nicht von selbst, ohne zu fragen. Vor der Versionssuche
+beim Start, der Suche nach der Begleit-App, wenn sich ein Telefon in
+Nachrichten verbindet, und der Pack-Prüfung eines Ein-Datei-Programms fragt
+eine Karte im Fenster: **Immer** (ab jetzt ohne Nachfrage), **Ja** (dieses
+eine Mal), **Nein** (jetzt nicht; nächstes Mal wird wieder gefragt). Die Karte
+zu schließen heißt Nein, und vor der Antwort wird nichts gesendet. Was du
+selbst startest, wird nie nachgefragt. Auch die Suche beim Start selbst (oben)
+läuft also erst nach deinem Ja.
+
+**Hilfe → Verbindungen im Hintergrund…** zeigt, was sich von selbst verbunden
+hat – Zeit, Zweck, Host, Ergebnis, Bytes –, auch das, was du eingerichtet hast
+und unbeaufsichtigt läuft (Neuverbindungen, ein Chat, der beim Start verbindet,
+geplante Aufträge, Mail-Docks nach Zeitplan), und was abgelehnt wurde. Dort
+stellst du jeden Zweck auf **Immer fragen**, **Immer erlauben** oder **Nie**;
+**Protokoll leeren** leert das Protokoll. Kommandozeile, MCP-Server und Skripte
+haben kein Fenster: dort verbindet nur, was auf *Immer erlauben* steht.
 
 ## Konfigurationsdateien
 

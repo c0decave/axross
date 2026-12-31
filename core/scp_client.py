@@ -61,7 +61,8 @@ from core.ssh_client import (
     transport_suspect,
     verify_server_host_key,
 )
-from core.ssh_config import expand_proxy_command, require_confirmed_proxy_command
+from core.ssh_config import (expand_proxy_command, proxy_command_route,
+                             require_confirmed_proxy_command)
 from models.file_item import FileItem
 
 if TYPE_CHECKING:
@@ -535,7 +536,7 @@ class SCPSession(SessionLifecycle):
                     username=profile.username,
                     resolve_profile=resolve_profile,
                 )
-                log.info("Using ProxyCommand for %s: %s", profile.host, redact_text(cmd))
+                log.info("Connecting to %s %s", profile.host, proxy_command_route(cmd))
                 sock = CleanEnvProxyCommand(cmd)
             elif (profile.proxy_type or "none").lower() != "none":
                 if not profile.proxy_host:
